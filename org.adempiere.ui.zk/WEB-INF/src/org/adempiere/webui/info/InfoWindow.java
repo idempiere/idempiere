@@ -132,6 +132,7 @@ import org.compiere.util.Trx;
 import org.compiere.util.Util;
 import org.compiere.util.ValueNamePair;
 import org.idempiere.db.util.SQLFragment;
+import org.idempiere.ui.zk.event.UIEventManager;
 import org.idempiere.ui.zk.media.IMediaView;
 import org.idempiere.ui.zk.media.Medias;
 import org.idempiere.ui.zk.media.WMediaOptions;
@@ -397,6 +398,7 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
    		});
 
    		Env.setPredefinedVariables(Env.getCtx(), getWindowNo(), predefinedContextVariables);
+   		UIEventManager.fireOpenInfoEvent(Env.getCtx(), AD_InfoWindow_ID, getWindowNo());
 		infoContext = new Properties(Env.getCtx());
 		p_loadedOK = loadInfoDefinition(); 
 		
