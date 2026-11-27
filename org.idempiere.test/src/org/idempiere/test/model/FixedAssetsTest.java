@@ -111,6 +111,17 @@ public class FixedAssetsTest extends AbstractTestCase {
 		assertEquals(0, new BigDecimal("40").compareTo(primary.getA_Accumulated_Depr()));
 		secondary.load(trxName);
 		assertEquals(0, secondary.getA_Accumulated_Depr().signum());
+
+		MAcctSchema inactive = createInactiveAccountingSchema();
+		moveToAccountingSchema(secondary, januarySecondary, inactive);
+		MDepreciationExp marchPrimary = createDepreciationExpense(primary, Timestamp.valueOf("2025-03-31 00:00:00"), 3);
+		marchPrimary.process();
+		marchPrimary.load(trxName);
+		januarySecondary.load(trxName);
+		primary.load(trxName);
+		assertTrue(marchPrimary.isProcessed(), "An inactive schema's earlier expense must not block the active schema");
+		assertFalse(januarySecondary.isProcessed());
+		assertEquals(0, new BigDecimal("60").compareTo(primary.getA_Accumulated_Depr()));
 	}
 
 	@Test
@@ -153,6 +164,7 @@ public class FixedAssetsTest extends AbstractTestCase {
 		workfile.setUseLifeMonths(12);
 		workfile.setUseLifeMonths_F(12);
 		workfile.saveEx();
+		assertTrue(workfile.isDepreciated(), "The workfile must be eligible for depreciation");
 
 		workfile.buildDepreciation();
 
