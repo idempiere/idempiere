@@ -26,15 +26,22 @@ package org.idempiere.test.model;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.util.Properties;
+import java.util.UUID;
 
+import org.adempiere.exceptions.AdempiereException;
 import org.compiere.model.MAsset;
+import org.compiere.model.MAssetAcct;
 import org.compiere.model.MAssetAddition;
 import org.compiere.model.MAssetGroupAcct;
+import org.compiere.model.MDepreciationExp;
+import org.compiere.model.MDepreciationWorkfile;
 import org.compiere.process.DocAction;
 import org.compiere.process.ProcessInfo;
 import org.compiere.util.DB;
@@ -47,6 +54,70 @@ import org.junit.jupiter.api.Test;
 public class FixedAssetsTest extends AbstractTestCase {
 
 	public FixedAssetsTest() {
+	}
+
+	@Test
+	public void testEarlierDepreciationExpensesAreCheckedWithinTheirAccountingSchema() {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		Timestamp january = Timestamp.valueOf("2025-01-31 00:00:00");
+		Timestamp february = Timestamp.valueOf("2025-02-28 00:00:00");
+
+		MAsset asset = new MAsset(ctx, 0, trxName);
+		asset.setValue(UUID.randomUUID().toString());
+		asset.setName("Depreciation schema test");
+		asset.setA_Asset_Group_ID(DictionaryIDs.A_Asset_Group.EQUIPMENT.id);
+		asset.setM_Product_ID(DictionaryIDs.M_Product.ASSET_VEHICLE.id);
+		asset.setAssetServiceDate(january);
+		asset.saveEx();
+
+		int primarySchemaId = DictionaryIDs.C_AcctSchema.DOLLAR.id;
+		String postingType = MDepreciationExp.POSTINGTYPE_Actual;
+		MDepreciationWorkfile primary = MDepreciationWorkfile.get(ctx, asset.get_ID(), postingType, trxName, primarySchemaId);
+		assertNotNull(primary, "Equipment must have a primary workfile");
+		MDepreciationWorkfile secondary = MDepreciationWorkfile.forA_Asset_ID(ctx, asset.get_ID(), trxName).stream()
+				.filter(workfile -> workfile.getC_AcctSchema_ID() != primarySchemaId && postingType.equals(workfile.getPostingType()))
+				.findFirst().orElseThrow();
+		for (MDepreciationWorkfile workfile : new MDepreciationWorkfile[] {primary, secondary}) {
+			workfile.setA_Asset_Cost(new BigDecimal("1200"));
+			workfile.setDateAcct(january);
+			workfile.saveEx();
+		}
+		asset.changeStatus(MAsset.A_ASSET_STATUS_Activated, january);
+		asset.saveEx();
+
+		MDepreciationExp januaryPrimary = createDepreciationExpense(primary, january, 1);
+		MDepreciationExp januarySecondary = createDepreciationExpense(secondary, january, 1);
+		MDepreciationExp februaryPrimary = createDepreciationExpense(primary, february, 2);
+		AdempiereException blocked = assertThrows(AdempiereException.class, februaryPrimary::process);
+		assertEquals("There are unprocessed records to date", blocked.getMessage());
+		assertFalse(februaryPrimary.isProcessed());
+
+		januaryPrimary.process();
+		assertThrows(AdempiereException.class,
+				() -> MDepreciationExp.checkExistsNotProcessedEntries(ctx, asset.get_ID(), february, postingType, trxName),
+				"The shared check must still detect pending expenses across schemas");
+
+		februaryPrimary.process();
+		februaryPrimary.load(trxName);
+		januarySecondary.load(trxName);
+		primary.load(trxName);
+		assertTrue(februaryPrimary.isProcessed(), "Only the primary schema should advance");
+		assertFalse(januarySecondary.isProcessed(), "The secondary schema expense must remain pending");
+		assertEquals(0, new BigDecimal("40").compareTo(primary.getA_Accumulated_Depr()));
+		secondary.load(trxName);
+		assertEquals(0, secondary.getA_Accumulated_Depr().signum());
+	}
+
+	private MDepreciationExp createDepreciationExpense(MDepreciationWorkfile workfile, Timestamp date, int period) {
+		MAssetAcct accounts = MAssetAcct.forA_Asset_ID(workfile.getCtx(), workfile.getC_AcctSchema_ID(),
+				workfile.getA_Asset_ID(), workfile.getPostingType(), date, getTrxName());
+		MDepreciationExp expense = MDepreciationExp.createEntry(workfile.getCtx(), MDepreciationExp.A_ENTRY_TYPE_Depreciation,
+				workfile.getA_Asset_ID(), period, date, workfile.getPostingType(), accounts.getA_Depreciation_Acct(),
+				accounts.getA_Accumdepreciation_Acct(), new BigDecimal("20"), "Depreciation schema test", workfile);
+		expense.setAD_Org_ID(workfile.getAD_Org_ID());
+		expense.saveEx(getTrxName());
+		return expense;
 	}
 
 	/**
