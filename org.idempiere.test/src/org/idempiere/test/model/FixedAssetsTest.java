@@ -26,6 +26,7 @@ package org.idempiere.test.model;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -36,12 +37,15 @@ import java.util.Properties;
 import java.util.UUID;
 
 import org.adempiere.exceptions.AdempiereException;
+import org.compiere.model.MAcctSchema;
 import org.compiere.model.MAsset;
 import org.compiere.model.MAssetAcct;
 import org.compiere.model.MAssetAddition;
 import org.compiere.model.MAssetGroupAcct;
+import org.compiere.model.MDepreciationEntry;
 import org.compiere.model.MDepreciationExp;
 import org.compiere.model.MDepreciationWorkfile;
+import org.compiere.model.PO;
 import org.compiere.process.DocAction;
 import org.compiere.process.ProcessInfo;
 import org.compiere.util.DB;
@@ -107,6 +111,82 @@ public class FixedAssetsTest extends AbstractTestCase {
 		assertEquals(0, new BigDecimal("40").compareTo(primary.getA_Accumulated_Depr()));
 		secondary.load(trxName);
 		assertEquals(0, secondary.getA_Accumulated_Depr().signum());
+	}
+
+	@Test
+	public void testDepreciationEntryCannotCompleteInAnInactiveAccountingSchema() {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MAcctSchema inactive = createInactiveAccountingSchema();
+
+		MDepreciationEntry entry = new MDepreciationEntry(ctx, 0, trxName);
+		entry.setC_AcctSchema_ID(inactive.get_ID());
+		AdempiereException error = assertThrows(AdempiereException.class, entry::completeIt);
+		assertTrue(error.getMessage().contains(inactive.getName()), "The error must identify the inactive accounting schema");
+		assertFalse(entry.isProcessed());
+	}
+
+	@Test
+	public void testIndividualExpenseCannotProcessInAnInactiveAccountingSchema() {
+		MAcctSchema inactive = createInactiveAccountingSchema();
+		Timestamp january = Timestamp.valueOf("2025-01-31 00:00:00");
+		MDepreciationWorkfile workfile = createPrimaryDepreciationWorkfile(january);
+		MDepreciationExp expense = createDepreciationExpense(workfile, january, 1);
+		moveToAccountingSchema(workfile, expense, inactive);
+
+		AdempiereException error = assertThrows(AdempiereException.class, expense::process);
+		assertTrue(error.getMessage().contains(inactive.getName()));
+		expense.load(getTrxName());
+		workfile.load(getTrxName());
+		assertFalse(expense.isProcessed());
+		assertEquals(0, workfile.getA_Accumulated_Depr().signum());
+	}
+
+	private MAcctSchema createInactiveAccountingSchema() {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MAcctSchema primary = new MAcctSchema(ctx, DictionaryIDs.C_AcctSchema.DOLLAR.id, trxName);
+		MAcctSchema inactive = new MAcctSchema(ctx, 0, trxName);
+		PO.copyValues(primary, inactive);
+		inactive.setName("Inactive depreciation schema " + UUID.randomUUID());
+		inactive.setIsActive(false);
+		inactive.saveEx();
+		assertNotEquals(primary.get_ID(), inactive.get_ID());
+		return inactive;
+	}
+
+	private MDepreciationWorkfile createPrimaryDepreciationWorkfile(Timestamp date) {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MAsset asset = new MAsset(ctx, 0, trxName);
+		asset.setValue(UUID.randomUUID().toString());
+		asset.setName("Depreciation schema test");
+		asset.setA_Asset_Group_ID(DictionaryIDs.A_Asset_Group.EQUIPMENT.id);
+		asset.setM_Product_ID(DictionaryIDs.M_Product.ASSET_VEHICLE.id);
+		asset.setAssetServiceDate(date);
+		asset.saveEx();
+
+		MDepreciationWorkfile workfile = MDepreciationWorkfile.get(ctx, asset.get_ID(), MDepreciationExp.POSTINGTYPE_Actual,
+				trxName, DictionaryIDs.C_AcctSchema.DOLLAR.id);
+		assertNotNull(workfile);
+		workfile.setA_Asset_Cost(new BigDecimal("1200"));
+		workfile.setDateAcct(date);
+		workfile.saveEx();
+		asset.changeStatus(MAsset.A_ASSET_STATUS_Activated, date);
+		asset.saveEx();
+		return workfile;
+	}
+
+	private void moveToAccountingSchema(MDepreciationWorkfile workfile, MDepreciationExp expense, MAcctSchema schema) {
+		int accountId = MAssetAcct.forA_Asset_ID(workfile.getCtx(), workfile.getC_AcctSchema_ID(),
+				workfile.getA_Asset_ID(), workfile.getPostingType(), expense.getDateAcct(), getTrxName()).get_ID();
+		MAssetAcct accounts = new MAssetAcct(workfile.getCtx(), accountId, getTrxName());
+		accounts.setC_AcctSchema_ID(schema.get_ID());
+		accounts.saveEx();
+		workfile.setC_AcctSchema_ID(schema.get_ID());
+		workfile.saveEx();
+		expense.setC_AcctSchema_ID(schema.get_ID());
+		expense.saveEx();
 	}
 
 	private MDepreciationExp createDepreciationExpense(MDepreciationWorkfile workfile, Timestamp date, int period) {

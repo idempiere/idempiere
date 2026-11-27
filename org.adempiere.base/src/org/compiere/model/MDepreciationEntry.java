@@ -290,6 +290,9 @@ implements DocAction
 	@Override
 	public String completeIt()
 	{
+		MAcctSchema acctSchema = new MAcctSchema(getCtx(), getC_AcctSchema_ID(), get_TrxName());
+		MDepreciationExp.checkActiveAccountingSchema(acctSchema);
+
 		//	Re-Check
 		if (!m_justPrepared)
 		{

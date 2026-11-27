@@ -210,6 +210,8 @@ public class MDepreciationExp extends X_A_Depreciation_Exp
 			log.fine("@AlreadyProcessed@");
 			return;
 		}
+
+		checkActiveAccountingSchema(MAcctSchema.get(getCtx(), getC_AcctSchema_ID(), get_TrxName()));
 		
 		//
 		MDepreciationWorkfile assetwk = MDepreciationWorkfile.get(getCtx(), getA_Asset_ID(), getPostingType(),get_TrxName(), getC_AcctSchema_ID());
@@ -252,6 +254,14 @@ public class MDepreciationExp extends X_A_Depreciation_Exp
 		assetwk.saveEx();
 	}
 	
+	static void checkActiveAccountingSchema(MAcctSchema acctSchema)
+	{
+		if (acctSchema == null || acctSchema.get_ID() <= 0)
+			throw new AssetException("@NotFound@ @C_AcctSchema_ID@");
+		if (!acctSchema.isActive())
+			throw new AssetException("@C_AcctSchema_ID@ " + acctSchema.getName() + ": @NotActive@");
+	}
+
 	@Override
 	protected boolean beforeDelete()
 	{
