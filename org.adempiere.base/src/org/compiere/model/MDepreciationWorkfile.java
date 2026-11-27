@@ -655,6 +655,10 @@ public class MDepreciationWorkfile extends X_A_Depreciation_Workfile
 		
 		StringBuilder sb = new StringBuilder();
 		load(get_TrxName()); // reload workfile
+		MAcctSchema acctSchema = new MAcctSchema(getCtx(), getC_AcctSchema_ID(), get_TrxName());
+		if (acctSchema.get_ID() <= 0 || !acctSchema.isActive())
+			return;
+
 		MAssetAcct assetacct = getA_AssetAcct(null, get_TrxName()); 
 		// TODO: teo_sarca: need to evaluate what happens when we change Depreciation method !!!
 		MDepreciation depreciation_C = MDepreciation.get(getCtx(), assetacct.getA_Depreciation_ID());

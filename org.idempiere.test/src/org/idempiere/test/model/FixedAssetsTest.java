@@ -142,6 +142,27 @@ public class FixedAssetsTest extends AbstractTestCase {
 		assertEquals(0, workfile.getA_Accumulated_Depr().signum());
 	}
 
+	@Test
+	public void testRebuildingDepreciationPreservesPendingExpensesInAnInactiveAccountingSchema() {
+		MAcctSchema inactive = createInactiveAccountingSchema();
+		Timestamp january = Timestamp.valueOf("2025-01-31 00:00:00");
+		MDepreciationWorkfile workfile = createPrimaryDepreciationWorkfile(january);
+		MDepreciationExp pending = createDepreciationExpense(workfile, january, 1);
+		moveToAccountingSchema(workfile, pending, inactive);
+		workfile.setA_Current_Period(1);
+		workfile.setUseLifeMonths(12);
+		workfile.setUseLifeMonths_F(12);
+		workfile.saveEx();
+
+		workfile.buildDepreciation();
+
+		assertTrue(pending.load(getTrxName()), "Rebuilding must preserve the original pending expense");
+		assertFalse(pending.isProcessed());
+		assertEquals(1, DB.getSQLValueEx(getTrxName(),
+				"SELECT COUNT(*) FROM A_Depreciation_Exp WHERE A_Asset_ID=? AND C_AcctSchema_ID=?",
+				workfile.getA_Asset_ID(), inactive.get_ID()));
+	}
+
 	private MAcctSchema createInactiveAccountingSchema() {
 		Properties ctx = Env.getCtx();
 		String trxName = getTrxName();
