@@ -618,6 +618,7 @@ public class InventoryLineUOMTest extends AbstractTestCase {
 		MInventory inventory = new MInventory(Env.getCtx(), 0, getTrxName());
 		inventory.setM_Warehouse_ID(DictionaryIDs.M_Warehouse.HQ.id);
 		inventory.setC_DocType_ID(C_DocType_ID);
+		inventory.setMovementDate(getLoginDate());
 		inventory.saveEx();
 		return inventory;
 	}
