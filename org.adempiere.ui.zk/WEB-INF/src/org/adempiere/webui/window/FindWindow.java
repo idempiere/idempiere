@@ -2307,6 +2307,14 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
     		fQueryName.setReadonly(false); 
     	}
 
+    	MTab hiddenTab = index > 0 ? getHiddenTab(userQueries[index-1]) : null;
+    	if (hiddenTab != null)
+    	{ // do not apply the query without the criteria of the hidden tab
+    		Dialog.error(m_targetWindowNo, "AccessTableNoView", hiddenTab.get_Translation("Name", Env.getAD_Language(Env.getCtx())));
+    		fQueryName.setSelectedIndex(0);
+    		index = 0;
+    	}
+
     	if(index == 0) 
     	{ // no query - wipe and start over.
     		List<?> rowList = advancedPanel.getChildren();
@@ -2373,15 +2381,8 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 				log.log(Level.INFO, m_whereUserQuery);
 			hideAdvanced();
     	} else {
-        	String[] segments = code.split(Pattern.quote(SEGMENT_SEPARATOR));
-        	MTab hiddenTab = getHiddenTab(segments);
-        	if (hiddenTab != null) {
-        		// do not apply the query without the criteria of the hidden tab
-        		fQueryName.setSelectedIndex(0);
-        		throw new AdempiereException(Msg.getMsg(Env.getCtx(), "AccessTableNoView") + " - "
-        				+ hiddenTab.get_Translation("Name", Env.getAD_Language(Env.getCtx())));
-        	}
 			winMain.getComponent().getTabpanel(1) .getLinkedTab().setLabel(Msg.getMsg(Env.getCtx(), "Advanced"));
+        	String[] segments = code.split(Pattern.quote(SEGMENT_SEPARATOR));
 
             List<?> rowList = advancedPanel.getChildren();
             for (int rowIndex = rowList.size() - 1; rowIndex >= 1; rowIndex--)
@@ -2409,16 +2410,19 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
     
     /**
      * Get the first tab used by a saved query that the window does not show
-     * @param segments segments of the saved query
+     * @param userQuery saved query
      * @return hidden tab or null
      */
-    private MTab getHiddenTab(String[] segments)
+    private MTab getHiddenTab(MUserQuery userQuery)
     {
+    	String code = userQuery.getCode();
+    	if (code == null || code.startsWith(MColumn.VIRTUAL_UI_COLUMN_PREFIX))
+    		return null;
     	if (m_hiddenTabs == null)
     		initTabs();
     	if (m_hiddenTabs == null) // initTabs overridden
     		return null;
-    	for (String segment : segments)
+    	for (String segment : code.split(Pattern.quote(SEGMENT_SEPARATOR)))
     	{
     		String[] fields = segment.split(Pattern.quote(FIELD_SEPARATOR));
     		if (fields.length <= INDEX_TABLE)
@@ -3517,7 +3521,14 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
      * Simulate the user query selection and click ok
      */
     public void advancedOkClick() {
+    	int index = fQueryName.getSelectedIndex();
     	onSelectedQueryChanged();
+    	if (index > 0 && fQueryName.getSelectedIndex() == 0)
+    	{ // query rejected, see onSelectedQueryChanged
+    		m_query = null;
+    		m_isCancel = true;
+    		return;
+    	}
     	cmd_ok_Advanced();
     }
     
