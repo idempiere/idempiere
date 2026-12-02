@@ -97,6 +97,30 @@ public class CCacheStaleSetPOTest extends AbstractTestCase {
 	}
 
 	/**
+	 * computeIfAbsent on a PO cache: a PO loaded while the cache is reset is not cached and is returned immutable.
+	 */
+	@Test
+	public void testComputeIfAbsentOnPOCacheWithResetDuringLoad() {
+		ImmutableIntPOCache<Integer, MTax> cache = new ImmutableIntPOCache<>(MTax.Table_Name, "CCacheStaleSetPOTest_Compute", 10, 60, false);
+		try {
+			MTax tax = cache.computeIfAbsent(TAX_ID, id -> {
+				MTax loaded = new MTax(Env.getCtx(), id, null);
+				CacheMgt.get().resetLocalCache(MTax.Table_Name, id);
+				return loaded;
+			});
+			assertEquals(TAX_ID, tax.get_ID());
+			assertTrue(tax.is_Immutable(), "the PO returned to the caller is immutable, as when it is cached");
+			assertNull(cache.get(TAX_ID), "a PO loaded before the reset must not stay in the cache");
+
+			tax = cache.computeIfAbsent(TAX_ID, id -> new MTax(Env.getCtx(), id, null));
+			assertTrue(tax.is_Immutable());
+			assertEquals(TAX_ID, cache.get(TAX_ID).get_ID(), "a PO loaded without a reset is cached");
+		} finally {
+			CacheMgt.get().unregister(cache);
+		}
+	}
+
+	/**
 	 * MTax.get still reads, caches and returns an immutable tax; a reset reloads it.
 	 */
 	@Test
