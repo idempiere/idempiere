@@ -198,6 +198,18 @@ public class ImmutablePOCache<K, V extends PO & ImmutablePOSupport> extends CCac
 		return put;
 	}
 
+	/**
+	 * As {@link CCache#putIfNotReset(Object, Object, long)}; a PO that is not put is marked immutable,
+	 * as one that is put (also for {@link #computeIfAbsent(Object, java.util.function.Function)}).
+	 */
+	@Override
+	public boolean putIfNotReset(K key, V po, long resetGeneration) {
+		boolean put = super.putIfNotReset(key, po, resetGeneration);
+		if (!put && po != null)
+			po.markImmutable();
+		return put;
+	}
+
 	@SuppressWarnings("unchecked")
 	@Override
 	public V get(Object key) {
