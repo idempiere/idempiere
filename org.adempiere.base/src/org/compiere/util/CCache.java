@@ -24,9 +24,12 @@ import java.util.ConcurrentModificationException;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.NoSuchElementException;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 
 import org.adempiere.base.Core;
 import org.compiere.model.SystemProperties;
@@ -45,7 +48,7 @@ public class CCache<K,V> implements CacheInterface, Map<K, V>, Serializable
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = 4960404895430292476L;
+	private static final long serialVersionUID = 8105647780877998738L;
 
 	/** Key:value map of cached items */
 	protected Map<K, V> cache = null;
@@ -244,6 +247,11 @@ public class CCache<K,V> implements CacheInterface, Map<K, V>, Serializable
 	private final LongAdder m_hit = new LongAdder();
 	private final LongAdder m_miss = new LongAdder();
 	
+	/** Reset generation, raised by every reset; see {@link #putIfNotReset(Object, Object, long)} */
+	private volatile long m_resetGeneration = 0;
+	/** Makes raising the reset generation atomic against the check and put of {@link #putIfNotReset(Object, Object, long)} */
+	private final ReentrantLock m_resetLock = new ReentrantLock();
+
 	/**
 	 * 	Get (table) Name
 	 *	@return name
@@ -342,6 +350,7 @@ public class CCache<K,V> implements CacheInterface, Map<K, V>, Serializable
 	@Override
 	public void clear()
 	{
+		markReset();
 		if (m_changeSupport != null)
 		{
 			try
@@ -531,6 +540,7 @@ public class CCache<K,V> implements CacheInterface, Map<K, V>, Serializable
 		if (recordId <= 0)
 			return reset();
 		
+		markReset();
 		if (cache.isEmpty() && nullList.isEmpty())
 			return 0;
 
@@ -551,6 +561,7 @@ public class CCache<K,V> implements CacheInterface, Map<K, V>, Serializable
 		if (Util.isEmpty(key, true))
 			return reset();
 		
+		markReset();
 		if (cache.isEmpty() && nullList.isEmpty())
 			return 0;
 
@@ -624,5 +635,88 @@ public class CCache<K,V> implements CacheInterface, Map<K, V>, Serializable
 	 */
 	public boolean isExpire() {
 		return m_expire > 0 && m_timeExp > 0 && m_timeExp < System.currentTimeMillis();
+	}
+
+	/**
+	 * Get the reset generation. Read it before loading a value from the database and pass it to
+	 * {@link #putIfNotReset(Object, Object, long)}, so that a value loaded before a reset is not stored.
+	 * @return reset generation, raised by every reset of this cache
+	 */
+	public long getResetGeneration() {
+		return m_resetGeneration;
+	}
+
+	/**
+	 * Raise the reset generation, so that a value loaded before this call is not stored by
+	 * {@link #putIfNotReset(Object, Object, long)}.<br/>
+	 * Called by every reset of this cache, and by {@link CacheMgt} also when the cache is empty
+	 * (a load may be running).
+	 */
+	protected void markReset() {
+		m_resetLock.lock();
+		try {
+			m_resetGeneration++;
+		} finally {
+			m_resetLock.unlock();
+		}
+	}
+
+	/**
+	 * Run a put only if the cache has not been reset since resetGeneration was read.
+	 * For subclasses with their own put method, see {@link #putIfNotReset(Object, Object, long)}.
+	 * @param resetGeneration value of {@link #getResetGeneration()} read before the load
+	 * @param put the put to run
+	 * @return true if the put has run, false if the cache was reset since resetGeneration was read
+	 */
+	protected boolean runIfNotReset(long resetGeneration, Runnable put) {
+		m_resetLock.lock();
+		try {
+			if (resetGeneration != m_resetGeneration)
+				return false;
+			put.run();
+			return true;
+		} finally {
+			m_resetLock.unlock();
+		}
+	}
+
+	/**
+	 * Put a value loaded from the database, unless the cache has been reset since the load started.<br/>
+	 * Use instead of {@link #put(Object, Object)} after a cache miss:
+	 * <pre>
+	 * long resetGeneration = cache.getResetGeneration();
+	 * V value = load(key);
+	 * cache.putIfNotReset(key, value, resetGeneration);
+	 * </pre>
+	 * Without this check, a record saved and committed during the load leaves the value read before the
+	 * save in the cache until the next reset.
+	 * @param key key
+	 * @param value value loaded from the database
+	 * @param resetGeneration value of {@link #getResetGeneration()} read before the load
+	 * @return true if value has been put, false if the cache was reset during the load
+	 */
+	public boolean putIfNotReset(K key, V value, long resetGeneration) {
+		return runIfNotReset(resetGeneration, () -> put(key, value));
+	}
+
+	/**
+	 * Get the cached value of key, or load it with mappingFunction and cache it.<br/>
+	 * If the cache is reset while mappingFunction runs, the loaded value is returned but not stored,
+	 * see {@link #putIfNotReset(Object, Object, long)}. No lock is held while mappingFunction runs.
+	 * @param key key
+	 * @param mappingFunction loads the value of key; a null result is returned and not stored
+	 * @return cached or loaded value, null if mappingFunction returns null
+	 */
+	@Override
+	public V computeIfAbsent(K key, Function<? super K, ? extends V> mappingFunction) {
+		Objects.requireNonNull(mappingFunction);
+		V value = get(key);
+		if (value != null)
+			return value;
+		long resetGeneration = getResetGeneration();
+		value = mappingFunction.apply(key);
+		if (value != null)
+			putIfNotReset(key, value, resetGeneration);
+		return value;
 	}
 }	//	CCache
