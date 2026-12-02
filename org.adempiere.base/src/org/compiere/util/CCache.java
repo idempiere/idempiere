@@ -21,7 +21,9 @@ import java.beans.VetoableChangeSupport;
 import java.io.Serializable;
 import java.util.Collection;
 import java.util.ConcurrentModificationException;
+import java.util.Iterator;
 import java.util.Map;
+import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.LongAdder;
@@ -532,13 +534,7 @@ public class CCache<K,V> implements CacheInterface, Map<K, V>, Serializable
 		if (cache.isEmpty() && nullList.isEmpty())
 			return 0;
 
-		K firstKey = null;
-		try {
-			if (!cache.isEmpty())
-				firstKey = cache.keySet().iterator().next();
-			else if (!nullList.isEmpty())
-				firstKey = nullList.iterator().next();
-		} catch (ConcurrentModificationException e) {}
+		K firstKey = getFirstKey();
 		if (firstKey != null && firstKey instanceof Integer) {
 			if (!nullList.isEmpty()) {
 				if (nullList.remove(recordId)) return 1;
@@ -558,13 +554,7 @@ public class CCache<K,V> implements CacheInterface, Map<K, V>, Serializable
 		if (cache.isEmpty() && nullList.isEmpty())
 			return 0;
 
-		K firstKey = null;
-		try {
-			if (!cache.isEmpty())
-				firstKey = cache.keySet().iterator().next();
-			else if (!nullList.isEmpty())
-				firstKey = nullList.iterator().next();
-		} catch (ConcurrentModificationException e) {}
+		K firstKey = getFirstKey();
 		if (firstKey != null && firstKey instanceof String) {
 			if (!nullList.isEmpty()) {
 				if (nullList.remove(key)) return 1;
@@ -574,6 +564,23 @@ public class CCache<K,V> implements CacheInterface, Map<K, V>, Serializable
 		} else {
 			return reset();
 		}
+	}
+	
+	/**
+	 * Get a key of the cache, to find the key type.<br/>
+	 * Another thread can remove entries at the same time, so an empty iterator is not an error.
+	 * @return a key of cache or nullList, null if both are empty
+	 */
+	private K getFirstKey() {
+		try {
+			Iterator<K> it = cache.keySet().iterator();
+			if (it.hasNext())
+				return it.next();
+			it = nullList.iterator();
+			if (it.hasNext())
+				return it.next();
+		} catch (ConcurrentModificationException | NoSuchElementException e) {}
+		return null;
 	}
 	
 	@Override
