@@ -623,27 +623,44 @@ public class DB_Oracle implements AdempiereDatabase
 			boolean autoCommit, int transactionIsolation)
 					throws Exception
 	{
-		Connection conn = null;
+		Connection conn = getCachedConnection(connection);
+		try
+		{
+			if (conn.getTransactionIsolation() != transactionIsolation)
+				conn.setTransactionIsolation(transactionIsolation);
+			if (conn.getAutoCommit() != autoCommit)
+				conn.setAutoCommit(autoCommit);
+			return conn;
+		}
+		catch (Exception e)
+		{
+			try
+			{
+				conn.close();
+			}
+			catch (Exception ignored)
+			{
+			}
+			throw e;
+		}
+	}	//	getCachedConnection
 
+	/**
+	 * 	Get Cached Connection without applying auto commit or transaction isolation.
+	 *	@param connection connection
+	 *	@return Connection
+	 *	@throws Exception
+	 */
+	@Override
+	public Connection getCachedConnection (CConnection connection) throws Exception
+	{
 		if (m_ds == null)
 			getDataSource(connection);
-
 
 		// If HikariCP has no available free connection this call will block until either
 		// a connection becomes available or the configured 'connectionTimeout' value is
 		// reached (after which a SQLException is thrown).
-		conn = m_ds.getConnection();
-
-		if (conn.getTransactionIsolation() != transactionIsolation)
-		{
-			conn.setTransactionIsolation(transactionIsolation);
-		}
-		if (conn.getAutoCommit() != autoCommit) 
-		{
-			conn.setAutoCommit(autoCommit);
-		}
-
-		return conn;
+		return m_ds.getConnection();
 	}	//	getCachedConnection
 
     /**
