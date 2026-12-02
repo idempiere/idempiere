@@ -30,9 +30,14 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Timestamp;
+import java.text.DateFormat;
 import java.util.Properties;
 
 import org.compiere.model.MAcctSchema;
@@ -40,7 +45,11 @@ import org.compiere.model.MAttributeSet;
 import org.compiere.model.MAttributeSetInstance;
 import org.compiere.model.MBPartner;
 import org.compiere.model.MClient;
+import org.compiere.model.MConversionRate;
+import org.compiere.model.MConversionType;
 import org.compiere.model.MCost;
+import org.compiere.model.MCostDetail;
+import org.compiere.model.MCurrency;
 import org.compiere.model.MInOut;
 import org.compiere.model.MInOutLine;
 import org.compiere.model.MInventory;
@@ -52,10 +61,13 @@ import org.compiere.model.MStorageOnHand;
 import org.compiere.process.DocAction;
 import org.compiere.process.DocumentEngine;
 import org.compiere.process.ProcessInfo;
+import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
+import org.compiere.util.Msg;
 import org.compiere.util.TimeUtil;
 import org.compiere.wf.MWorkflow;
 import org.idempiere.test.AbstractTestCase;
+import org.idempiere.test.ConversionRateHelper;
 import org.idempiere.test.DictionaryIDs;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
@@ -338,6 +350,123 @@ public class InventoryTest extends AbstractTestCase {
 			inventory.load(getTrxName());
 		}
 		assertTrue(inventory.isPosted(), "Inventory should be posted successfully");
+	}
+	
+	private record CostAdjustmentFixture(MAcctSchema as, Timestamp date, MCurrency sourceCurrency,
+			MCurrency acctCurrency, MConversionType conversionType, MInventory inventory, MInventoryLine line) {
+	}
+
+	private CostAdjustmentFixture createForeignCurrencyCostAdjustmentFixture(BigDecimal adjustment) {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MClient client = MClient.get(ctx);
+		MAcctSchema as = client.getAcctSchema();
+		MProduct product = new MProduct(ctx, DictionaryIDs.M_Product.MULCH.id, trxName);
+		MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+		if (cost == null || cost.getCurrentCostPrice().signum() == 0 || cost.getCurrentQty().signum() == 0) {
+			createPOAndMRForProduct(DictionaryIDs.M_Product.MULCH.id);
+			cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+		}
+		assertNotNull(cost, "No MCost Record");
+
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		MCurrency eur = MCurrency.get(ctx, DictionaryIDs.C_Currency.EUR.id);
+		MCurrency acctCurrency = MCurrency.get(ctx, as.getC_Currency_ID());
+		MConversionType convType = new MConversionType(ctx, DictionaryIDs.C_ConversionType.COMPANY.id, trxName);
+
+		MInventory inventory = new MInventory(ctx, 0, trxName);
+		inventory.setC_DocType_ID(DictionaryIDs.C_DocType.COST_ADJUSTMENT.id);
+		inventory.setC_Currency_ID(eur.getC_Currency_ID());
+		inventory.setC_ConversionType_ID(convType.getC_ConversionType_ID());
+		inventory.setCostingMethod(as.getCostingMethod());
+		inventory.setMovementDate(today);
+		inventory.saveEx();
+
+		MInventoryLine line = new MInventoryLine(ctx, 0, trxName);
+		line.setM_Inventory_ID(inventory.get_ID());
+		line.setM_Product_ID(product.getM_Product_ID());
+		line.setC_Charge_ID(DictionaryIDs.C_Charge.COMMISSIONS.id);
+		line.setNewCostPrice(cost.getCurrentCostPrice().add(adjustment));
+		line.saveEx();
+		line.setNewCostPrice(line.getCurrentCostPrice().add(adjustment));
+		line.saveEx();
+
+		return new CostAdjustmentFixture(as, today, eur, acctCurrency, convType, inventory, line);
+	}
+
+	@Test
+	public void testCostAdjustmentForeignCurrencyConversionType() {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		BigDecimal adjustment = new BigDecimal("2.00");
+		BigDecimal companyRate = new BigDecimal("1.5");
+		BigDecimal spotRate = new BigDecimal("1.1");
+		CostAdjustmentFixture fixture = createForeignCurrencyCostAdjustmentFixture(adjustment);
+
+		try (MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic()) {
+			ConversionRateHelper.mockGetRate(conversionRateMock, fixture.sourceCurrency(), fixture.acctCurrency(),
+					DictionaryIDs.C_ConversionType.SPOT.id, fixture.date(), spotRate, getAD_Client_ID(), getAD_Org_ID());
+			ConversionRateHelper.mockGetRate(conversionRateMock, fixture.sourceCurrency(), fixture.acctCurrency(),
+					0, fixture.date(), spotRate, getAD_Client_ID(), getAD_Org_ID());
+			ConversionRateHelper.mockGetRate(conversionRateMock, fixture.sourceCurrency(), fixture.acctCurrency(),
+					fixture.conversionType().getC_ConversionType_ID(), fixture.date(), companyRate, getAD_Client_ID(), getAD_Org_ID());
+
+			MInventory inventory = fixture.inventory();
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(inventory, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			inventory.load(trxName);
+			assertEquals(DocAction.STATUS_Completed, inventory.getDocStatus(), "Unexpected Document Status");
+
+			if (!inventory.isPosted()) {
+				String error = DocumentEngine.postImmediate(ctx, inventory.getAD_Client_ID(), inventory.get_Table_ID(), inventory.get_ID(), true, trxName);
+				assertNull(error, error);
+				inventory.load(trxName);
+			}
+			assertTrue(inventory.isPosted(), "Cost adjustment should be posted");
+
+			MCostDetail cd = MCostDetail.get(ctx, "M_InventoryLine_ID=?", fixture.line().getM_InventoryLine_ID(), 0, fixture.as().get_ID(), trxName);
+			assertNotNull(cd, "MCostDetail not found for cost adjustment line");
+			BigDecimal expectedAmt = adjustment.multiply(companyRate).setScale(2, RoundingMode.HALF_UP);
+			assertEquals(expectedAmt, cd.getAmt().setScale(2, RoundingMode.HALF_UP),
+					"Cost detail amount should use inventory C_ConversionType_ID rate");
+		}
+	}
+
+	@Test
+	public void testCostAdjustmentMissingConversionRateError() {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		CostAdjustmentFixture fixture = createForeignCurrencyCostAdjustmentFixture(new BigDecimal("2.00"));
+
+		try (MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic()) {
+			// Allow Doc.isConvertible and FactLine.convert to pass, but return null for costing conversion in Doc_Inventory
+			ConversionRateHelper.mockGetRate(conversionRateMock, fixture.sourceCurrency(), fixture.acctCurrency(),
+					fixture.conversionType().getC_ConversionType_ID(), fixture.date(), new BigDecimal("1.5"), getAD_Client_ID(), getAD_Org_ID());
+			conversionRateMock.when(() -> MConversionRate.convert(any(Properties.class), any(BigDecimal.class),
+					eq(fixture.sourceCurrency().getC_Currency_ID()), eq(fixture.acctCurrency().getC_Currency_ID()), any(Timestamp.class),
+					eq(fixture.conversionType().getC_ConversionType_ID()), anyInt(), anyInt(), eq(true)))
+					.thenReturn(null);
+
+			MInventory inventory = fixture.inventory();
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(inventory, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			inventory.load(trxName);
+			assertEquals(DocAction.STATUS_Completed, inventory.getDocStatus(), "Unexpected Document Status");
+
+			String error = DocumentEngine.postImmediate(ctx, inventory.getAD_Client_ID(), inventory.get_Table_ID(), inventory.get_ID(), true, trxName);
+			assertNotNull(error, "Posting should fail when cost detail currency conversion returns null");
+			inventory.load(trxName);
+			assertFalse(inventory.isPosted(), "Inventory should not be posted");
+
+			DateFormat df = DisplayType.getDateFormat(DisplayType.Date);
+			assertTrue(error.contains(Msg.getMsg(ctx, "NoCurrencyConversion")), "Error should contain translated NoCurrencyConversion message: " + error);
+			assertTrue(error.contains(fixture.sourceCurrency().getISO_Code() + "->" + fixture.acctCurrency().getISO_Code()), "Error should contain currency pair: " + error);
+			assertTrue(error.contains(df.format(fixture.date())), "Error should contain formatted date: " + error);
+			assertTrue(error.contains(fixture.conversionType().getName()), "Error should contain conversion type name: " + error);
+			assertFalse(error.contains("@NoCurrencyConversion@"), "Message tokens should be translated: " + error);
+			assertFalse(error.contains("@Date@"), "Message tokens should be translated: " + error);
+			assertFalse(error.contains("@C_ConversionType_ID@"), "Message tokens should be translated: " + error);
+		}
 	}
 	
 	private void createPOAndMRForProduct(int productId) {
