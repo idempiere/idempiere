@@ -25,11 +25,16 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Arrays;
+import java.math.BigDecimal;
 import java.util.Properties;
 
+import org.adempiere.exceptions.AverageCostingNegativeQtyException;
+import org.compiere.model.MAcctSchema;
+import org.compiere.model.MCost;
 import org.compiere.model.MCostElement;
 import org.compiere.model.MProduct;
 import org.compiere.util.CacheMgt;
@@ -51,6 +56,7 @@ import org.junit.jupiter.api.parallel.Isolated;
 public class MCostElementTest extends AbstractTestCase {
 
 	private static final int FIFO = DictionaryIDs.M_CostElement.FIFO.id;
+	private static final int AVERAGE_PO = DictionaryIDs.M_CostElement.AVERAGE_PO.id;
 
 	private static boolean contains(MCostElement[] elements, int M_CostElement_ID) {
 		return Arrays.stream(elements).anyMatch(e -> e.getM_CostElement_ID() == M_CostElement_ID);
@@ -140,5 +146,35 @@ public class MCostElementTest extends AbstractTestCase {
 		}
 		assertTrue(contains(MCostElement.getCostingMethods(product), FIFO),
 				"Restoring the element must reset the cache again");
+	}
+
+	/**
+	 * MCost reads its cost element from the cache; in a transaction that changed the cost element and is not
+	 * committed yet, it sees the change.
+	 */
+	@Test
+	public void testCostSeesCostElementChangedInItsTransaction() {
+		MAcctSchema as = MAcctSchema.getClientAcctSchema(Env.getCtx(), Env.getAD_Client_ID(Env.getCtx()))[0];
+		MProduct noTrx = new MProduct(Env.getCtx(), DictionaryIDs.M_Product.STANDARD.id, null);
+		MCost cost = new MCost(noTrx, 0, as, 0, AVERAGE_PO);
+		assertThrows(AverageCostingNegativeQtyException.class, () -> cost.setCurrentQty(BigDecimal.ONE.negate()),
+				"Average PO refuses a negative quantity");
+
+		// uncommitted: Average PO becomes LIFO in the test transaction only
+		MCostElement element = new MCostElement(Env.getCtx(), AVERAGE_PO, getTrxName());
+		element.setCostingMethod(MCostElement.COSTINGMETHOD_Lifo);
+		element.saveEx();
+		MProduct inTrx = new MProduct(Env.getCtx(), DictionaryIDs.M_Product.STANDARD.id, getTrxName());
+		MCost costInTrx = new MCost(inTrx, 0, as, 0, AVERAGE_PO);
+		costInTrx.setCurrentQty(BigDecimal.ONE.negate());
+		assertEquals(-1, costInTrx.getCurrentQty().signum(), "The changing transaction must see its own change");
+		MCost other = new MCost(noTrx, 0, as, 0, AVERAGE_PO);
+		assertThrows(AverageCostingNegativeQtyException.class, () -> other.setCurrentQty(BigDecimal.ONE.negate()),
+				"Others must not see an uncommitted change");
+
+		rollback();
+		MCost afterRollback = new MCost(inTrx, 0, as, 0, AVERAGE_PO);
+		assertThrows(AverageCostingNegativeQtyException.class, () -> afterRollback.setCurrentQty(BigDecimal.ONE.negate()),
+				"A rolled back change must not be seen");
 	}
 }

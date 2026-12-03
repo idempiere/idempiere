@@ -255,6 +255,25 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 	} //	get
 	
 	/**
+	 * 	Get Cost Element for a transaction: from the cache (immutable), unless the transaction saved or deleted a
+	 * 	cost element and is not committed yet; then it is read in that transaction.
+	 *	@param ctx context
+	 *	@param M_CostElement_ID id
+	 *	@param trxName transaction
+	 *	@return Cost Element, never null (a new one when the id does not exist)
+	 */
+	static MCostElement getInTrx (Properties ctx, int M_CostElement_ID, String trxName)
+	{
+		if (M_CostElement_ID > 0 && (trxName == null || !s_changedInTrx.contains(trxName)))
+		{
+			MCostElement retValue = get(ctx, M_CostElement_ID);
+			if (retValue != null)
+				return retValue;
+		}
+		return new MCostElement(ctx, M_CostElement_ID, trxName);
+	}	//	getInTrx
+	
+	/**
 	 * Get updateable copy of MCostElement from cache
 	 * @param ctx
 	 * @param M_CostElement_ID
