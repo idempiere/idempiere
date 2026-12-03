@@ -361,8 +361,8 @@ public class MCost extends X_M_Cost implements ICostInfo
 		int precision = as.getCostingPrecision();
 		List<ManualCost> manualCosts = new ArrayList<>();
 		String sql = "SELECT"
-				+ " COALESCE(c.CurrentCostPrice,0),"		// 1
-				+ " COALESCE(c.Percent,0), c.M_CostElement_ID"	// 2/3
+				+ " COALESCE(SUM(c.CurrentCostPrice),0),"		// 1
+				+ " COALESCE(SUM(c.Percent),0), c.M_CostElement_ID"	// 2/3
 				+ " FROM M_Cost c"
 				+ " JOIN M_CostElement ce ON (c.M_CostElement_ID=ce.M_CostElement_ID)"
 				+ " WHERE c.AD_Client_ID=? AND c.AD_Org_ID=?"		// #1/2
@@ -370,7 +370,9 @@ public class MCost extends X_M_Cost implements ICostInfo
 				+ " AND (c.M_AttributeSetInstance_ID=? OR c.M_AttributeSetInstance_ID=0)"	// #4
 				+ " AND c.M_CostType_ID=? AND c.C_AcctSchema_ID=?"	// #5/6
 				+ " AND c.IsActive='Y' AND ce.IsActive='Y'"
-				+ " AND ce.CostingMethod IS NULL AND ce.CostElementType != 'M' AND ce.C_Charge_ID > 0";
+				+ " AND ce.CostingMethod IS NULL AND ce.CostElementType != 'M' AND ce.C_Charge_ID > 0"
+				+ " GROUP BY c.M_CostElement_ID"
+				+ " ORDER BY c.M_CostElement_ID";
 		PreparedStatement pstmt = null;
 		ResultSet rs = null;
 		try

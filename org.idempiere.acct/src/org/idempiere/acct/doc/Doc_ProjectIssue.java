@@ -176,6 +176,7 @@ public class Doc_ProjectIssue extends Doc
 				return null;
 			}
 			cost = cr.getAcctBalance();
+			int origLocFromId = cr.getC_LocFrom_ID();
 
 			List<MManualCostDetail> origDetails = MManualCostDetail.getByLine(getCtx(), as.getC_AcctSchema_ID(),
 					MProjectIssue.Table_ID, m_issue.getReversal_ID(), m_line.getReversalLine_ID(), getTrxName());
@@ -205,7 +206,8 @@ public class Doc_ProjectIssue extends Doc
 					return null;
 				}
 				cr.setM_Locator_ID(m_line.getM_Locator_ID());
-				cr.setLocationFromLocator(m_line.getM_Locator_ID(), true);	// from Loc
+				if (m_line.getM_Locator_ID() > 0 && origLocFromId > 0)
+					cr.setC_LocFrom_ID(origLocFromId);
 				if (!cr.updateReverseLineSum(MProjectIssue.Table_ID,
 						m_issue.getReversal_ID(), m_line.getReversalLine_ID(), Env.ONE, dr))
 				{

@@ -394,7 +394,7 @@ public class Doc_Production extends Doc
 												MProduction.Table_ID, prod.getReversal_ID(), line0.getReversalLine_ID(), getTrxName()))
 											bomCost = bomCost.add(orig.getAmt().setScale(stdPrecision, RoundingMode.HALF_UP));
 									}
-									else
+									else if (!isReversal)
 									{
 										for (BigDecimal manualAmt : maManualSum.values())
 											bomCost = bomCost.add(manualAmt.setScale(stdPrecision, RoundingMode.HALF_UP));
@@ -427,7 +427,7 @@ public class Doc_Production extends Doc
 											MProduction.Table_ID, prod.getReversal_ID(), line0.getReversalLine_ID(), getTrxName()))
 										bomCost = bomCost.add(orig.getAmt().setScale(stdPrecision, RoundingMode.HALF_UP));
 								}
-								else
+								else if (!isReversal)
 								{
 									for (ManualCost mc : line0.getManualCosts(as, line0.getAD_Org_ID(), costs0))
 									{
@@ -461,7 +461,7 @@ public class Doc_Production extends Doc
 										MProduction.Table_ID, prod.getReversal_ID(), line0.getReversalLine_ID(), getTrxName()))
 									bomCost = bomCost.add(orig.getAmt().setScale(stdPrecision, RoundingMode.HALF_UP));
 							}
-							else
+							else if (!isReversal)
 							{
 								for (ManualCost mc : line0.getManualCosts(as, line0.getAD_Org_ID(), costs0))
 								{
@@ -576,7 +576,7 @@ public class Doc_Production extends Doc
 							fact.remove(fl);
 					}
 				}
-				else
+				else if (!isReversal)
 				{
 					for (ManualCost manualCost : manualCosts)
 					{

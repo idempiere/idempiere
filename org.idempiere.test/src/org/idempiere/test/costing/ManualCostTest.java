@@ -42,6 +42,7 @@ import java.util.Properties;
 import org.compiere.model.MAccount;
 import org.compiere.model.MAcctSchema;
 import org.compiere.model.MActivity;
+import org.compiere.model.MAttributeSetInstance;
 import org.compiere.model.MBPartner;
 import org.compiere.model.MCharge;
 import org.compiere.model.MClient;
@@ -58,6 +59,8 @@ import org.compiere.model.MOrderLine;
 import org.compiere.model.MPriceList;
 import org.compiere.model.MPriceListVersion;
 import org.compiere.model.MProduct;
+import org.compiere.model.MProductCategory;
+import org.compiere.model.MProductCategoryAcct;
 import org.compiere.model.MProductPrice;
 import org.compiere.model.MProduction;
 import org.compiere.model.MProductionLine;
@@ -68,6 +71,7 @@ import org.compiere.model.ProductCost;
 import org.compiere.process.DocAction;
 import org.compiere.process.DocumentEngine;
 import org.compiere.process.ProcessInfo;
+import org.compiere.util.CacheMgt;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.TimeUtil;
@@ -1346,6 +1350,199 @@ public class ManualCostTest extends AbstractTestCase
 				}
 			}
 			assertTrue(foundCogs && foundAsset && foundCharge, "Missing expected CoGS/Asset/Charge reversal entries");
+		}
+	}
+
+	@Test
+	public void testBatchLotExplicitAsiConsolidatesManualCost()
+	{
+		MClient client = MClient.get(Env.getCtx());
+		MAcctSchema as = client.getAcctSchema();
+		assertEquals(MCostElement.COSTINGMETHOD_AveragePO, as.getCostingMethod());
+		Timestamp today = TimeUtil.getDay(getLoginDate());
+
+		try (MockedStatic<MProduct> mockedProduct = mockStatic(MProduct.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+			 MockedStatic<MProductCategory> mockedCategory = mockStatic(MProductCategory.class, org.mockito.Mockito.CALLS_REAL_METHODS))
+		{
+			MProductCategory lotCategory = new MProductCategory(Env.getCtx(), 0, getTrxName());
+			lotCategory.setName("testBatchLotManualCost");
+			lotCategory.saveEx();
+			mockedCategory.when(() -> MProductCategory.get(any(Properties.class), eq(lotCategory.get_ID()))).thenReturn(lotCategory);
+			mockedCategory.when(() -> MProductCategory.get(eq(lotCategory.get_ID()))).thenReturn(lotCategory);
+
+			MProductCategoryAcct lotLevelAcct = MProductCategoryAcct.get(lotCategory.get_ID(), as.get_ID(), getTrxName());
+			lotLevelAcct = new MProductCategoryAcct(Env.getCtx(), lotLevelAcct, getTrxName());
+			lotLevelAcct.setCostingLevel(MAcctSchema.COSTINGLEVEL_BatchLot);
+			lotLevelAcct.saveEx();
+			CacheMgt.get().reset(MProductCategoryAcct.Table_Name);
+
+			MProduct product = createTestProduct("testBatchLotManualCost", today);
+			product.setM_Product_Category_ID(lotCategory.get_ID());
+			product.setM_AttributeSet_ID(DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id);
+			product.saveEx();
+			mockProductGet(mockedProduct, product);
+			assertEquals(MAcctSchema.COSTINGLEVEL_BatchLot, product.getCostingLevel(as));
+
+			MAttributeSetInstance asi = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			asi.setM_AttributeSet_ID(DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id);
+			asi.setLot("Lot-MC-1");
+			asi.saveEx();
+
+			// Receive qty 5 @ 10.00 with explicit ASI
+			MOrder po = new MOrder(Env.getCtx(), 0, getTrxName());
+			po.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			po.setIsSOTrx(false);
+			po.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			po.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			po.setDateOrdered(today);
+			po.setDatePromised(today);
+			po.saveEx();
+
+			MOrderLine poLine = new MOrderLine(po);
+			poLine.setLine(10);
+			poLine.setProduct(product);
+			poLine.setM_AttributeSetInstance_ID(asi.get_ID());
+			poLine.setQty(new BigDecimal("5"));
+			poLine.setDatePromised(today);
+			poLine.setPrice(new BigDecimal("10.00"));
+			poLine.saveEx();
+
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(po, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+
+			MInOut receipt = new MInOut(po, DictionaryIDs.C_DocType.MM_RECEIPT.id, today);
+			receipt.saveEx();
+			MInOutLine receiptLine = new MInOutLine(receipt);
+			receiptLine.setOrderLine(poLine, DictionaryIDs.M_Locator.HQ.id, new BigDecimal("5"));
+			receiptLine.setM_AttributeSetInstance_ID(asi.get_ID());
+			receiptLine.setQty(new BigDecimal("5"));
+			receiptLine.saveEx();
+
+			info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			receipt.load(getTrxName());
+			if (!receipt.isPosted())
+			{
+				String err = DocumentEngine.postImmediate(Env.getCtx(), receipt.getAD_Client_ID(), MInOut.Table_ID, receipt.get_ID(), false, getTrxName());
+				assertNull(err, "Receipt posting failed: " + err);
+			}
+
+			// Configure both ASI-specific (3.00) and ASI=0 (5.00) rows for the same manual cost element
+			MCostElement ce = createManualCostElement("BatchLot_Burden", MCostElement.COSTELEMENTTYPE_BurdenMOverhead, DictionaryIDs.C_Charge.BANK.id, true);
+			MCost costAsi = MCost.get(product, asi.get_ID(), as, 0, ce.getM_CostElement_ID(), getTrxName());
+			costAsi.setCurrentCostPrice(new BigDecimal("3.00"));
+			costAsi.saveEx();
+			MCost costZero = MCost.get(product, 0, as, 0, ce.getM_CostElement_ID(), getTrxName());
+			costZero.setCurrentCostPrice(new BigDecimal("5.00"));
+			costZero.saveEx();
+
+			// Verify MCost.getManualCosts consolidates both rows into a single ManualCost entry: (3 + 5) * 2 = 16.00
+			BigDecimal shipQty = new BigDecimal("2");
+			ManualCost[] manualCosts = MCost.getManualCosts(product, asi.get_ID(), as, getAD_Org_ID(), new BigDecimal("20.00"), shipQty, getTrxName());
+			assertEquals(1, manualCosts.length, "Expected ASI-specific and ASI=0 rows for the same cost element to consolidate into one ManualCost");
+			assertEquals(ce.getM_CostElement_ID(), manualCosts[0].getCostElement().getM_CostElement_ID());
+			assertEquals(0, new BigDecimal("16.00").compareTo(manualCosts[0].getAmount()),
+					"Expected consolidated manual cost 16.00, got " + manualCosts[0].getAmount());
+
+			// Ship qty 2 with explicit ASI
+			MOrder so = new MOrder(Env.getCtx(), 0, getTrxName());
+			so.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			so.setIsSOTrx(true);
+			so.setC_DocTypeTarget_ID(MOrder.DocSubTypeSO_Standard);
+			so.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			so.setDateOrdered(today);
+			so.setDatePromised(today);
+			so.saveEx();
+
+			MOrderLine soLine = new MOrderLine(so);
+			soLine.setLine(10);
+			soLine.setProduct(product);
+			soLine.setM_AttributeSetInstance_ID(asi.get_ID());
+			soLine.setQty(shipQty);
+			soLine.setPrice(new BigDecimal("50.00"));
+			soLine.saveEx();
+
+			info = MWorkflow.runDocumentActionWorkflow(so, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+
+			MInOut shipment = new MInOut(so, DictionaryIDs.C_DocType.MM_SHIPMENT.id, today);
+			shipment.saveEx();
+			MInOutLine shipLine = new MInOutLine(shipment);
+			shipLine.setOrderLine(soLine, DictionaryIDs.M_Locator.HQ.id, shipQty);
+			shipLine.setM_AttributeSetInstance_ID(asi.get_ID());
+			shipLine.setQty(shipQty);
+			shipLine.saveEx();
+
+			info = MWorkflow.runDocumentActionWorkflow(shipment, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			shipment.load(getTrxName());
+
+			String err = DocumentEngine.postImmediate(Env.getCtx(), shipment.getAD_Client_ID(), MInOut.Table_ID, shipment.get_ID(), false, getTrxName());
+			assertNull(err, "Shipment posting failed: " + err);
+
+			// Verify Fact_Acct: CoGS DR 36.00, Asset CR 20.00, Charge CR 16.00 (single line)
+			List<MFactAcct> facts = MFactAcct.createRecordIdQuery(MInOut.Table_ID, shipment.get_ID(), as.get_ID(), getTrxName()).list();
+			assertFactBalanced(facts);
+			assertEquals(3, facts.size(), "Expected 3 Fact_Acct lines (CoGS DR 36.00, Asset CR 20.00, Charge CR 16.00)");
+
+			MAccount chargeAcct = MCharge.getAccount(DictionaryIDs.C_Charge.BANK.id, as);
+			ProductCost pc = new ProductCost(Env.getCtx(), product.get_ID(), asi.get_ID(), getTrxName());
+			MAccount cogsAcct = pc.getAccount(ProductCost.ACCTTYPE_P_Cogs, as);
+			MAccount assetAcct = pc.getAccount(ProductCost.ACCTTYPE_P_Asset, as);
+
+			boolean foundCogs = false, foundAsset = false, foundCharge = false;
+			for (MFactAcct fa : facts)
+			{
+				if (fa.getAccount_ID() == cogsAcct.getAccount_ID())
+				{
+					foundCogs = true;
+					assertEquals(0, new BigDecimal("36.00").compareTo(fa.getAmtAcctDr()), "CoGS DR mismatch");
+				}
+				else if (fa.getAccount_ID() == assetAcct.getAccount_ID())
+				{
+					foundAsset = true;
+					assertEquals(0, new BigDecimal("20.00").compareTo(fa.getAmtAcctCr()), "Asset CR mismatch");
+				}
+				else if (fa.getAccount_ID() == chargeAcct.getAccount_ID())
+				{
+					foundCharge = true;
+					assertEquals(0, new BigDecimal("16.00").compareTo(fa.getAmtAcctCr()), "Charge CR mismatch");
+				}
+			}
+			assertTrue(foundCogs && foundAsset && foundCharge, "Missing expected CoGS/Asset/Charge entries");
+
+			// Verify M_ManualCostDetail stores full consolidated amount 16.00
+			List<MManualCostDetail> details = MManualCostDetail.getByLine(Env.getCtx(), as.get_ID(),
+					MInOut.Table_ID, shipment.get_ID(), shipLine.get_ID(), getTrxName());
+			assertEquals(1, details.size(), "Expected 1 M_ManualCostDetail record");
+			assertEquals(ce.getM_CostElement_ID(), details.get(0).getM_CostElement_ID());
+			assertEquals(0, new BigDecimal("16.00").compareTo(details.get(0).getAmt()),
+					"M_ManualCostDetail must preserve consolidated amount 16.00, got " + details.get(0).getAmt());
+
+			// Reverse shipment and verify both Fact_Acct and M_ManualCostDetail preserve -16.00
+			info = MWorkflow.runDocumentActionWorkflow(shipment, DocAction.ACTION_Reverse_Correct);
+			assertFalse(info.isError(), info.getSummary());
+			shipment.load(getTrxName());
+
+			MInOut revShipment = new MInOut(Env.getCtx(), shipment.getReversal_ID(), getTrxName());
+			err = DocumentEngine.postImmediate(Env.getCtx(), revShipment.getAD_Client_ID(), MInOut.Table_ID, revShipment.get_ID(), false, getTrxName());
+			assertNull(err, "Reversal shipment posting failed: " + err);
+
+			List<MFactAcct> revFacts = MFactAcct.createRecordIdQuery(MInOut.Table_ID, revShipment.get_ID(), as.get_ID(), getTrxName()).list();
+			assertFactBalanced(revFacts);
+			assertEquals(3, revFacts.size(), "Expected 3 reversal Fact_Acct lines");
+
+			MInOutLine[] revLines = revShipment.getLines(true);
+			assertEquals(1, revLines.length);
+			List<MManualCostDetail> revDetails = MManualCostDetail.getByLine(Env.getCtx(), as.get_ID(),
+					MInOut.Table_ID, revShipment.get_ID(), revLines[0].get_ID(), getTrxName());
+			assertEquals(1, revDetails.size(), "Expected 1 reversal M_ManualCostDetail record");
+			assertEquals(0, new BigDecimal("-16.00").compareTo(revDetails.get(0).getAmt()),
+					"Reversal M_ManualCostDetail must be -16.00, got " + revDetails.get(0).getAmt());
+		}
+		finally
+		{
+			CacheMgt.get().reset(MProductCategoryAcct.Table_Name);
 		}
 	}
 }
