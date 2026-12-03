@@ -113,8 +113,9 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 		if (retValue.get_ID () == AD_Table_ID) 
 		{
 			if (retValue.getTableName() != null) {
-				s_cache.put (key, retValue, e -> new MTable(Env.getCtx(), e));
-				s_cacheByName.put (retValue.getTableName().toUpperCase(), retValue, e -> new MTable(Env.getCtx(), e));
+				MTable cached = withCommittedColumns(retValue);
+				s_cache.put (key, cached, e -> new MTable(Env.getCtx(), e));
+				s_cacheByName.put (retValue.getTableName().toUpperCase(), cached, e -> new MTable(Env.getCtx(), e));
 			}
 			//maintain backward compatibility that MTable.get(0) should return a new instance of MTable
 			return retValue;
@@ -188,11 +189,27 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 		if (retValue != null)
 		{
 			Integer key = Integer.valueOf(retValue.getAD_Table_ID());
-			s_cache.put (key, retValue, e -> new MTable(Env.getCtx(), e));
-			s_cacheByName.put (tableName.toUpperCase(), retValue, e -> new MTable(Env.getCtx(), e));
+			MTable cached = withCommittedColumns(retValue);
+			s_cache.put (key, cached, e -> new MTable(Env.getCtx(), e));
+			s_cacheByName.put (tableName.toUpperCase(), cached, e -> new MTable(Env.getCtx(), e));
 		}
 		return retValue;
 	}	//	get
+
+	/**
+	 * Get the instance to put into the cache, with its columns loaded, so copies handed out by the cache get the
+	 * columns from memory. Columns are read outside the table's transaction, so uncommitted columns never reach the
+	 * shared cache; a table loaded in a transaction or another context is cached as a copy and keeps lazy loading.
+	 * @param table table just loaded
+	 * @return table itself or a copy, with columns loaded
+	 */
+	private static MTable withCommittedColumns(MTable table)
+	{
+		MTable cached = Util.isEmpty(table.get_TrxName(), true) && table.getCtx() == Env.getCtx()
+				? table : new MTable(Env.getCtx(), table, (String) null);
+		cached.getColumns(false);
+		return cached;
+	}
 
 	/**
 	 * 	Get Table Name

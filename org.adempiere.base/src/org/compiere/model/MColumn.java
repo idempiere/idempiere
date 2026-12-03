@@ -34,6 +34,7 @@ import org.adempiere.exceptions.DBException;
 import org.compiere.db.AdempiereDatabase;
 import org.compiere.db.Database;
 import org.compiere.db.partition.ITablePartitionService;
+import org.compiere.util.CacheMgt;
 import org.compiere.util.DB;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
@@ -631,6 +632,9 @@ public class MColumn extends X_AD_Column implements ImmutablePOSupport
 		if (!success)
 			return success;
 
+		// tables are cached with their columns
+		CacheMgt.scheduleCacheReset(MTable.Table_Name, getAD_Table_ID(), false, get_TrxName());
+
 		if ((newRecord || is_ValueChanged(COLUMNNAME_ColumnName))
 			&& (   "EntityType".equals(getColumnName())
 				|| "EntityType".equals(get_ValueOld(COLUMNNAME_ColumnName).toString()))) {
@@ -658,6 +662,15 @@ public class MColumn extends X_AD_Column implements ImmutablePOSupport
 
 		return success;
 	}	//	afterSave
+
+	@Override
+	protected boolean afterDelete (boolean success)
+	{
+		// tables are cached with their columns
+		if (success)
+			CacheMgt.scheduleCacheReset(MTable.Table_Name, getAD_Table_ID(), false, get_TrxName());
+		return success;
+	}	//	afterDelete
 	
 	/**
 	 * 	Get SQL Add command
