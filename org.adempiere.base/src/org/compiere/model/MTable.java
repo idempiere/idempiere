@@ -113,6 +113,8 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 		if (retValue.get_ID () == AD_Table_ID) 
 		{
 			if (retValue.getTableName() != null) {
+				// load the columns once, so copies handed out by the cache get them from memory
+				retValue.getColumns(false);
 				s_cache.put (key, retValue, e -> new MTable(Env.getCtx(), e));
 				s_cacheByName.put (retValue.getTableName().toUpperCase(), retValue, e -> new MTable(Env.getCtx(), e));
 			}
@@ -187,6 +189,8 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 
 		if (retValue != null)
 		{
+			// load the columns once, so copies handed out by the cache get them from memory
+			retValue.getColumns(false);
 			Integer key = Integer.valueOf(retValue.getAD_Table_ID());
 			s_cache.put (key, retValue, e -> new MTable(Env.getCtx(), e));
 			s_cacheByName.put (tableName.toUpperCase(), retValue, e -> new MTable(Env.getCtx(), e));
