@@ -162,10 +162,20 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 		MCostElement[] cached = s_costingMethods.get(key);
 		if (cached == null)
 		{
+			long generation;
+			synchronized (s_costingMethodsLock)
+			{
+				generation = s_costingMethodsGeneration;
+			}
 			cached = queryCostingMethods(Env.getCtx(), po.getAD_Client_ID(), null);
 			for (MCostElement element : cached)
 				element.markImmutable();
-			s_costingMethods.put(key, cached);
+			// store only if no reset happened while querying, else a committed change could be overwritten
+			synchronized (s_costingMethodsLock)
+			{
+				if (generation == s_costingMethodsGeneration)
+					s_costingMethods.put(key, cached);
+			}
 		}
 		Properties ctx = po.getCtx();
 		MCostElement[] retValue = new MCostElement[cached.length];
@@ -296,6 +306,11 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 	/**	Cache						*/
 	protected static ImmutableIntPOCache<Integer,MCostElement>	s_cache	= new ImmutableIntPOCache<Integer,MCostElement>(Table_Name, 20);
 
+	/** Lock for the reset generation of s_costingMethods */
+	private static final Object s_costingMethodsLock = new Object();
+	/** Incremented by every reset of s_costingMethods; guarded by s_costingMethodsLock */
+	private static long s_costingMethodsGeneration = 0;
+
 	/**
 	 * Active material cost elements with costing method, by AD_Client_ID (immutable).<br/>
 	 * Its keys are client IDs, not M_CostElement_IDs, so any change of a cost element resets the whole cache.
@@ -303,6 +318,16 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 	private static final CCache<Integer,MCostElement[]> s_costingMethods = new CCache<Integer,MCostElement[]>(Table_Name, Table_Name + "|CostingMethods", 5, 0, false, 0)
 	{
 		private static final long serialVersionUID = -5096528137004447314L;
+
+		@Override
+		public int reset()
+		{
+			synchronized (s_costingMethodsLock)
+			{
+				s_costingMethodsGeneration++;
+				return super.reset();
+			}
+		}
 
 		@Override
 		public int reset(int recordId)
