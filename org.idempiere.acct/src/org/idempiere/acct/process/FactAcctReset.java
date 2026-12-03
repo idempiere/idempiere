@@ -163,12 +163,12 @@ public class FactAcctReset extends SvrProcess
 		String sql = "UPDATE " + TableName
 			+ " SET Processing='N' WHERE AD_Client_ID=" + p_AD_Client_ID
 			+ " AND (Processing<>'N' OR Processing IS NULL)";
-		int unlocked = DB.executeUpdate(sql, get_TrxName());
+		int unlocked = DB.executeUpdateEx(sql, get_TrxName());
 		//
 		sql = "UPDATE " + TableName
 			+ " SET Posted='N' WHERE AD_Client_ID=" + p_AD_Client_ID
 			+ " AND (Posted NOT IN ('Y','N') OR Posted IS NULL) AND Processed='Y'";
-		int invalid = DB.executeUpdate(sql, get_TrxName());
+		int invalid = DB.executeUpdateEx(sql, get_TrxName());
 		//
 		if (unlocked + invalid != 0)
 			if (log.isLoggable(Level.FINE)) log.fine(TableName + " - Unlocked=" + unlocked + " - Invalid=" + invalid);
@@ -283,7 +283,32 @@ public class FactAcctReset extends SvrProcess
 
 		if (log.isLoggable(Level.FINE))log.log(Level.FINE, sql1);
 
-		int reset = DB.executeUpdate(sql1, get_TrxName()); 
+		int reset = DB.executeUpdateEx(sql1, get_TrxName()); 
+		
+		//	Manual Cost Detail
+		String sqlManual = "DELETE FROM M_ManualCostDetail "
+			+ "WHERE AD_Client_ID=" + p_AD_Client_ID
+			+ " AND AD_Table_ID=" + AD_Table_ID
+			+ " AND EXISTS (SELECT 1 FROM Fact_Acct "
+			+ "WHERE Fact_Acct.AD_Client_ID=M_ManualCostDetail.AD_Client_ID"
+			+ " AND Fact_Acct.AD_Table_ID=M_ManualCostDetail.AD_Table_ID"
+			+ " AND Fact_Acct.Record_ID=M_ManualCostDetail.Record_ID"
+			+ " AND Fact_Acct.C_AcctSchema_ID=M_ManualCostDetail.C_AcctSchema_ID";
+		if ( !autoPeriod )
+			sqlManual += " AND EXISTS (SELECT 1 FROM C_PeriodControl pc "
+				+ "WHERE pc.PeriodStatus = 'O'" + docBaseType
+				+ " AND Fact_Acct.C_Period_ID=pc.C_Period_ID)";
+		else
+			sqlManual += " AND EXISTS (SELECT 1 FROM C_PeriodControl pc "
+				+ "WHERE Fact_Acct.C_Period_ID=pc.C_Period_ID)";
+		if (p_DateAcct_From != null)
+			sqlManual += " AND TRUNC(Fact_Acct.DateAcct) >= " + DB.TO_DATE(p_DateAcct_From);
+		if (p_DateAcct_To != null)
+			sqlManual += " AND TRUNC(Fact_Acct.DateAcct) <= " + DB.TO_DATE(p_DateAcct_To);
+		sqlManual += ")";
+		if (log.isLoggable(Level.FINE))log.log(Level.FINE, sqlManual);
+		DB.executeUpdateEx(sqlManual, get_TrxName());
+
 		//	Fact
 		String sql2 = "DELETE FROM Fact_Acct "
 			+ "WHERE AD_Client_ID=" + p_AD_Client_ID
@@ -302,7 +327,7 @@ public class FactAcctReset extends SvrProcess
 
 		if (log.isLoggable(Level.FINE))log.log(Level.FINE, sql2);
 		
-		int deleted = DB.executeUpdate(sql2, get_TrxName());
+		int deleted = DB.executeUpdateEx(sql2, get_TrxName());
 		//
 		m_countReset += reset;
 
@@ -345,7 +370,7 @@ public class FactAcctReset extends SvrProcess
 				sql3 += " AND TRUNC(" + TableName + "." + dateColumn + ") <= " + DB.TO_DATE(p_DateAcct_To);
 
 			if (log.isLoggable(Level.FINE))log.log(Level.FINE, sql3);
-			reset3 = DB.executeUpdate(sql3, get_TrxName());
+			reset3 = DB.executeUpdateEx(sql3, get_TrxName());
 		}
 
 		//

@@ -1385,6 +1385,8 @@ public final class FactLine extends X_Fact_Acct
 			if (rs.next())
 			{
 				MFactAcct fact = new MFactAcct(getCtx(), rs, get_TrxName());
+				if (m_doc != null && fact.getFact_Acct_ID() > 0)
+					m_doc.addReversedFactAcctId(fact.getFact_Acct_ID());
 				BigDecimal dr = fact.getAmtAcctDr();
 				BigDecimal cr = fact.getAmtAcctCr();
 				if (updateTaxAndAmounts) {
@@ -1462,6 +1464,202 @@ public final class FactLine extends X_Fact_Acct
 		}
 		return success;
 	}   //  updateReverseLine
+
+	/**
+	 * 	Update Line with reversed summed Original Amounts in Accounting Currency
+	 * 	matching this line's Account_ID and account combination dimensions.
+	 * 	Also copies original dimensions from the matching Fact_Acct entry.
+	 * 	@param AD_Table_ID table
+	 * 	@param Record_ID record
+	 * 	@param Line_ID line
+	 * 	@param multiplier targetQty/documentQty
+	 *  @param otherLine reversal line created before this. if not null, this reversal should reverse the opposite sign.
+	 * 	@return true if success
+	 */
+	public boolean updateReverseLineSum (int AD_Table_ID, int Record_ID, int Line_ID,
+		BigDecimal multiplier, FactLine otherLine)
+	{
+		boolean success = false;
+
+		StringBuilder sql = new StringBuilder("SELECT * ")
+			.append("FROM Fact_Acct ")
+			.append("WHERE C_AcctSchema_ID=? AND AD_Table_ID=? AND Record_ID=?")
+			.append(" AND Account_ID=?");
+		if (Line_ID > 0)
+		{
+			sql.append(" AND Line_ID=? ");
+		}
+		else
+		{
+			sql.append(" AND Line_ID IS NULL ");
+		}
+		if (MMovement.Table_ID == AD_Table_ID)
+			sql.append(" AND M_Locator_ID=?");
+		if (otherLine != null)
+		{
+			if (otherLine.getAmtAcctDr().signum() == 0 && otherLine.getAmtAcctCr().signum() != 0)
+				sql.append(" AND AmtAcctDr = 0 AND AmtAcctCr != 0 ");
+			else if (otherLine.getAmtAcctDr().signum() != 0 && otherLine.getAmtAcctCr().signum() == 0)
+				sql.append(" AND AmtAcctCr = 0 AND AmtAcctDr != 0 ");
+		}
+
+		int[] dimValues = null;
+		if (m_acct != null)
+		{
+			String[] dimColumns = {
+				COLUMNNAME_C_SubAcct_ID, COLUMNNAME_AD_OrgTrx_ID, COLUMNNAME_C_Project_ID,
+				COLUMNNAME_C_Campaign_ID, COLUMNNAME_C_Activity_ID,
+				COLUMNNAME_User1_ID, COLUMNNAME_User2_ID,
+				COLUMNNAME_C_LocFrom_ID, COLUMNNAME_C_LocTo_ID
+			};
+			dimValues = new int[] {
+				getC_SubAcct_ID(),
+				getAD_OrgTrx_ID() != 0 ? getAD_OrgTrx_ID() : m_acct.getAD_OrgTrx_ID(),
+				getC_Project_ID() != 0 ? getC_Project_ID() : m_acct.getC_Project_ID(),
+				getC_Campaign_ID() != 0 ? getC_Campaign_ID() : m_acct.getC_Campaign_ID(),
+				getC_Activity_ID() != 0 ? getC_Activity_ID() : m_acct.getC_Activity_ID(),
+				getUser1_ID(),
+				getUser2_ID(),
+				getC_LocFrom_ID() != 0 ? getC_LocFrom_ID() : m_acct.getC_LocFrom_ID(),
+				getC_LocTo_ID() != 0 ? getC_LocTo_ID() : m_acct.getC_LocTo_ID()
+			};
+			for (int i = 0; i < dimColumns.length; i++)
+			{
+				if (dimValues[i] > 0)
+					sql.append(" AND ").append(dimColumns[i]).append("=?");
+				else
+					sql.append(" AND ").append(dimColumns[i]).append(" IS NULL");
+			}
+		}
+
+		sql.append(" ORDER BY Fact_Acct_ID");
+
+		PreparedStatement pstmt = null;
+		ResultSet rs = null;
+		try
+		{
+			int pindex = 1;
+			pstmt = DB.prepareStatement(sql.toString(), get_TrxName());
+			pstmt.setInt(pindex++, getC_AcctSchema_ID());
+			pstmt.setInt(pindex++, AD_Table_ID);
+			pstmt.setInt(pindex++, Record_ID);
+			pstmt.setInt(pindex++, m_acct.getAccount_ID());
+			if (Line_ID > 0)
+			{
+				pstmt.setInt(pindex++, Line_ID);
+			}
+			if (MMovement.Table_ID == AD_Table_ID)
+				pstmt.setInt(pindex++, getM_Locator_ID());
+			if (dimValues != null)
+			{
+				for (int dimVal : dimValues)
+				{
+					if (dimVal > 0)
+						pstmt.setInt(pindex++, dimVal);
+				}
+			}
+			rs = pstmt.executeQuery();
+			MFactAcct firstFact = null;
+			boolean hasSkippedReversed = false;
+			BigDecimal totalDr = Env.ZERO;
+			BigDecimal totalCr = Env.ZERO;
+			BigDecimal totalSourceDr = Env.ZERO;
+			BigDecimal totalSourceCr = Env.ZERO;
+			while (rs.next())
+			{
+				MFactAcct fact = new MFactAcct(getCtx(), rs, get_TrxName());
+				if (m_doc != null && m_doc.isFactAcctReversed(fact.getFact_Acct_ID()))
+				{
+					hasSkippedReversed = true;
+					continue;
+				}
+				if (m_doc != null && fact.getFact_Acct_ID() > 0)
+					m_doc.addReversedFactAcctId(fact.getFact_Acct_ID());
+				if (firstFact == null)
+					firstFact = fact;
+				totalDr = totalDr.add(fact.getAmtAcctDr());
+				totalCr = totalCr.add(fact.getAmtAcctCr());
+				totalSourceDr = totalSourceDr.add(fact.getAmtSourceDr());
+				totalSourceCr = totalSourceCr.add(fact.getAmtSourceCr());
+			}
+			if (firstFact != null)
+			{
+				setAmtAcct(getC_Currency_ID(), totalCr.multiply(multiplier), totalDr.multiply(multiplier));
+				setAmtSource(firstFact.getC_Currency_ID(), totalSourceCr.multiply(multiplier), totalSourceDr.multiply(multiplier));
+				success = true;
+				if (log.isLoggable(Level.FINE)) log.fine(new StringBuilder("(Table=").append(AD_Table_ID)
+					.append(",Record_ID=").append(Record_ID)
+					.append(",Line=").append(Line_ID)
+					.append(", Account=").append(m_acct)
+					.append(",dr=").append(totalDr).append(",cr=").append(totalCr)
+					.append(") - DR=").append(getAmtSourceDr()).append("|").append(getAmtAcctDr())
+					.append(", CR=").append(getAmtSourceCr()).append("|").append(getAmtAcctCr())
+					.toString());
+				//	Dimensions
+				setAD_OrgTrx_ID(firstFact.getAD_OrgTrx_ID());
+				setC_Project_ID(firstFact.getC_Project_ID());
+				setC_ProjectPhase_ID(firstFact.getC_ProjectPhase_ID());
+				setC_ProjectTask_ID(firstFact.getC_ProjectTask_ID());
+				setC_Activity_ID(firstFact.getC_Activity_ID());
+				setC_Campaign_ID(firstFact.getC_Campaign_ID());
+				setC_SalesRegion_ID(firstFact.getC_SalesRegion_ID());
+				setC_LocFrom_ID(firstFact.getC_LocFrom_ID());
+				setC_LocTo_ID(firstFact.getC_LocTo_ID());
+				setM_Product_ID(firstFact.getM_Product_ID());
+				setM_Locator_ID(firstFact.getM_Locator_ID());
+				setA_Asset_ID(firstFact.getA_Asset_ID());
+				setM_Warehouse_ID(firstFact.getM_Warehouse_ID());
+				setC_Tax_ID(firstFact.getC_Tax_ID());
+				setC_Charge_ID(firstFact.getC_Charge_ID());
+				setC_CostCenter_ID(firstFact.getC_CostCenter_ID());
+				setC_Department_ID(firstFact.getC_Department_ID());
+				setC_Employee_ID(firstFact.getC_Employee_ID());
+				setUser1_ID(firstFact.getUser1_ID());
+				setUser2_ID(firstFact.getUser2_ID());
+				setC_UOM_ID(firstFact.getC_UOM_ID());
+				setM_AttributeSetInstance_ID(firstFact.getM_AttributeSetInstance_ID());
+				setCustomFieldText1(firstFact.getCustomFieldText1());
+				setCustomFieldText2(firstFact.getCustomFieldText2());
+				setCustomFieldText3(firstFact.getCustomFieldText3());
+				setCustomFieldText4(firstFact.getCustomFieldText4());
+				//	Org for cross charge
+				setAD_Org_ID(firstFact.getAD_Org_ID());
+				if (firstFact.getQty() != null)
+				{
+					if (getC_UOM_ID() != 0)
+					{
+						int precision = MUOM.getPrecision(getCtx(), getC_UOM_ID());
+						setQty(firstFact.getQty().multiply(multiplier).negate().setScale(precision, RoundingMode.HALF_UP));
+					}
+					else
+						setQty(firstFact.getQty().multiply(multiplier).negate().stripTrailingZeros());
+				}
+			}
+			else if (hasSkippedReversed)
+			{
+				setAmtAcct(getC_Currency_ID(), Env.ZERO, Env.ZERO);
+				setAmtSource(getC_Currency_ID(), Env.ZERO, Env.ZERO);
+				success = true;
+			}
+			else
+				log.warning(new StringBuilder("Not Found (try later) ")
+					.append(",C_AcctSchema_ID=").append(getC_AcctSchema_ID())
+					.append(", AD_Table_ID=").append(AD_Table_ID)
+					.append(",Record_ID=").append(Record_ID)
+					.append(",Line_ID=").append(Line_ID)
+					.append(", Account_ID=").append(m_acct.getAccount_ID()).toString());
+		}
+		catch (SQLException e)
+		{
+			log.log(Level.SEVERE, sql.toString(), e);
+		}
+		finally
+		{
+			DB.close(rs, pstmt);
+			rs = null; pstmt = null;
+		}
+		return success;
+	}   //  updateReverseLineSum
 
 	/**
 	 * Returns true if this FactLine and the given FactLine have the same accounting dimensions.
