@@ -26,6 +26,7 @@ package org.adempiere.webui.editor;
 
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -311,7 +312,7 @@ public class WEditableChosenboxSearchEditor extends WEditor implements ContextMe
 
 	/**
 	 * IDs already selected are kept; the ones chosen in the info window are appended
-	 * and, if already selected, get the values coming from the info window.
+	 * and, if already selected, keep their values merged with the values edited in the info window.
 	 * @param ip info panel
 	 * @param selectedKeys keys selected in the info panel
 	 */
@@ -325,8 +326,14 @@ public class WEditableChosenboxSearchEditor extends WEditor implements ContextMe
 		for (Object key : selectedKeys)
 		{
 			int id = toID(key);
-			if (id > 0)
-				newSelection.add(id, valuesByRecord.get(id));
+			if (id <= 0)
+				continue;
+			// the info window returns only the columns edited there: keep the values edited before
+			Map<String, Object> values = new LinkedHashMap<>(newSelection.getValues(id));
+			Map<String, Object> editedValues = valuesByRecord.get(id);
+			if (editedValues != null)
+				values.putAll(editedValues);
+			newSelection.add(id, values);
 		}
 		updateValue(newSelection);
 		refreshChosenbox();

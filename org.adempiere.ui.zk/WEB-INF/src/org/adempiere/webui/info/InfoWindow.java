@@ -3567,6 +3567,9 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 					else
 					{
 						restoreOriginalValues(row);
+						// edit on selection: a new selection of the record takes the values shown at that time as original values
+						if (editOnSelectionEnabled && col0 instanceof IDColumn && ((IDColumn) col0).getRecord_ID() != null)
+							originalValuesOfSelection.remove(((IDColumn) col0).getRecord_ID());
 					}
 				}
 			}

@@ -238,6 +238,8 @@ public class EditableMultiSelection
 		private LinkedHashMap<String, String> columns = null;
 		private boolean insideBrackets = false;
 		private boolean readingColumnValue = false;
+		/** index of the character being parsed */
+		private int position = 0;
 
 		private Parser(String value, EditableMultiSelection selection)
 		{
@@ -247,14 +249,14 @@ public class EditableMultiSelection
 
 		private void parse()
 		{
-			for (int i = 0; i < value.length(); i++)
+			for (position = 0; position < value.length(); position++)
 			{
-				char c = value.charAt(i);
+				char c = value.charAt(position);
 				if (c == '\\')
 				{
-					if (i + 1 >= value.length())
+					if (position + 1 >= value.length())
 						throw error("escape at end of text");
-					c = value.charAt(++i);
+					c = value.charAt(++position);
 					if (!insideBrackets)
 						throw error("escape outside of brackets");
 					currentColumnText().append(c);
@@ -315,7 +317,7 @@ public class EditableMultiSelection
 			if (!readingColumnValue)
 			{
 				if (name.length() > 0)
-					throw error("column '" + name + "' without ':'");
+					throw error("column without ':'");
 			}
 			else
 			{
@@ -347,7 +349,7 @@ public class EditableMultiSelection
 				}
 				catch (NumberFormatException e)
 				{
-					throw error("invalid ID '" + idText + "'");
+					throw error("invalid ID");
 				}
 				LinkedHashMap<String, String> values = selection.records.get(recordId);
 				if (values == null)
@@ -362,9 +364,14 @@ public class EditableMultiSelection
 			columns = null;
 		}
 
+		/**
+		 * The parsed value is not included in the message, as it can contain data typed by the user
+		 * @param reason
+		 * @return exception with the reason and the position of the error
+		 */
 		private IllegalArgumentException error(String reason)
 		{
-			return new IllegalArgumentException("Invalid editable multiple selection (" + reason + "): " + value);
+			return new IllegalArgumentException("Invalid editable multiple selection (" + reason + ") at position " + position);
 		}
 	}
 }
