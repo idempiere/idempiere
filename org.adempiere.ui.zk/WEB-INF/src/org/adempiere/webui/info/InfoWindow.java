@@ -24,16 +24,21 @@ package org.adempiere.webui.info;
 import static org.adempiere.webui.LayoutUtils.isLabelAboveInputForSmallWidth;
 
 import java.io.File;
+import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.Properties;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.logging.Level;
@@ -177,7 +182,7 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = 615852605072547785L;
+	private static final long serialVersionUID = -4753821255060859549L;
 
 	private static final String ON_QUERY_AFTER_CHANGE = "onQueryAfterChange";
 	
@@ -222,6 +227,12 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 	private Map<Object, List<Object>> cacheOriginalValues = new HashMap<>();
 	private Map<Object, List<Object>> temporarySelectedData = new HashMap<>(); 	
 	private WInfoWindowListItemRenderer infoWindowListItemRenderer = null;
+	/** Editable columns are enabled for the selected rows also in lookup mode, see {@link #enableEditOnSelection()} */
+	private boolean editOnSelectionEnabled = false;
+	/** Edit on selection: values of a row when it was selected for the first time (record ID -&gt; values from column 1), kept across queries */
+	private Map<Integer, List<Object>> originalValuesOfSelection = new HashMap<>();
+	/** Edit on selection: columns changed by the user in the selected rows (record ID -&gt; column names), also when changed back to the original value */
+	private Map<Integer, Set<String>> editedColumnsOfSelection = new HashMap<>();
 	
 	// F3P: export 
 	
@@ -444,6 +455,120 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 			initExport();
 	}
 	
+	/**
+	 * Enable the editable info columns (IsReadOnly=N) for the selected rows when the info window
+	 * is opened in lookup mode with multiple selection.<br/>
+	 * By default the info columns are editable only when the info window has a process.
+	 * @return true if there is at least one editable info column
+	 */
+	public boolean enableEditOnSelection()
+	{
+		if (!isLookup() || !p_multipleSelection || infoColumns == null || infoWindowListItemRenderer == null)
+			return false;
+		boolean hasEditableColumn = false;
+		for (InfoColumnVO infoColumn : infoColumns)
+		{
+			if (!infoColumn.isReadOnly())
+			{
+				hasEditableColumn = true;
+				break;
+			}
+		}
+		if (!hasEditableColumn)
+			return false;
+		if (editOnSelectionEnabled)
+			return true;
+
+		editOnSelectionEnabled = true;
+		if (!hasEditable)
+		{
+			hasEditable = true;
+			contentPanel.setAllowIDColumnForReadWrite(true);
+			infoWindowListItemRenderer.addTableValueChangeListener(contentPanel);
+		}
+		prepareTable();
+		//use only checkmark for selection of row
+		contentPanel.setNonselectableTags("*");
+		contentPanel.repaint();
+		return true;
+	}
+
+	/**
+	 * Get the values of the editable columns changed by the user in the selected rows
+	 * @return record ID -&gt; (column name of the info column -&gt; cell value), in selection order; only the
+	 * columns whose value differs from the value of the row when it was selected; empty if nothing is selected
+	 */
+	public Map<Integer, Map<String, Object>> getEditableValuesOfSelection()
+	{
+		Map<Integer, Map<String, Object>> valuesByRecord = new LinkedHashMap<>();
+		if (contentPanel == null || columnInfos == null)
+			return valuesByRecord;
+		for (List<Object> row : getSelectedRowInfo().values())
+		{
+			if (row == null || row.isEmpty() || !(row.get(0) instanceof IDColumn))
+				continue;
+			Integer recordId = ((IDColumn) row.get(0)).getRecord_ID();
+			if (recordId == null)
+				continue;
+			List<Object> originalRow = originalValuesOfSelection.get(recordId);
+			Map<String, Object> valuesByColumn = new LinkedHashMap<>();
+			for (int i = 1; i < columnInfos.length && i < row.size(); i++)
+			{
+				if (columnInfos[i].isReadOnly() || Util.isEmpty(columnInfos[i].getColumnName(), true))
+					continue;
+				Object value = row.get(i);
+				if (originalRow != null && i - 1 < originalRow.size() && isSameCellValue(originalRow.get(i - 1), value))
+					continue;
+				if (value instanceof IDColumn)
+					value = ((IDColumn) value).getRecord_ID();
+				valuesByColumn.put(columnInfos[i].getColumnName(), value);
+			}
+			valuesByRecord.put(recordId, valuesByColumn);
+		}
+		return valuesByRecord;
+	}
+
+	/**
+	 * Get the editable columns changed by the user in the selected rows, including the ones changed back
+	 * to the original value (not returned by {@link #getEditableValuesOfSelection()}).
+	 * @return record ID -&gt; column names of the info columns; empty if nothing was changed
+	 */
+	public Map<Integer, Set<String>> getEditedColumnsOfSelection()
+	{
+		Map<Integer, Set<String>> columnsByRecord = new HashMap<>();
+		for (Map.Entry<Integer, Set<String>> entry : editedColumnsOfSelection.entrySet())
+			columnsByRecord.put(entry.getKey(), new HashSet<>(entry.getValue()));
+		return columnsByRecord;
+	}
+
+	/**
+	 * @param original cell value when the row was selected
+	 * @param current current cell value
+	 * @return true if the cell value was not changed (null and empty string are the same, numbers are compared by value)
+	 */
+	private boolean isSameCellValue(Object original, Object current)
+	{
+		if (original instanceof String && ((String) original).isEmpty())
+			original = null;
+		if (current instanceof String && ((String) current).isEmpty())
+			current = null;
+		if (original instanceof IDColumn)
+			original = ((IDColumn) original).getRecord_ID();
+		if (current instanceof IDColumn)
+			current = ((IDColumn) current).getRecord_ID();
+		if (original instanceof KeyNamePair)
+			original = ((KeyNamePair) original).getKey();
+		if (current instanceof KeyNamePair)
+			current = ((KeyNamePair) current).getKey();
+		if (original instanceof ValueNamePair)
+			original = ((ValueNamePair) original).getValue();
+		if (current instanceof ValueNamePair)
+			current = ((ValueNamePair) current).getValue();
+		if (original instanceof BigDecimal && current instanceof BigDecimal)
+			return ((BigDecimal) original).compareTo((BigDecimal) current) == 0;
+		return Objects.equals(original, current);
+	}
+
 	/**
 	 * set focus to first parameter editor
 	 */
@@ -1179,7 +1304,7 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 		List<InfoColumnVO> gridDisplayedIC = new ArrayList<>();				
 		gridDisplayedIC.add(null); // First column does not have any matching info column		
 		
-		boolean haveNotProcess = !haveProcess; // A field is editable only if is not read-only and there is a process
+		boolean forceReadOnly = !haveProcess && !editOnSelectionEnabled; // A field is editable only if is not read-only and there is a process (or edit on selection is enabled)
 
 		int i = -1;
 		for(InfoColumnVO infoColumn : infoColumns) 
@@ -1196,7 +1321,7 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 					if (infoColumn.getSelectClause().equalsIgnoreCase(keySelectClause))
 						continue;
 					
-					columnInfo = new ColumnInfo(infoColumn.getNameTrl(), colSQL, DisplayType.getClass(infoColumn.getAD_Reference_ID(), true), infoColumn.isReadOnly() || haveNotProcess);
+					columnInfo = new ColumnInfo(infoColumn.getNameTrl(), colSQL, DisplayType.getClass(infoColumn.getAD_Reference_ID(), true), infoColumn.isReadOnly() || forceReadOnly);
 				}
 				else if (LookupFactoryHelper.isLookup(infoColumn))
 				{
@@ -1207,7 +1332,7 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 				        editor.setMandatory(false);
 				        editor.setReadWrite(false);
 				        editorMap.put(colSQL, editor);
-						columnInfo = new ColumnInfo(infoColumn.getNameTrl(), colSQL, ValueNamePair.class, (String)null, infoColumn.isReadOnly() || haveNotProcess);
+						columnInfo = new ColumnInfo(infoColumn.getNameTrl(), colSQL, ValueNamePair.class, (String)null, infoColumn.isReadOnly() || forceReadOnly);
 					}
 					else
 					{
@@ -1216,7 +1341,7 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 				}
 				else  
 				{
-					columnInfo = new ColumnInfo(infoColumn.getNameTrl(), colSQL, DisplayType.getClass(infoColumn.getAD_Reference_ID(), true), infoColumn.isReadOnly() || haveNotProcess);
+					columnInfo = new ColumnInfo(infoColumn.getNameTrl(), colSQL, DisplayType.getClass(infoColumn.getAD_Reference_ID(), true), infoColumn.isReadOnly() || forceReadOnly);
 				}
 				columnInfo.setColDescription(infoColumn.getDescriptionTrl());
 				columnInfo.setAD_Reference_ID(infoColumn.getAD_Reference_ID());
@@ -1266,7 +1391,7 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 		MLookupInfo lookupInfo = MLookupFactory.getLookupInfo(Env.getCtx(), p_WindowNo, 0, infoColumn.getAD_Reference_ID(), Env.getLanguage(Env.getCtx()), columnName, infoColumn.getAD_Reference_Value_ID(), false, validationCode);
 		String displayColumn = lookupInfo.DisplayColumn;
 		
-		boolean haveNotProcess = !haveProcess; // A field is editable only if is not readonly and there is a process;
+		boolean forceReadOnly = !haveProcess && !editOnSelectionEnabled; // A field is editable only if is not readonly and there is a process (or edit on selection is enabled);
 				
 		int index = infoColumn.getSelectClause().indexOf(".");
 		if (index >= 0 && index == infoColumn.getSelectClause().lastIndexOf("."))
@@ -1279,7 +1404,7 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 					if (tableInfo.getTableName().equalsIgnoreCase(lookupInfo.TableName))
 					{
 						displayColumn = displayColumn.replace(lookupInfo.TableName+".", tableInfo.getSynonym()+".");
-						ColumnInfo columnInfo = new ColumnInfo(infoColumn.getNameTrl(), displayColumn, KeyNamePair.class, infoColumn.getSelectClause(), infoColumn.isReadOnly() || haveNotProcess, displayColumn, infoColumn.getSelectClause());
+						ColumnInfo columnInfo = new ColumnInfo(infoColumn.getNameTrl(), displayColumn, KeyNamePair.class, infoColumn.getSelectClause(), infoColumn.isReadOnly() || forceReadOnly, displayColumn, infoColumn.getSelectClause());
 						return columnInfo;
 					}
 					else
@@ -1301,7 +1426,7 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 			colSQL += " AS " + infoColumn.getColumnName();
         editorMap.put(colSQL, editor);
         Class<?> colClass = columnName.endsWith("_ID") || columnName.equals("CreatedBy") || columnName.equals("UpdatedBy") ? KeyNamePair.class : String.class;
-        ColumnInfo columnInfo = new ColumnInfo(infoColumn.getNameTrl(), colSQL, colClass, (String)null, infoColumn.isReadOnly() || haveNotProcess, displayColumn, infoColumn.getSelectClause());
+        ColumnInfo columnInfo = new ColumnInfo(infoColumn.getNameTrl(), colSQL, colClass, (String)null, infoColumn.isReadOnly() || forceReadOnly, displayColumn, infoColumn.getSelectClause());
 		return columnInfo;
 	}
 
@@ -3376,6 +3501,12 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 			model.removeFromSelection(row);
 			contentPanel.setValueAt(val, rowIndex, colIndex);		
 			model.addToSelection(row);
+
+			// edit on selection: keep the changed column, to know when a value was changed back to the original one
+			Object id = contentPanel.getValueAt(rowIndex, 0);
+			if (editOnSelectionEnabled && id instanceof IDColumn && ((IDColumn) id).getRecord_ID() != null
+					&& !Util.isEmpty(columnInfos[colIndex].getColumnName(), true))
+				editedColumnsOfSelection.computeIfAbsent(((IDColumn) id).getRecord_ID(), k -> new HashSet<>()).add(columnInfos[colIndex].getColumnName());
 			
 			Clients.resize(contentPanel);
 		}
@@ -3427,6 +3558,14 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 			
 			cacheOriginalValues.put(viewIdKey, row);
 		}
+
+		// edit on selection: keep the first original values of the record, also after a new query
+		if (editOnSelectionEnabled)
+		{
+			Object id = contentPanel.getValueAt(rowIndex, 0);
+			if (id instanceof IDColumn && ((IDColumn) id).getRecord_ID() != null)
+				originalValuesOfSelection.computeIfAbsent(((IDColumn) id).getRecord_ID(), k -> cacheOriginalValues.get(viewIdKey));
+		}
 	}
 		
 	@Override
@@ -3451,6 +3590,12 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 					else
 					{
 						restoreOriginalValues(row);
+						// edit on selection: a new selection of the record takes the values shown at that time as original values
+						if (editOnSelectionEnabled && col0 instanceof IDColumn && ((IDColumn) col0).getRecord_ID() != null)
+						{
+							originalValuesOfSelection.remove(((IDColumn) col0).getRecord_ID());
+							editedColumnsOfSelection.remove(((IDColumn) col0).getRecord_ID());
+						}
 					}
 				}
 			}

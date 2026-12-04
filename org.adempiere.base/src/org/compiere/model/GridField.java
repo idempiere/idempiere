@@ -1180,6 +1180,9 @@ public class GridField
 		//  cannot be validated
 		if (!isLookup() || m_lookup == null)
 			return true;
+		//  value has edited column values besides the IDs, not validated against the lookup
+		if (DisplayType.isEditableChosenMultipleSelection(getDisplayType()))
+			return true;
 		if (getDisplayType() == DisplayType.ChosenMultipleSelectionList) {
 			boolean allValid = true;
 			for (String vals : ((String)m_value).split(",")) {
@@ -1276,6 +1279,7 @@ public class GridField
 		//  cannot be validated
 		if (!isLookup()
 			|| m_lookup == null
+			|| DisplayType.isEditableChosenMultipleSelection(getDisplayType())
 			|| m_lookup.containsKey(m_value))
 			return true;
 		//	it's not null, a lookup and does not have the key
