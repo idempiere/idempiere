@@ -81,6 +81,7 @@ public class ColumnLookup implements BiFunction<String, Object, Object> {
 							return getLookupDisplay(column, (Number) key);
 						} else if ((column.getAD_Reference_ID()==DisplayType.ChosenMultipleSelectionList 
 								|| column.getAD_Reference_ID()==DisplayType.ChosenMultipleSelectionSearch
+								|| column.getAD_Reference_ID()==DisplayType.ChosenMultipleSelectionSearchEditable
 								|| column.getAD_Reference_ID()==DisplayType.ChosenMultipleSelectionTable) && (key instanceof String)) {
 							return getMultiLookupDisplay(column, (String) key);
 						} else if (DisplayType.Location == column.getAD_Reference_ID() && (key instanceof Number)) {
