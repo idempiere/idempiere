@@ -27,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mockStatic;
@@ -39,6 +40,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 
+import org.adempiere.exceptions.DBException;
 import org.compiere.model.MAccount;
 import org.compiere.model.MAcctSchema;
 import org.compiere.model.MActivity;
@@ -56,8 +58,11 @@ import org.compiere.model.MInOutLine;
 import org.compiere.model.MManualCostDetail;
 import org.compiere.model.MOrder;
 import org.compiere.model.MOrderLine;
+import org.compiere.model.MPeriod;
+import org.compiere.model.MPeriodControl;
 import org.compiere.model.MPriceList;
 import org.compiere.model.MPriceListVersion;
+import org.compiere.model.MProcess;
 import org.compiere.model.MProduct;
 import org.compiere.model.MProductCategory;
 import org.compiere.model.MProductCategoryAcct;
@@ -68,9 +73,12 @@ import org.compiere.model.MProject;
 import org.compiere.model.MProjectIssue;
 import org.compiere.model.MSalesRegion;
 import org.compiere.model.ProductCost;
+import org.compiere.model.Query;
 import org.compiere.process.DocAction;
 import org.compiere.process.DocumentEngine;
 import org.compiere.process.ProcessInfo;
+import org.compiere.process.ProcessInfoParameter;
+import org.compiere.process.ServerProcessCtl;
 import org.compiere.util.CacheMgt;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
@@ -666,6 +674,7 @@ public class ManualCostTest extends AbstractTestCase
 			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(projIssue, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
 			projIssue.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, projIssue.getDocStatus());
 			proj.load(getTrxName());
 			assertEquals(DocAction.STATUS_Completed, projIssue.getDocStatus());
 			assertEquals(0, new BigDecimal("26.40").compareTo(projIssue.getCostAmt()), "C_ProjectIssue.CostAmt should equal material + manual (26.40)");
@@ -811,6 +820,7 @@ public class ManualCostTest extends AbstractTestCase
 			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(projIssue, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
 			projIssue.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, projIssue.getDocStatus());
 
 			// Simulate unposted original (GardenWorld may have immediate accounting enabled)
 			DB.executeUpdateEx("DELETE FROM Fact_Acct WHERE AD_Table_ID=? AND Record_ID=?",
@@ -907,6 +917,8 @@ public class ManualCostTest extends AbstractTestCase
 
 			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(so, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
+			so.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, so.getDocStatus());
 
 			MInOut shipment = new MInOut(so, DictionaryIDs.C_DocType.MM_SHIPMENT.id, today);
 			shipment.saveEx();
@@ -918,6 +930,7 @@ public class ManualCostTest extends AbstractTestCase
 			info = MWorkflow.runDocumentActionWorkflow(shipment, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
 			shipment.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, shipment.getDocStatus());
 
 			String err = DocumentEngine.postImmediate(Env.getCtx(), shipment.getAD_Client_ID(), MInOut.Table_ID, shipment.get_ID(), false, getTrxName());
 			assertNull(err, "Shipment posting failed: " + err);
@@ -1060,6 +1073,7 @@ public class ManualCostTest extends AbstractTestCase
 			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(prod, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
 			prod.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, prod.getDocStatus());
 
 			String err = DocumentEngine.postImmediate(Env.getCtx(), prod.getAD_Client_ID(), MProduction.Table_ID, prod.get_ID(), false, getTrxName());
 			assertNull(err, "Production posting failed: " + err);
@@ -1174,6 +1188,8 @@ public class ManualCostTest extends AbstractTestCase
 
 			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(so, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
+			so.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, so.getDocStatus());
 
 			MInOut shipment = new MInOut(so, DictionaryIDs.C_DocType.MM_SHIPMENT.id, today);
 			shipment.saveEx();
@@ -1185,6 +1201,7 @@ public class ManualCostTest extends AbstractTestCase
 			info = MWorkflow.runDocumentActionWorkflow(shipment, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
 			shipment.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, shipment.getDocStatus());
 
 			String err = DocumentEngine.postImmediate(Env.getCtx(), shipment.getAD_Client_ID(), MInOut.Table_ID, shipment.get_ID(), false, getTrxName());
 			assertNull(err, "Shipment posting failed: " + err);
@@ -1286,6 +1303,8 @@ public class ManualCostTest extends AbstractTestCase
 
 			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(so, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
+			so.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, so.getDocStatus());
 
 			MInOut shipment = new MInOut(so, DictionaryIDs.C_DocType.MM_SHIPMENT.id, today);
 			shipment.saveEx();
@@ -1297,6 +1316,7 @@ public class ManualCostTest extends AbstractTestCase
 			info = MWorkflow.runDocumentActionWorkflow(shipment, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
 			shipment.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, shipment.getDocStatus());
 
 			int bpLocId = shipment.getC_BPartner_Location_ID();
 			String bpSalesRegionSql = "SELECT COALESCE(C_SalesRegion_ID,0) FROM C_BPartner_Location WHERE C_BPartner_Location_ID=?";
@@ -1409,6 +1429,8 @@ public class ManualCostTest extends AbstractTestCase
 
 			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(po, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
+			po.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, po.getDocStatus());
 
 			MInOut receipt = new MInOut(po, DictionaryIDs.C_DocType.MM_RECEIPT.id, today);
 			receipt.saveEx();
@@ -1421,6 +1443,7 @@ public class ManualCostTest extends AbstractTestCase
 			info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
 			receipt.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, receipt.getDocStatus());
 			if (!receipt.isPosted())
 			{
 				String err = DocumentEngine.postImmediate(Env.getCtx(), receipt.getAD_Client_ID(), MInOut.Table_ID, receipt.get_ID(), false, getTrxName());
@@ -1464,6 +1487,8 @@ public class ManualCostTest extends AbstractTestCase
 
 			info = MWorkflow.runDocumentActionWorkflow(so, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
+			so.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, so.getDocStatus());
 
 			MInOut shipment = new MInOut(so, DictionaryIDs.C_DocType.MM_SHIPMENT.id, today);
 			shipment.saveEx();
@@ -1476,6 +1501,7 @@ public class ManualCostTest extends AbstractTestCase
 			info = MWorkflow.runDocumentActionWorkflow(shipment, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
 			shipment.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, shipment.getDocStatus());
 
 			String err = DocumentEngine.postImmediate(Env.getCtx(), shipment.getAD_Client_ID(), MInOut.Table_ID, shipment.get_ID(), false, getTrxName());
 			assertNull(err, "Shipment posting failed: " + err);
@@ -1532,6 +1558,30 @@ public class ManualCostTest extends AbstractTestCase
 			assertFactBalanced(revFacts);
 			assertEquals(3, revFacts.size(), "Expected 3 reversal Fact_Acct lines");
 
+			boolean revCogs = false, revAsset = false, revCharge = false;
+			for (MFactAcct fa : revFacts)
+			{
+				if (fa.getAccount_ID() == cogsAcct.getAccount_ID())
+				{
+					revCogs = true;
+					assertEquals(0, new BigDecimal("36.00").compareTo(fa.getAmtAcctCr()), "Reversal CoGS CR mismatch");
+					assertEquals(0, fa.getAmtAcctDr().signum(), "Reversal CoGS DR must be zero");
+				}
+				else if (fa.getAccount_ID() == assetAcct.getAccount_ID())
+				{
+					revAsset = true;
+					assertEquals(0, new BigDecimal("20.00").compareTo(fa.getAmtAcctDr()), "Reversal Asset DR mismatch");
+					assertEquals(0, fa.getAmtAcctCr().signum(), "Reversal Asset CR must be zero");
+				}
+				else if (fa.getAccount_ID() == chargeAcct.getAccount_ID())
+				{
+					revCharge = true;
+					assertEquals(0, new BigDecimal("16.00").compareTo(fa.getAmtAcctDr()), "Reversal Charge DR mismatch");
+					assertEquals(0, fa.getAmtAcctCr().signum(), "Reversal Charge CR must be zero");
+				}
+			}
+			assertTrue(revCogs && revAsset && revCharge, "Missing expected reversal CoGS/Asset/Charge entries");
+
 			MInOutLine[] revLines = revShipment.getLines(true);
 			assertEquals(1, revLines.length);
 			List<MManualCostDetail> revDetails = MManualCostDetail.getByLine(Env.getCtx(), as.get_ID(),
@@ -1543,6 +1593,517 @@ public class ManualCostTest extends AbstractTestCase
 		finally
 		{
 			CacheMgt.get().reset(MProductCategoryAcct.Table_Name);
+		}
+	}
+
+	@Test
+	public void testBatchLotMixedFixedAndPercentManualCost()
+	{
+		MClient client = MClient.get(Env.getCtx());
+		MAcctSchema as = client.getAcctSchema();
+		assertEquals(MCostElement.COSTINGMETHOD_AveragePO, as.getCostingMethod());
+		Timestamp today = TimeUtil.getDay(getLoginDate());
+
+		try (MockedStatic<MProduct> mockedProduct = mockStatic(MProduct.class, org.mockito.Mockito.CALLS_REAL_METHODS);
+			 MockedStatic<MProductCategory> mockedCategory = mockStatic(MProductCategory.class, org.mockito.Mockito.CALLS_REAL_METHODS))
+		{
+			MProductCategory lotCategory = new MProductCategory(Env.getCtx(), 0, getTrxName());
+			lotCategory.setName("testBatchLotMixedManualCost");
+			lotCategory.saveEx();
+			mockedCategory.when(() -> MProductCategory.get(any(Properties.class), eq(lotCategory.get_ID()))).thenReturn(lotCategory);
+			mockedCategory.when(() -> MProductCategory.get(eq(lotCategory.get_ID()))).thenReturn(lotCategory);
+
+			MProductCategoryAcct lotLevelAcct = MProductCategoryAcct.get(lotCategory.get_ID(), as.get_ID(), getTrxName());
+			lotLevelAcct = new MProductCategoryAcct(Env.getCtx(), lotLevelAcct, getTrxName());
+			lotLevelAcct.setCostingLevel(MAcctSchema.COSTINGLEVEL_BatchLot);
+			lotLevelAcct.saveEx();
+			CacheMgt.get().reset(MProductCategoryAcct.Table_Name);
+
+			MProduct product = createTestProduct("testBatchLotMixedManualCost", today);
+			product.setM_Product_Category_ID(lotCategory.get_ID());
+			product.setM_AttributeSet_ID(DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id);
+			product.saveEx();
+			mockProductGet(mockedProduct, product);
+			assertEquals(MAcctSchema.COSTINGLEVEL_BatchLot, product.getCostingLevel(as));
+
+			MAttributeSetInstance asi = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			asi.setM_AttributeSet_ID(DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id);
+			asi.setLot("Lot-MC-Mix-1");
+			asi.saveEx();
+
+			// Cost Element 1: fixed 3.00 on ASI-specific row + 10% on ASI=0 row
+			MCostElement ce1 = createManualCostElement("BatchLot_Mix1", MCostElement.COSTELEMENTTYPE_BurdenMOverhead, DictionaryIDs.C_Charge.BANK.id, true);
+			MCost cost1Asi = MCost.get(product, asi.get_ID(), as, 0, ce1.getM_CostElement_ID(), getTrxName());
+			cost1Asi.setCurrentCostPrice(new BigDecimal("3.00"));
+			cost1Asi.saveEx();
+			MCost cost1Zero = MCost.get(product, 0, as, 0, ce1.getM_CostElement_ID(), getTrxName());
+			cost1Zero.setPercent(10);
+			cost1Zero.saveEx();
+
+			// Cost Element 2: 10% on ASI-specific row + fixed 3.00 on ASI=0 row
+			MCostElement ce2 = createManualCostElement("BatchLot_Mix2", MCostElement.COSTELEMENTTYPE_Overhead, DictionaryIDs.C_Charge.COMMISSIONS.id, true);
+			MCost cost2Asi = MCost.get(product, asi.get_ID(), as, 0, ce2.getM_CostElement_ID(), getTrxName());
+			cost2Asi.setPercent(10);
+			cost2Asi.saveEx();
+			MCost cost2Zero = MCost.get(product, 0, as, 0, ce2.getM_CostElement_ID(), getTrxName());
+			cost2Zero.setCurrentCostPrice(new BigDecimal("3.00"));
+			cost2Zero.saveEx();
+
+			// At qty = 2 and material cost = 20.00:
+			// fixed = 3.00 * 2 = 6.00, percent = 20.00 * 10% = 2.00 -> consolidated = 8.00 (not 8.60)
+			ManualCost[] manualCosts = MCost.getManualCosts(product, asi.get_ID(), as, getAD_Org_ID(),
+					new BigDecimal("20.00"), new BigDecimal("2"), getTrxName());
+			assertEquals(2, manualCosts.length, "Expected 2 consolidated ManualCost entries");
+
+			Map<Integer, BigDecimal> amtByCE = new HashMap<>();
+			for (ManualCost mc : manualCosts)
+				amtByCE.put(mc.getCostElement().getM_CostElement_ID(), mc.getAmount());
+
+			assertEquals(0, new BigDecimal("8.00").compareTo(amtByCE.get(ce1.getM_CostElement_ID())),
+					"Expected 8.00 for lot-fixed + ASI0-percent, got " + amtByCE.get(ce1.getM_CostElement_ID()));
+			assertEquals(0, new BigDecimal("8.00").compareTo(amtByCE.get(ce2.getM_CostElement_ID())),
+					"Expected 8.00 for lot-percent + ASI0-fixed, got " + amtByCE.get(ce2.getM_CostElement_ID()));
+		}
+		finally
+		{
+			CacheMgt.get().reset(MProductCategoryAcct.Table_Name);
+		}
+	}
+
+	@Test
+	public void testShipmentRepostRemovesStaleManualCostDetail()
+	{
+		MClient client = MClient.get(Env.getCtx());
+		MAcctSchema as = client.getAcctSchema();
+		assertEquals(MCostElement.COSTINGMETHOD_AveragePO, as.getCostingMethod());
+		Timestamp today = TimeUtil.getDay(getLoginDate());
+
+		try (MockedStatic<MProduct> mockedProduct = mockStatic(MProduct.class, org.mockito.Mockito.CALLS_REAL_METHODS))
+		{
+			MProduct product = createTestProduct("testShipRepostStaleManualCost", today);
+			mockProductGet(mockedProduct, product);
+			receiveProductViaPO(product, BigDecimal.TEN, new BigDecimal("10.00"), today);
+
+			MCostElement ce = createManualCostElement("Repost_Burden", MCostElement.COSTELEMENTTYPE_BurdenMOverhead, DictionaryIDs.C_Charge.BANK.id, true);
+			MCost ceCost = createOrUpdateCost(product, as, ce, new BigDecimal("3.75"), 0);
+
+			MOrder so = new MOrder(Env.getCtx(), 0, getTrxName());
+			so.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			so.setIsSOTrx(true);
+			so.setC_DocTypeTarget_ID(MOrder.DocSubTypeSO_Standard);
+			so.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			so.setDateOrdered(today);
+			so.setDatePromised(today);
+			so.saveEx();
+
+			MOrderLine soLine = new MOrderLine(so);
+			soLine.setLine(10);
+			soLine.setProduct(product);
+			soLine.setQty(new BigDecimal("2"));
+			soLine.setPrice(new BigDecimal("50.00"));
+			soLine.saveEx();
+
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(so, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			so.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, so.getDocStatus());
+
+			MInOut shipment = new MInOut(so, DictionaryIDs.C_DocType.MM_SHIPMENT.id, today);
+			shipment.saveEx();
+			MInOutLine shipLine = new MInOutLine(shipment);
+			shipLine.setOrderLine(soLine, DictionaryIDs.M_Locator.HQ.id, new BigDecimal("2"));
+			shipLine.setQty(new BigDecimal("2"));
+			shipLine.saveEx();
+
+			info = MWorkflow.runDocumentActionWorkflow(shipment, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			shipment.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, shipment.getDocStatus());
+
+			String err = DocumentEngine.postImmediate(Env.getCtx(), shipment.getAD_Client_ID(), MInOut.Table_ID, shipment.get_ID(), false, getTrxName());
+			assertNull(err, "Initial shipment posting failed: " + err);
+
+			List<MManualCostDetail> mcds = MManualCostDetail.getByLine(Env.getCtx(), as.get_ID(),
+					MInOut.Table_ID, shipment.get_ID(), shipLine.get_ID(), getTrxName());
+			assertEquals(1, mcds.size(), "Expected 1 MManualCostDetail row after initial posting");
+			assertEquals(0, new BigDecimal("7.50").compareTo(mcds.get(0).getAmt()));
+
+			// Zero the manual cost rate and repost: stale MManualCostDetail must be deleted
+			ceCost.setCurrentCostPrice(BigDecimal.ZERO);
+			ceCost.saveEx();
+
+			err = DocumentEngine.postImmediate(Env.getCtx(), shipment.getAD_Client_ID(), MInOut.Table_ID, shipment.get_ID(), true, getTrxName());
+			assertNull(err, "Shipment repost after zeroing manual cost failed: " + err);
+
+			mcds = MManualCostDetail.getByLine(Env.getCtx(), as.get_ID(),
+					MInOut.Table_ID, shipment.get_ID(), shipLine.get_ID(), getTrxName());
+			assertTrue(mcds.isEmpty(), "Repost with zero manual cost must remove stale MManualCostDetail rows");
+
+			List<MFactAcct> facts = MFactAcct.createRecordIdQuery(MInOut.Table_ID, shipment.get_ID(), as.get_ID(), getTrxName()).list();
+			assertFactBalanced(facts);
+			assertEquals(2, facts.size(), "Expected only CoGS DR 20.00 and Asset CR 20.00 after zeroing manual cost");
+
+			ProductCost pc = new ProductCost(Env.getCtx(), product.get_ID(), 0, getTrxName());
+			MAccount cogsAcct = pc.getAccount(ProductCost.ACCTTYPE_P_Cogs, as);
+			MAccount assetAcct = pc.getAccount(ProductCost.ACCTTYPE_P_Asset, as);
+			boolean foundCogs = false, foundAsset = false;
+			for (MFactAcct fa : facts)
+			{
+				if (fa.getAccount_ID() == cogsAcct.getAccount_ID())
+				{
+					foundCogs = true;
+					assertEquals(0, new BigDecimal("20.00").compareTo(fa.getAmtAcctDr()), "Reposted CoGS DR mismatch");
+					assertEquals(0, fa.getAmtAcctCr().signum(), "Reposted CoGS CR must be zero");
+				}
+				else if (fa.getAccount_ID() == assetAcct.getAccount_ID())
+				{
+					foundAsset = true;
+					assertEquals(0, new BigDecimal("20.00").compareTo(fa.getAmtAcctCr()), "Reposted Asset CR mismatch");
+					assertEquals(0, fa.getAmtAcctDr().signum(), "Reposted Asset DR must be zero");
+				}
+			}
+			assertTrue(foundCogs && foundAsset, "Missing expected CoGS/Asset entries after repost");
+		}
+	}
+
+	private ProcessInfo runFactAcctReset(int tableId, Timestamp dateFrom, Timestamp dateTo)
+	{
+		return runFactAcctReset(tableId, dateFrom, dateTo, false);
+	}
+
+	private ProcessInfo runFactAcctReset(int tableId, Timestamp dateFrom, Timestamp dateTo, boolean alsoWithoutPostings)
+	{
+		MProcess process = MProcess.get(Env.getCtx(), DictionaryIDs.AD_Process.FACT_ACCT_RESET.id);
+		ProcessInfo pi = new ProcessInfo(process.getName(), process.get_ID());
+		pi.setAD_Client_ID(getAD_Client_ID());
+		pi.setAD_User_ID(getAD_User_ID());
+		pi.setTransactionName(getTrxName());
+		pi.setParameter(new ProcessInfoParameter[] {
+			new ProcessInfoParameter("AD_Client_ID", BigDecimal.valueOf(getAD_Client_ID()), null, null, null),
+			new ProcessInfoParameter("AD_Table_ID", BigDecimal.valueOf(tableId), null, null, null),
+			new ProcessInfoParameter("DeletePosting", "Y", null, null, null),
+			new ProcessInfoParameter("DateAcct", dateFrom, dateTo, null, null),
+			new ProcessInfoParameter("AlsoWithoutPostings", alsoWithoutPostings ? "Y" : "N", null, null, null)
+		});
+		ServerProcessCtl.process(pi, getTrx(), false);
+		return pi;
+	}
+
+	private MInOut createAndPostTestShipment(MProduct product, Timestamp date, BigDecimal qty)
+	{
+		MOrder so = new MOrder(Env.getCtx(), 0, getTrxName());
+		so.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+		so.setIsSOTrx(true);
+		so.setC_DocTypeTarget_ID(MOrder.DocSubTypeSO_Standard);
+		so.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+		so.setDateOrdered(date);
+		so.setDatePromised(date);
+		so.saveEx();
+
+		MOrderLine soLine = new MOrderLine(so);
+		soLine.setLine(10);
+		soLine.setProduct(product);
+		soLine.setQty(qty);
+		soLine.setPrice(new BigDecimal("50.00"));
+		soLine.saveEx();
+
+		ProcessInfo info = MWorkflow.runDocumentActionWorkflow(so, DocAction.ACTION_Complete);
+		assertFalse(info.isError(), info.getSummary());
+		so.load(getTrxName());
+		assertEquals(DocAction.STATUS_Completed, so.getDocStatus());
+
+		MInOut shipment = new MInOut(so, DictionaryIDs.C_DocType.MM_SHIPMENT.id, date);
+		shipment.saveEx();
+		MInOutLine shipLine = new MInOutLine(shipment);
+		shipLine.setOrderLine(soLine, DictionaryIDs.M_Locator.HQ.id, qty);
+		shipLine.setQty(qty);
+		shipLine.saveEx();
+
+		info = MWorkflow.runDocumentActionWorkflow(shipment, DocAction.ACTION_Complete);
+		assertFalse(info.isError(), info.getSummary());
+		shipment.load(getTrxName());
+		assertEquals(DocAction.STATUS_Completed, shipment.getDocStatus());
+
+		String err = DocumentEngine.postImmediate(Env.getCtx(), shipment.getAD_Client_ID(), MInOut.Table_ID, shipment.get_ID(), false, getTrxName());
+		assertNull(err, "Shipment posting failed: " + err);
+		shipment.load(getTrxName());
+		assertTrue(shipment.isPosted(), "Shipment should be posted");
+		return shipment;
+	}
+
+	@Test
+	public void testFactAcctResetDeletesManualCostDetail()
+	{
+		MClient client = MClient.get(Env.getCtx());
+		MAcctSchema as = client.getAcctSchema();
+		assertEquals(MCostElement.COSTINGMETHOD_AveragePO, as.getCostingMethod());
+		Timestamp today = TimeUtil.getDay(getLoginDate());
+		Timestamp yesterday = TimeUtil.addDays(today, -1);
+
+		try (MockedStatic<MProduct> mockedProduct = mockStatic(MProduct.class, org.mockito.Mockito.CALLS_REAL_METHODS))
+		{
+			MProduct product = createTestProduct("testFactAcctResetMC", today);
+			mockProductGet(mockedProduct, product);
+			receiveProductViaPO(product, BigDecimal.TEN, new BigDecimal("10.00"), today);
+
+			MCostElement ce = createManualCostElement("Reset_Burden", MCostElement.COSTELEMENTTYPE_BurdenMOverhead, DictionaryIDs.C_Charge.BANK.id, true);
+			createOrUpdateCost(product, as, ce, new BigDecimal("3.75"), 0);
+
+			MOrder so = new MOrder(Env.getCtx(), 0, getTrxName());
+			so.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			so.setIsSOTrx(true);
+			so.setC_DocTypeTarget_ID(MOrder.DocSubTypeSO_Standard);
+			so.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			so.setDateOrdered(today);
+			so.setDatePromised(today);
+			so.saveEx();
+
+			MOrderLine soLine = new MOrderLine(so);
+			soLine.setLine(10);
+			soLine.setProduct(product);
+			soLine.setQty(new BigDecimal("2"));
+			soLine.setPrice(new BigDecimal("50.00"));
+			soLine.saveEx();
+
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(so, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			so.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, so.getDocStatus());
+
+			MInOut shipment = new MInOut(so, DictionaryIDs.C_DocType.MM_SHIPMENT.id, today);
+			shipment.saveEx();
+			MInOutLine shipLine = new MInOutLine(shipment);
+			shipLine.setOrderLine(soLine, DictionaryIDs.M_Locator.HQ.id, new BigDecimal("2"));
+			shipLine.setQty(new BigDecimal("2"));
+			shipLine.saveEx();
+
+			info = MWorkflow.runDocumentActionWorkflow(shipment, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			shipment.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, shipment.getDocStatus());
+
+			String err = DocumentEngine.postImmediate(Env.getCtx(), shipment.getAD_Client_ID(), MInOut.Table_ID, shipment.get_ID(), false, getTrxName());
+			assertNull(err, "Shipment posting failed: " + err);
+
+			assertEquals(3, MFactAcct.createRecordIdQuery(MInOut.Table_ID, shipment.get_ID(), as.get_ID(), getTrxName()).list().size());
+			List<MManualCostDetail> mcds = MManualCostDetail.getByLine(Env.getCtx(), as.get_ID(),
+					MInOut.Table_ID, shipment.get_ID(), shipLine.get_ID(), getTrxName());
+			assertEquals(1, mcds.size());
+			assertEquals(0, new BigDecimal("7.50").compareTo(mcds.get(0).getAmt()));
+
+			// Resetting an unrelated date range must leave both Fact_Acct and MManualCostDetail intact
+			ProcessInfo piOther = runFactAcctReset(MInOut.Table_ID, yesterday, yesterday);
+			assertFalse(piOther.isError(), piOther.getSummary());
+			assertEquals(3, MFactAcct.createRecordIdQuery(MInOut.Table_ID, shipment.get_ID(), as.get_ID(), getTrxName()).list().size(),
+					"Fact_Acct outside reset date range must remain intact");
+			mcds = MManualCostDetail.getByLine(Env.getCtx(), as.get_ID(),
+					MInOut.Table_ID, shipment.get_ID(), shipLine.get_ID(), getTrxName());
+			assertEquals(1, mcds.size(), "MManualCostDetail must remain when its Fact_Acct remains");
+			assertEquals(0, new BigDecimal("7.50").compareTo(mcds.get(0).getAmt()));
+
+			// Resetting today's date range must delete both Fact_Acct and MManualCostDetail
+			ProcessInfo pi = runFactAcctReset(MInOut.Table_ID, today, today);
+			assertFalse(pi.isError(), pi.getSummary());
+
+			shipment.load(getTrxName());
+			assertFalse(shipment.isPosted(), "Shipment Posted flag should be reset to N");
+			assertTrue(MFactAcct.createRecordIdQuery(MInOut.Table_ID, shipment.get_ID(), as.get_ID(), getTrxName()).list().isEmpty(),
+					"Fact_Acct rows must be deleted by FactAcctReset");
+			mcds = MManualCostDetail.getByLine(Env.getCtx(), as.get_ID(),
+					MInOut.Table_ID, shipment.get_ID(), shipLine.get_ID(), getTrxName());
+			assertTrue(mcds.isEmpty(), "MManualCostDetail rows must be deleted when their Fact_Acct rows are deleted");
+		}
+	}
+
+	@Test
+	public void testFactAcctResetPropagatesFailure()
+	{
+		MClient client = MClient.get(Env.getCtx());
+		MAcctSchema as = client.getAcctSchema();
+		assertEquals(MCostElement.COSTINGMETHOD_AveragePO, as.getCostingMethod());
+		Timestamp today = TimeUtil.getDay(getLoginDate());
+
+		try (MockedStatic<MProduct> mockedProduct = mockStatic(MProduct.class, org.mockito.Mockito.CALLS_REAL_METHODS))
+		{
+			MProduct product = createTestProduct("testFactAcctResetFail", today);
+			mockProductGet(mockedProduct, product);
+			receiveProductViaPO(product, BigDecimal.TEN, new BigDecimal("10.00"), today);
+
+			MCostElement ce = createManualCostElement("ResetFail_Burden", MCostElement.COSTELEMENTTYPE_BurdenMOverhead, DictionaryIDs.C_Charge.BANK.id, true);
+			createOrUpdateCost(product, as, ce, new BigDecimal("3.75"), 0);
+
+			MOrder so = new MOrder(Env.getCtx(), 0, getTrxName());
+			so.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			so.setIsSOTrx(true);
+			so.setC_DocTypeTarget_ID(MOrder.DocSubTypeSO_Standard);
+			so.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			so.setDateOrdered(today);
+			so.setDatePromised(today);
+			so.saveEx();
+
+			MOrderLine soLine = new MOrderLine(so);
+			soLine.setLine(10);
+			soLine.setProduct(product);
+			soLine.setQty(new BigDecimal("2"));
+			soLine.setPrice(new BigDecimal("50.00"));
+			soLine.saveEx();
+
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(so, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			so.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, so.getDocStatus());
+
+			MInOut shipment = new MInOut(so, DictionaryIDs.C_DocType.MM_SHIPMENT.id, today);
+			shipment.saveEx();
+			MInOutLine shipLine = new MInOutLine(shipment);
+			shipLine.setOrderLine(soLine, DictionaryIDs.M_Locator.HQ.id, new BigDecimal("2"));
+			shipLine.setQty(new BigDecimal("2"));
+			shipLine.saveEx();
+
+			info = MWorkflow.runDocumentActionWorkflow(shipment, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			shipment.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, shipment.getDocStatus());
+
+			String err = DocumentEngine.postImmediate(Env.getCtx(), shipment.getAD_Client_ID(), MInOut.Table_ID, shipment.get_ID(), false, getTrxName());
+			assertNull(err, "Shipment posting failed: " + err);
+
+			assertEquals(3, MFactAcct.createRecordIdQuery(MInOut.Table_ID, shipment.get_ID(), as.get_ID(), getTrxName()).list().size());
+			List<MManualCostDetail> mcds = MManualCostDetail.getByLine(Env.getCtx(), as.get_ID(),
+					MInOut.Table_ID, shipment.get_ID(), shipLine.get_ID(), getTrxName());
+			assertEquals(1, mcds.size());
+			assertEquals(0, new BigDecimal("7.50").compareTo(mcds.get(0).getAmt()));
+
+			ProcessInfo pi;
+			try (MockedStatic<DB> mockedDB = mockStatic(DB.class, org.mockito.Mockito.CALLS_REAL_METHODS))
+			{
+				mockedDB.when(() -> DB.executeUpdateEx(argThat(s -> s != null && s.startsWith("DELETE FROM Fact_Acct")), eq(getTrxName())))
+						.thenThrow(new DBException("Simulated Fact_Acct delete failure"));
+				pi = runFactAcctReset(MInOut.Table_ID, today, today);
+			}
+
+			assertTrue(pi.isError(), "FactAcctReset must report error when Fact_Acct delete fails");
+			assertTrue(pi.getSummary() != null && pi.getSummary().contains("Simulated Fact_Acct delete failure"),
+					"Unexpected error summary: " + pi.getSummary());
+			assertEquals(3, MFactAcct.createRecordIdQuery(MInOut.Table_ID, shipment.get_ID(), as.get_ID(), getTrxName()).list().size(),
+					"Fact_Acct rows must remain after failed delete");
+			mcds = MManualCostDetail.getByLine(Env.getCtx(), as.get_ID(),
+					MInOut.Table_ID, shipment.get_ID(), shipLine.get_ID(), getTrxName());
+			assertEquals(1, mcds.size(), "MManualCostDetail must not be deleted before Fact_Acct delete succeeds");
+			assertEquals(0, new BigDecimal("7.50").compareTo(mcds.get(0).getAmt()));
+		}
+	}
+
+	@Test
+	public void testFactAcctResetPreservesManualCostDetailOutsideScope()
+	{
+		MClient client = MClient.get(Env.getCtx());
+		MAcctSchema as = client.getAcctSchema();
+		assertEquals(MCostElement.COSTINGMETHOD_AveragePO, as.getCostingMethod());
+		Timestamp today = TimeUtil.getDay(getLoginDate());
+
+		MPeriod openPeriod = MPeriod.get(Env.getCtx(), today, getAD_Org_ID(), getTrxName());
+		assertNotNull(openPeriod, "Expected an accounting period for today");
+		MPeriod closedPeriod = new Query(Env.getCtx(), MPeriod.Table_Name, "C_Year_ID=? AND C_Period_ID<>?", getTrxName())
+				.setParameters(openPeriod.getC_Year_ID(), openPeriod.getC_Period_ID())
+				.setOrderBy("StartDate DESC")
+				.first();
+		assertNotNull(closedPeriod, "Expected another accounting period in the same fiscal year");
+		Timestamp closedDate = TimeUtil.getDay(closedPeriod.getStartDate());
+
+		try (MockedStatic<MProduct> mockedProduct = mockStatic(MProduct.class, org.mockito.Mockito.CALLS_REAL_METHODS))
+		{
+			MProduct product = createTestProduct("testFactAcctResetScopeMC", today);
+			mockProductGet(mockedProduct, product);
+			receiveProductViaPO(product, new BigDecimal("20"), new BigDecimal("10.00"), today);
+
+			MCostElement ce = createManualCostElement("ResetScope_Burden", MCostElement.COSTELEMENTTYPE_BurdenMOverhead, DictionaryIDs.C_Charge.BANK.id, true);
+			createOrUpdateCost(product, as, ce, new BigDecimal("3.75"), 0);
+
+			// 1. Closed-period shipment with no Fact_Acct rows (Posted='Y', M_ManualCostDetail present)
+			MInOut closedNoFactShip = createAndPostTestShipment(product, today, new BigDecimal("2"));
+			DB.executeUpdateEx("DELETE FROM Fact_Acct WHERE AD_Table_ID=? AND Record_ID=?",
+					new Object[] { MInOut.Table_ID, closedNoFactShip.get_ID() }, getTrxName());
+			DB.executeUpdateEx("UPDATE M_InOut SET DateAcct=?, MovementDate=? WHERE M_InOut_ID=?",
+					new Object[] { closedDate, closedDate, closedNoFactShip.get_ID() }, getTrxName());
+			DB.executeUpdateEx("UPDATE M_ManualCostDetail SET DateAcct=? WHERE AD_Table_ID=? AND Record_ID=?",
+					new Object[] { closedDate, MInOut.Table_ID, closedNoFactShip.get_ID() }, getTrxName());
+
+			// 2. Open-period shipment with Fact_Acct rows (contributes deleted > 0)
+			MInOut openWithFactShip = createAndPostTestShipment(product, today, new BigDecimal("2"));
+
+			// 3. Open-period shipment with no Fact_Acct rows (Posted='Y', M_ManualCostDetail present)
+			MInOut openNoFactShip = createAndPostTestShipment(product, today, new BigDecimal("2"));
+			DB.executeUpdateEx("DELETE FROM Fact_Acct WHERE AD_Table_ID=? AND Record_ID=?",
+					new Object[] { MInOut.Table_ID, openNoFactShip.get_ID() }, getTrxName());
+
+			// Set openPeriod open and closedPeriod closed for Material Delivery / Receipt within this transaction
+			DB.executeUpdateEx("UPDATE C_PeriodControl SET PeriodStatus=? WHERE C_Period_ID=? AND DocBaseType IN (?,?)",
+					new Object[] { MPeriodControl.PERIODSTATUS_Open, openPeriod.getC_Period_ID(),
+							MPeriodControl.DOCBASETYPE_MaterialDelivery, MPeriodControl.DOCBASETYPE_MaterialReceipt },
+					getTrxName());
+			DB.executeUpdateEx("UPDATE C_PeriodControl SET PeriodStatus=? WHERE C_Period_ID=? AND DocBaseType IN (?,?)",
+					new Object[] { MPeriodControl.PERIODSTATUS_Closed, closedPeriod.getC_Period_ID(),
+							MPeriodControl.DOCBASETYPE_MaterialDelivery, MPeriodControl.DOCBASETYPE_MaterialReceipt },
+					getTrxName());
+
+			MAcctSchema manualPeriodAs = MAcctSchema.getCopy(Env.getCtx(), as.get_ID(), getTrxName());
+			manualPeriodAs.setAutoPeriodControl(false);
+
+			Timestamp dateFrom = closedDate.before(today) ? closedDate : today;
+			Timestamp dateTo = closedDate.after(today) ? closedDate : today;
+
+			try (MockedStatic<MAcctSchema> mockedAcctSchema = mockStatic(MAcctSchema.class, org.mockito.Mockito.CALLS_REAL_METHODS))
+			{
+				mockedAcctSchema.when(() -> MAcctSchema.getCopy(any(Properties.class), eq(as.get_ID()), any()))
+						.thenReturn(manualPeriodAs);
+
+				// First reset with AlsoWithoutPostings=false:
+				// openWithFactShip is reset (deleted > 0), while closedNoFactShip and openNoFactShip must keep their manual details.
+				ProcessInfo pi1 = runFactAcctReset(MInOut.Table_ID, dateFrom, dateTo, false);
+				assertFalse(pi1.isError(), pi1.getSummary());
+
+				openWithFactShip.load(getTrxName());
+				assertFalse(openWithFactShip.isPosted(), "Open-period shipment with Fact_Acct must be reset");
+				assertTrue(MFactAcct.createRecordIdQuery(MInOut.Table_ID, openWithFactShip.get_ID(), as.get_ID(), getTrxName()).list().isEmpty(),
+						"Open-period shipment Fact_Acct rows must be deleted");
+				assertTrue(MManualCostDetail.getByRecord(Env.getCtx(), as.get_ID(), MInOut.Table_ID, openWithFactShip.get_ID(), getTrxName()).isEmpty(),
+						"Open-period shipment M_ManualCostDetail must be deleted");
+
+				closedNoFactShip.load(getTrxName());
+				assertTrue(closedNoFactShip.isPosted(), "Closed-period shipment without facts must stay posted");
+				List<MManualCostDetail> closedMcds = MManualCostDetail.getByRecord(Env.getCtx(), as.get_ID(),
+						MInOut.Table_ID, closedNoFactShip.get_ID(), getTrxName());
+				assertEquals(1, closedMcds.size(), "Closed-period shipment M_ManualCostDetail must be preserved when another doc is deleted");
+				assertEquals(DictionaryIDs.C_Charge.BANK.id, closedMcds.get(0).getC_Charge_ID());
+				assertEquals(0, new BigDecimal("7.50").compareTo(closedMcds.get(0).getAmt()));
+
+				openNoFactShip.load(getTrxName());
+				assertTrue(openNoFactShip.isPosted(), "Open-period shipment without facts must stay posted when AlsoWithoutPostings=false");
+				List<MManualCostDetail> openNoFactMcds = MManualCostDetail.getByRecord(Env.getCtx(), as.get_ID(),
+						MInOut.Table_ID, openNoFactShip.get_ID(), getTrxName());
+				assertEquals(1, openNoFactMcds.size(), "Open-period shipment M_ManualCostDetail must be preserved when AlsoWithoutPostings=false");
+				assertEquals(0, new BigDecimal("7.50").compareTo(openNoFactMcds.get(0).getAmt()));
+
+				// Second reset with AlsoWithoutPostings=true:
+				// openNoFactShip is reset and its manual details deleted; closedNoFactShip stays posted and keeps its manual details.
+				ProcessInfo pi2 = runFactAcctReset(MInOut.Table_ID, dateFrom, dateTo, true);
+				assertFalse(pi2.isError(), pi2.getSummary());
+
+				closedNoFactShip.load(getTrxName());
+				assertTrue(closedNoFactShip.isPosted(), "Closed-period shipment without facts must remain posted even with AlsoWithoutPostings=true");
+				closedMcds = MManualCostDetail.getByRecord(Env.getCtx(), as.get_ID(),
+						MInOut.Table_ID, closedNoFactShip.get_ID(), getTrxName());
+				assertEquals(1, closedMcds.size(), "Closed-period shipment M_ManualCostDetail must be preserved with AlsoWithoutPostings=true");
+				assertEquals(DictionaryIDs.C_Charge.BANK.id, closedMcds.get(0).getC_Charge_ID());
+				assertEquals(0, new BigDecimal("7.50").compareTo(closedMcds.get(0).getAmt()));
+
+				openNoFactShip.load(getTrxName());
+				assertFalse(openNoFactShip.isPosted(), "Open-period shipment without facts must be reset when AlsoWithoutPostings=true");
+				openNoFactMcds = MManualCostDetail.getByRecord(Env.getCtx(), as.get_ID(),
+						MInOut.Table_ID, openNoFactShip.get_ID(), getTrxName());
+				assertTrue(openNoFactMcds.isEmpty(), "Open-period shipment M_ManualCostDetail must be deleted when reset by AlsoWithoutPostings=true");
+			}
 		}
 	}
 }

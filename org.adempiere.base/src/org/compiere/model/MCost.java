@@ -401,7 +401,7 @@ public class MCost extends X_M_Cost implements ICostInfo
 				}
 				if (percent != null && percent.signum() != 0)
 				{
-					BigDecimal percentCost = currentMaterialCost.add(manual).multiply(percent);
+					BigDecimal percentCost = currentMaterialCost.multiply(percent);
 					percentCost = percentCost.divide(Env.ONEHUNDRED, precision, RoundingMode.HALF_UP);
 					manual = manual.add(percentCost);
 				}
