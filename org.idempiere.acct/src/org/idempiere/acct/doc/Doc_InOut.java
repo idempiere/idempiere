@@ -21,16 +21,20 @@ import java.math.RoundingMode;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 
 import org.compiere.model.MAccount;
 import org.compiere.model.MAcctSchema;
+import org.compiere.model.MCharge;
 import org.compiere.model.MConversionRate;
+import org.compiere.model.MCost.ManualCost;
 import org.compiere.model.MCostDetail;
 import org.compiere.model.MCurrency;
 import org.compiere.model.MInOut;
+import org.compiere.model.MManualCostDetail;
 import org.compiere.model.MInOutLine;
 import org.compiere.model.MInOutLineMA;
 import org.compiere.model.MOrder;
@@ -203,6 +207,7 @@ public class Doc_InOut extends Doc
 				DocLine_InOut line = (DocLine_InOut) p_lines[i];				
 				MProduct product = line.getProduct();
 				BigDecimal costs = null;
+				ManualCost[] manualCosts = new ManualCost[0];
 				if (!isReversal(line))
 				{
 					if (MAcctSchema.COSTINGLEVEL_BatchLot.equals(product.getCostingLevel(as)) ) 
@@ -215,17 +220,30 @@ public class Doc_InOut extends Doc
 							{
 								batchLotCostMap = new HashMap<>();
 								costs  = BigDecimal.ZERO;
+								ProductCost pc = line.getProductCost();
+								BigDecimal origPcQty = pc.getQty();
+								Map<Integer, ManualCost> manualCostMap = new LinkedHashMap<>();
 								for (int j = 0; j < mas.length; j++)
 								{
 									MInOutLineMA ma = mas[j];
 									BigDecimal QtyMA = ma.getMovementQty();
-									ProductCost pc = line.getProductCost();
 									pc.setQty(QtyMA);
 									pc.setM_M_AttributeSetInstance_ID(ma.getM_AttributeSetInstance_ID());
 									BigDecimal maCosts = line.getProductCosts(as, line.getAD_Org_ID(), true, "M_InOutLine_ID=?");
 									batchLotCostMap.put(ma.getM_InOutLineMA_UU(), maCosts);
 									costs = costs.add(maCosts);
-								}						
+									for (ManualCost mc : line.getManualCosts(as, line.getAD_Org_ID(), maCosts))
+									{
+										int ceId = mc.getCostElement().getM_CostElement_ID();
+										ManualCost existing = manualCostMap.get(ceId);
+										BigDecimal amt = mc.getAmount() != null ? mc.getAmount() : BigDecimal.ZERO;
+										manualCostMap.put(ceId, existing == null ? new ManualCost(mc.getCostElement(), amt)
+											: new ManualCost(mc.getCostElement(), existing.getAmount().add(amt)));
+									}
+								}
+								pc.setQty(origPcQty);
+								pc.setM_M_AttributeSetInstance_ID(0);
+								manualCosts = manualCostMap.values().toArray(new ManualCost[0]);
 							}
 						} 
 						else 
@@ -262,17 +280,43 @@ public class Doc_InOut extends Doc
 						else	//	ignore service
 							continue;
 					}
+					if (batchLotCostMap == null)
+					{
+						manualCosts = line.getManualCosts(as, line.getAD_Org_ID(), costs);
+					}
 				}
 				else
 				{
 					//temp to avoid NPE
 					costs = BigDecimal.ZERO;
 				}
+
+				int stdPrecision = as.getStdPrecision();
+				BigDecimal cogs = costs;
+				if (!isReversal(line) && manualCosts.length > 0)
+				{
+					BigDecimal totalCogs = costs.setScale(stdPrecision, RoundingMode.HALF_UP);
+					boolean hasManualCost = false;
+					for (ManualCost manualCost : manualCosts)
+					{
+						if (manualCost.getAmount() != null && manualCost.getAmount().signum() != 0)
+						{
+							BigDecimal manualAmt = manualCost.getAmount().setScale(stdPrecision, RoundingMode.HALF_UP);
+							if (manualAmt.signum() != 0)
+							{
+								totalCogs = totalCogs.add(manualAmt);
+								hasManualCost = true;
+							}
+						}
+					}
+					if (hasManualCost)
+						cogs = totalCogs;
+				}
 				
 				//  CoGS            DR
 				dr = fact.createLine(line,
 					line.getAccount(ProductCost.ACCTTYPE_P_Cogs, as),
-					as.getC_Currency_ID(), costs, null);
+					as.getC_Currency_ID(), cogs, null);
 				if (dr == null)
 				{
 					p_Error = Msg.getMsg(getCtx(),"FactLine DR not created:" + " ") + line;
@@ -324,6 +368,67 @@ public class Doc_InOut extends Doc
 						return null;
 					}
 					costs = cr.getAcctBalance(); //get original cost
+					List<MManualCostDetail> origDetails = MManualCostDetail.getByLine(getCtx(), as.getC_AcctSchema_ID(),
+							MInOut.Table_ID, m_Reversal_ID, line.getReversalLine_ID(), getTrxName());
+					Map<Integer, BigDecimal> amtByVC = new LinkedHashMap<>();
+					for (MManualCostDetail orig : origDetails)
+					{
+						if (orig.getAmt() == null || orig.getAmt().signum() == 0)
+							continue;
+						amtByVC.merge(orig.getC_ValidCombination_ID(), orig.getAmt(), BigDecimal::add);
+						MManualCostDetail.build(getCtx(), line.getAD_Org_ID(), as.getC_AcctSchema_ID(),
+								MInOut.Table_ID, get_ID(), line.get_ID(),
+								orig.getM_CostElement_ID(), orig.getC_Charge_ID(),
+								line.getM_Product_ID(), line.getM_AttributeSetInstance_ID(),
+								orig.getC_ValidCombination_ID(), line.getDateAcct(),
+								orig.getAmt().negate(), line.getQty(), line.getDescription(), getTrxName()).saveEx();
+					}
+					for (Map.Entry<Integer, BigDecimal> entry : amtByVC.entrySet())
+					{
+						if (entry.getValue().signum() == 0)
+							continue;
+						MAccount origAcct = MAccount.get(getCtx(), entry.getKey());
+						cr = fact.createLine(line, origAcct, as.getC_Currency_ID(), entry.getValue());
+						if (cr == null)
+						{
+							p_Error = Msg.getMsg(getCtx(),"FactLine CR not created:") + " " + line;
+							log.log(Level.WARNING, p_Error);
+							return null;
+						}
+						if (!cr.updateReverseLineSum(MInOut.Table_ID,
+								m_Reversal_ID, line.getReversalLine_ID(), Env.ONE, dr))
+						{
+							p_Error = Msg.getMsg(getCtx(),"Original Shipment/Receipt not posted yet");
+							return null;
+						}
+						if (cr.getAmtAcctDr().signum() == 0 && cr.getAmtAcctCr().signum() == 0)
+							fact.remove(cr);
+					}
+				}
+				else
+				{
+					for (ManualCost manualCost : manualCosts)
+					{
+						if (manualCost.getAmount() == null || manualCost.getAmount().signum() == 0)
+							continue;
+						BigDecimal manualAmt = manualCost.getAmount().setScale(stdPrecision, RoundingMode.HALF_UP);
+						if (manualAmt.signum() == 0)
+							continue;
+						MAccount chargeAcct = MCharge.getAccount(manualCost.getCostElement().getC_Charge_ID(), as);
+						cr = fact.createLine(line, chargeAcct, as.getC_Currency_ID(), null, manualAmt);
+						if (cr == null)
+						{
+							p_Error = Msg.getMsg(getCtx(),"FactLine CR not created:") + " " + line;
+							log.log(Level.WARNING, p_Error);
+							return null;
+						}
+						MManualCostDetail.build(getCtx(), line.getAD_Org_ID(), as.getC_AcctSchema_ID(),
+								MInOut.Table_ID, get_ID(), line.get_ID(),
+								manualCost.getCostElement().getM_CostElement_ID(), manualCost.getCostElement().getC_Charge_ID(),
+								line.getM_Product_ID(), line.getM_AttributeSetInstance_ID(),
+								chargeAcct.getC_ValidCombination_ID(), line.getDateAcct(),
+								manualAmt, line.getQty(), line.getDescription(), getTrxName()).saveEx();
+					}
 				}
 				if (MAcctSchema.COSTINGLEVEL_BatchLot.equals(product.getCostingLevel(as)) ) 
 				{	

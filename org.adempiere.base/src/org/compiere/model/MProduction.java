@@ -959,6 +959,7 @@ public class MProduction extends X_M_Production implements DocAction {
 					tline.setMovementQty(fline.getMovementQty().negate());
 					tline.setPlannedQty(fline.getPlannedQty().negate());
 					tline.setQtyUsed(fline.getQtyUsed().negate());
+					tline.setReversalLine_ID(fline.getM_ProductionLine_ID());
 					tline.saveEx();
 				}
 			}
@@ -973,6 +974,7 @@ public class MProduction extends X_M_Production implements DocAction {
 				tline.setMovementQty(fline.getMovementQty().negate());
 				tline.setPlannedQty(fline.getPlannedQty().negate());
 				tline.setQtyUsed(fline.getQtyUsed().negate());
+				tline.setReversalLine_ID(fline.getM_ProductionLine_ID());
 				tline.saveEx();
 			}
 		}
