@@ -31,12 +31,14 @@ import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import java.util.logging.Level;
@@ -229,6 +231,8 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 	private boolean editOnSelectionEnabled = false;
 	/** Edit on selection: values of a row when it was selected for the first time (record ID -&gt; values from column 1), kept across queries */
 	private Map<Integer, List<Object>> originalValuesOfSelection = new HashMap<>();
+	/** Edit on selection: columns changed by the user in the selected rows (record ID -&gt; column names), also when changed back to the original value */
+	private Map<Integer, Set<String>> editedColumnsOfSelection = new HashMap<>();
 	
 	// F3P: export 
 	
@@ -522,6 +526,19 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 			valuesByRecord.put(recordId, valuesByColumn);
 		}
 		return valuesByRecord;
+	}
+
+	/**
+	 * Get the editable columns changed by the user in the selected rows, including the ones changed back
+	 * to the original value (not returned by {@link #getEditableValuesOfSelection()}).
+	 * @return record ID -&gt; column names of the info columns; empty if nothing was changed
+	 */
+	public Map<Integer, Set<String>> getEditedColumnsOfSelection()
+	{
+		Map<Integer, Set<String>> columnsByRecord = new HashMap<>();
+		for (Map.Entry<Integer, Set<String>> entry : editedColumnsOfSelection.entrySet())
+			columnsByRecord.put(entry.getKey(), new HashSet<>(entry.getValue()));
+		return columnsByRecord;
 	}
 
 	/**
@@ -3484,6 +3501,12 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 			model.removeFromSelection(row);
 			contentPanel.setValueAt(val, rowIndex, colIndex);		
 			model.addToSelection(row);
+
+			// edit on selection: keep the changed column, to know when a value was changed back to the original one
+			Object id = contentPanel.getValueAt(rowIndex, 0);
+			if (editOnSelectionEnabled && id instanceof IDColumn && ((IDColumn) id).getRecord_ID() != null
+					&& !Util.isEmpty(columnInfos[colIndex].getColumnName(), true))
+				editedColumnsOfSelection.computeIfAbsent(((IDColumn) id).getRecord_ID(), k -> new HashSet<>()).add(columnInfos[colIndex].getColumnName());
 			
 			Clients.resize(contentPanel);
 		}
@@ -3569,7 +3592,10 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 						restoreOriginalValues(row);
 						// edit on selection: a new selection of the record takes the values shown at that time as original values
 						if (editOnSelectionEnabled && col0 instanceof IDColumn && ((IDColumn) col0).getRecord_ID() != null)
+						{
 							originalValuesOfSelection.remove(((IDColumn) col0).getRecord_ID());
+							editedColumnsOfSelection.remove(((IDColumn) col0).getRecord_ID());
+						}
 					}
 				}
 			}
