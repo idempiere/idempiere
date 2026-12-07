@@ -20,7 +20,10 @@ import java.util.List;
 import java.util.Map;
 
 import org.adempiere.webui.AdempiereWebUI;
+import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.LayoutUtils;
+import org.adempiere.webui.adwindow.BreadCrumbParentContextHelper.FieldEntry;
+import org.adempiere.webui.apps.AEnv;
 import org.adempiere.webui.component.Label;
 import org.adempiere.webui.component.Menupopup;
 import org.adempiere.webui.component.ToolBar;
@@ -46,10 +49,14 @@ import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
 import org.zkoss.zk.ui.event.KeyEvent;
+import org.zkoss.zk.ui.event.OpenEvent;
 import org.zkoss.zk.ui.util.Clients;
+import org.zkoss.zul.A;
 import org.zkoss.zul.Div;
 import org.zkoss.zul.Hlayout;
+import org.zkoss.zul.Html;
 import org.zkoss.zul.Menuitem;
+import org.zkoss.zul.Popup;
 import org.zkoss.zul.Window;
 
 /**
@@ -70,10 +77,22 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 	 **/
 	private static final String ON_MOUSE_OUT_ECHO_EVENT = "onMouseOutEcho";
 
+	/** Delayed echo event after hovering over a parent breadcrumb link */
+	private static final String ON_PARENT_MOUSE_OVER_ECHO_EVENT = "onParentMouseOverEcho";
+
+	/** Delayed echo event after moving pointer off a parent breadcrumb link or popover */
+	private static final String ON_PARENT_MOUSE_OUT_ECHO_EVENT = "onParentMouseOutEcho";
+
+	/** Popup attribute marking a parent context popover opened explicitly via click/tap */
+	private static final String PARENT_POPUP_PINNED_ATTR = "parentPopup.pinned";
+
+	private static final int PARENT_HOVER_DELAY_MS = 400;
+	private static final int PARENT_CLOSE_DELAY_MS = 350;
+
 	/**
 	 * generated serial id 
 	 */
-	private static final long serialVersionUID = 929253935475618911L;
+	private static final long serialVersionUID = 5841279034182756392L;
 	
 	private static final String BTNPREFIX = "Btn";
 	
@@ -106,6 +125,19 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 
 	/** popup for link to other tabs at same level **/
 	protected Menupopup linkPopup;
+
+	/** popup displaying key parent record fields on hover/click **/
+	protected Popup parentContextPopup;
+
+	/** tracked parent path entries for inline summary refresh and popover lookup **/
+	private final List<ParentPathEntry> parentEntries = new ArrayList<ParentPathEntry>();
+
+	/** parent entry currently shown in {@link #parentContextPopup} **/
+	private ParentPathEntry activePopupEntry;
+
+	/** monotonic counters to cancel stale hover/close timers **/
+	private int parentHoverSeq = 0;
+	private int parentCloseSeq = 0;
 
 	private GridTab m_gridTab;
 
@@ -156,6 +188,8 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 		setClientAttribute(AdempiereWebUI.WIDGET_INSTANCE_NAME, "breadcrumb");
 		
 		this.addEventListener(ON_MOUSE_OUT_ECHO_EVENT, this);
+		this.addEventListener(ON_PARENT_MOUSE_OVER_ECHO_EVENT, this);
+		this.addEventListener(ON_PARENT_MOUSE_OUT_ECHO_EVENT, this);
 	}
 
 	/**
@@ -173,6 +207,17 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 	 * @param clickable true to add clickable {@link BreadCrumbLink}, false to add text label
 	 */
 	public void addPath(String label, String id, boolean clickable) {
+		addPath(label, id, clickable, null);
+	}
+
+	/**
+	 * Add path for tab with optional parent {@link GridTab} context for inline summary and detail popover.
+	 * @param label path label
+	 * @param id path id
+	 * @param clickable true to add clickable {@link BreadCrumbLink}, false to add text label
+	 * @param gridTab ancestor {@link GridTab} (optional, used when {@code clickable} is true)
+	 */
+	public void addPath(String label, String id, boolean clickable, GridTab gridTab) {
 		if (clickable) {
 			BreadCrumbLink a = new BreadCrumbLink();
 			a.setLabel(label);
@@ -185,6 +230,71 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 				layout.appendChild(symbol);
 			}
 			layout.appendChild(a);
+
+			if (gridTab != null) {
+				Label summaryLabel = new Label();
+				summaryLabel.setSclass("adwindow-breadcrumb-summary");
+				String summary = BreadCrumbParentContextHelper.getInlineSummary(gridTab);
+				if (!Util.isEmpty(summary, true)) {
+					summaryLabel.setValue(" (" + summary + ")");
+					summaryLabel.setVisible(true);
+				} else {
+					summaryLabel.setVisible(false);
+				}
+				a.appendChild(summaryLabel);
+
+				A infoBtn = new A();
+				infoBtn.setSclass("adwindow-breadcrumb-info-btn");
+				if (ThemeManager.isUseFontIconForImage()) {
+					infoBtn.setIconSclass("z-icon-info-circle");
+				} else {
+					infoBtn.setImage(ThemeManager.getThemeResource("images/Info16.png"));
+				}
+				infoBtn.setTooltiptext(Msg.getMsg(Env.getCtx(), "QuickInfo"));
+				infoBtn.setVisible(BreadCrumbParentContextHelper.hasRecordContext(gridTab));
+				layout.appendChild(infoBtn);
+
+				final ParentPathEntry entry = new ParentPathEntry(label, id, a, summaryLabel, infoBtn, gridTab);
+				parentEntries.add(entry);
+
+				infoBtn.addEventListener(Events.ON_CLICK, e -> {
+					parentHoverSeq++;
+					parentCloseSeq++;
+					if (isParentPopupOpenFor(entry)) {
+						closeParentContextPopup();
+					} else {
+						showParentContextPopup(entry, infoBtn, true);
+					}
+				});
+
+				if (!ClientInfo.isMobile()) {
+					a.addEventListener(Events.ON_MOUSE_OVER, e -> {
+						if (isParentPopupPinned()) {
+							return;
+						}
+						final int seq = ++parentHoverSeq;
+						if (isParentPopupOpenFor(entry)) {
+							parentCloseSeq++;
+							return;
+						}
+						if (!BreadCrumbParentContextHelper.hasRecordContext(entry.gridTab)) {
+							return;
+						}
+						String escapedPathId = entry.pathId.replace("\\", "\\\\").replace("'", "\\'");
+						StringBuilder script = new StringBuilder("setTimeout(function(){let w=zk('#")
+							.append(BreadCrumb.this.getUuid()).append("').$();")
+							.append("if(w){let e=new zk.Event(w, '")
+							.append(ON_PARENT_MOUSE_OVER_ECHO_EVENT)
+							.append("', {seq:").append(seq).append(",pathId:'").append(escapedPathId).append("'}, {toServer:true});")
+							.append("zAu.send(e);}},").append(PARENT_HOVER_DELAY_MS).append(")");
+						Clients.response(new AuScript(script.toString()));
+					});
+					a.addEventListener(Events.ON_MOUSE_OUT, e -> {
+						parentHoverSeq++;
+						scheduleCloseParentContextPopup();
+					});
+				}
+			}
 		} else {
 			Label pathLabel = new Label();
 			pathLabel.setId("breadcrumb-"+id+"-"+label);
@@ -351,6 +461,28 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 				linkPopup.detach();
 				linkPopup = null;
 			}
+		} else if (event.getName().equals(ON_PARENT_MOUSE_OVER_ECHO_EVENT)) {
+			Object data = event.getData();
+			if (data instanceof Map<?, ?> map) {
+				Object seqObj = map.get("seq");
+				Object pathIdObj = map.get("pathId");
+				if (seqObj instanceof Number seq && seq.intValue() == parentHoverSeq && pathIdObj != null) {
+					String pathId = pathIdObj.toString();
+					for (ParentPathEntry entry : parentEntries) {
+						if (pathId.equals(entry.pathId)) {
+							showParentContextPopup(entry, entry.link, false);
+							break;
+						}
+					}
+				}
+			}
+		} else if (event.getName().equals(ON_PARENT_MOUSE_OUT_ECHO_EVENT)) {
+			Object data = event.getData();
+			if (data instanceof Number seq && seq.intValue() == parentCloseSeq) {
+				if (parentContextPopup != null && !Boolean.TRUE.equals(parentContextPopup.getAttribute(PARENT_POPUP_PINNED_ATTR))) {
+					closeParentContextPopup();
+				}
+			}
 		} else if (event.getName().equals(Events.ON_CTRL_KEY)) {
 			if (!LayoutUtils.isReallyVisible(this)) return;
 
@@ -382,6 +514,10 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 				}
 			}
 		} else {
+			if (event.getTarget() instanceof BreadCrumbLink) {
+				parentHoverSeq++;
+				closeParentContextPopup();
+			}
 			Events.sendEvent(this, event);
 		}
 	}
@@ -390,8 +526,175 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 	 * Remove all path and links
 	 */
 	public void reset() {
+		parentHoverSeq++;
+		parentCloseSeq++;
+		closeParentContextPopup();
+		parentEntries.clear();
 		layout.getChildren().clear();
 		this.links = null;
+	}
+
+	/**
+	 * Refresh inline parent summaries and info button visibility from live ancestor {@link GridTab} data.
+	 */
+	public void refreshParentContext() {
+		for (ParentPathEntry entry : parentEntries) {
+			String summary = BreadCrumbParentContextHelper.getInlineSummary(entry.gridTab);
+			if (!Util.isEmpty(summary, true)) {
+				entry.summaryLabel.setValue(" (" + summary + ")");
+				entry.summaryLabel.setVisible(true);
+			} else {
+				entry.summaryLabel.setValue("");
+				entry.summaryLabel.setVisible(false);
+			}
+			entry.infoBtn.setVisible(BreadCrumbParentContextHelper.hasRecordContext(entry.gridTab));
+		}
+		if (parentContextPopup != null && parentContextPopup.getPage() != null && parentContextPopup.isVisible()) {
+			closeParentContextPopup();
+		}
+	}
+
+	private boolean isParentPopupOpenFor(ParentPathEntry entry) {
+		return parentContextPopup != null
+				&& parentContextPopup.getPage() != null
+				&& parentContextPopup.isVisible()
+				&& activePopupEntry == entry;
+	}
+
+	private boolean isParentPopupPinned() {
+		return parentContextPopup != null
+				&& parentContextPopup.getPage() != null
+				&& parentContextPopup.isVisible()
+				&& Boolean.TRUE.equals(parentContextPopup.getAttribute(PARENT_POPUP_PINNED_ATTR));
+	}
+
+	private void scheduleCloseParentContextPopup() {
+		if (parentContextPopup == null || parentContextPopup.getPage() == null || !parentContextPopup.isVisible()) {
+			return;
+		}
+		if (isParentPopupPinned()) {
+			return;
+		}
+		final int seq = ++parentCloseSeq;
+		StringBuilder script = new StringBuilder("setTimeout(function(){let w=zk('#")
+			.append(BreadCrumb.this.getUuid()).append("').$();")
+			.append("if(w){let e=new zk.Event(w, '")
+			.append(ON_PARENT_MOUSE_OUT_ECHO_EVENT)
+			.append("', ").append(seq).append(", {toServer:true});")
+			.append("zAu.send(e);}},").append(PARENT_CLOSE_DELAY_MS).append(")");
+		Clients.response(new AuScript(script.toString()));
+	}
+
+	private void closeParentContextPopup() {
+		if (parentContextPopup != null) {
+			if (parentContextPopup.getPage() != null) {
+				parentContextPopup.detach();
+			}
+			parentContextPopup = null;
+		}
+		activePopupEntry = null;
+	}
+
+	private void showParentContextPopup(ParentPathEntry entry, Component anchor, boolean pinnedByClick) {
+		if (entry == null || anchor == null || anchor.getPage() == null) {
+			return;
+		}
+		if (!pinnedByClick && isParentPopupPinned()) {
+			return;
+		}
+		closeParentContextPopup();
+		if (linkPopup != null && linkPopup.getPage() != null) {
+			linkPopup.detach();
+			linkPopup = null;
+		}
+
+		List<FieldEntry> fields = BreadCrumbParentContextHelper.getPopoverFields(entry.gridTab);
+		String statusLine = BreadCrumbParentContextHelper.getParentStatusLine(entry.gridTab);
+		boolean emptyContent = fields.isEmpty() && Util.isEmpty(statusLine, true);
+		if (emptyContent && !pinnedByClick) {
+			return;
+		}
+		parentCloseSeq++;
+
+		Popup popup = new Popup();
+		popup.setSclass("adwindow-breadcrumb-parent-popup");
+		if (pinnedByClick) {
+			popup.setAttribute(PARENT_POPUP_PINNED_ATTR, Boolean.TRUE);
+		}
+
+		Div header = new Div();
+		header.setSclass("adwindow-breadcrumb-parent-popup-header");
+		Label title = new Label(entry.label);
+		title.setSclass("adwindow-breadcrumb-parent-popup-title");
+		header.appendChild(title);
+		popup.appendChild(header);
+
+		if (!fields.isEmpty()) {
+			Div body = new Div();
+			body.setSclass("adwindow-breadcrumb-parent-popup-body");
+			Div grid = new Div();
+			grid.setSclass("adwindow-breadcrumb-parent-popup-grid");
+			for (FieldEntry field : fields) {
+				Label lbl = new Label(field.label());
+				lbl.setSclass("adwindow-breadcrumb-parent-popup-label");
+				Label val = new Label(field.value());
+				val.setSclass("adwindow-breadcrumb-parent-popup-value");
+				grid.appendChild(lbl);
+				grid.appendChild(val);
+			}
+			body.appendChild(grid);
+			popup.appendChild(body);
+		} else if (emptyContent) {
+			Div body = new Div();
+			body.setSclass("adwindow-breadcrumb-parent-popup-body");
+			Label emptyLabel = new Label(Msg.getMsg(Env.getCtx(), "NotAvailable"));
+			emptyLabel.setSclass("adwindow-breadcrumb-parent-popup-empty");
+			body.appendChild(emptyLabel);
+			popup.appendChild(body);
+		}
+
+		if (!Util.isEmpty(statusLine, true)) {
+			Div footer = new Div();
+			footer.setSclass("adwindow-breadcrumb-parent-popup-statusline");
+			Html html = new Html(AEnv.sanitize(statusLine));
+			footer.appendChild(html);
+			popup.appendChild(footer);
+		}
+
+		if (!ClientInfo.isMobile()) {
+			popup.addEventListener(Events.ON_MOUSE_OVER, e -> parentCloseSeq++);
+			popup.addEventListener(Events.ON_MOUSE_OUT, e -> scheduleCloseParentContextPopup());
+		}
+		popup.addEventListener(Events.ON_OPEN, e -> {
+			if (e instanceof OpenEvent oe && !oe.isOpen()) {
+				if (parentContextPopup == popup) {
+					closeParentContextPopup();
+				}
+			}
+		});
+
+		parentContextPopup = popup;
+		activePopupEntry = entry;
+		popup.setPage(anchor.getPage());
+		popup.open(anchor, "after_start");
+	}
+
+	private static final class ParentPathEntry {
+		final String label;
+		final String pathId;
+		final BreadCrumbLink link;
+		final Label summaryLabel;
+		final A infoBtn;
+		final GridTab gridTab;
+
+		ParentPathEntry(String label, String pathId, BreadCrumbLink link, Label summaryLabel, A infoBtn, GridTab gridTab) {
+			this.label = label;
+			this.pathId = pathId;
+			this.link = link;
+			this.summaryLabel = summaryLabel;
+			this.infoBtn = infoBtn;
+			this.gridTab = gridTab;
+		}
 	}
 
 	/**
@@ -492,6 +795,7 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 		super.onPageDetached(page);
 		if (linkPopup != null)
 			linkPopup.detach();
+		closeParentContextPopup();
 		
 		try {
 			SessionManager.getSessionApplication().getKeylistener().removeEventListener(Events.ON_CTRL_KEY, this);
