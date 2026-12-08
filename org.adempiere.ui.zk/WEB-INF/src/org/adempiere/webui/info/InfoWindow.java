@@ -3581,6 +3581,63 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 		}
 	}
 		
+	/**
+	 * A row was selected: cache its original values
+	 * @param row row index
+	 */
+	private void onRowSelected(int row)
+	{
+		cacheOriginalValues(row);
+		// edit on selection: a new selection of the record starts from the values shown now
+		Object col0 = contentPanel.getValueAt(row, 0);
+		if (editOnSelectionEnabled && col0 instanceof IDColumn && ((IDColumn) col0).getRecord_ID() != null)
+		{
+			Integer recordId = ((IDColumn) col0).getRecord_ID();
+			originalValuesOfSelection.put(recordId, cacheOriginalValues.get(getColumnValue(row)));
+			editedColumnsOfSelection.remove(recordId);
+		}
+	}
+
+	/**
+	 * A row was unselected: restore its original values
+	 * @param row row index
+	 */
+	private void onRowUnselected(int row)
+	{
+		restoreOriginalValues(row);
+		Object col0 = contentPanel.getValueAt(row, 0);
+		if (editOnSelectionEnabled && col0 instanceof IDColumn && ((IDColumn) col0).getRecord_ID() != null)
+		{
+			originalValuesOfSelection.remove(((IDColumn) col0).getRecord_ID());
+			editedColumnsOfSelection.remove(((IDColumn) col0).getRecord_ID());
+		}
+	}
+
+	/**
+	 * Select All, Deselect All and the restore of the selection of a page change the selection of the model without
+	 * the events of a click on the row checkbox, and do not render the rows again. Keep the selected flag of the
+	 * ID column, that enables the editable columns, in sync with the selection, handle the rows as if selected or
+	 * unselected by the user and render them again.
+	 */
+	private void syncSelectedFlagOfRows()
+	{
+		ListModelTable model = contentPanel.getModel();
+		for (int row = 0; row < model.getRowCount(); row++)
+		{
+			Object col0 = contentPanel.getValueAt(row, 0);
+			if (!(col0 instanceof SelectableIDColumn))
+				continue;
+			boolean selected = model.isSelected(model.get(row));
+			((SelectableIDColumn) col0).setSelected(selected);
+			if (!selected)
+				onRowUnselected(row);
+			else if (!(col0 instanceof IDColumn) || ((IDColumn) col0).getRecord_ID() == null
+					|| !originalValuesOfSelection.containsKey(((IDColumn) col0).getRecord_ID()))
+				onRowSelected(row);
+			model.updateComponent(row);
+		}
+	}
+
 	@Override
 	public void tableChanged(WTableModelEvent event)
 	{
@@ -3597,26 +3654,9 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 					SelectableIDColumn idc = (SelectableIDColumn)col0;
 
 					if(idc.isSelected())
-					{
-						cacheOriginalValues(row);
-						// edit on selection: a new selection of the record starts from the values shown now
-						if (editOnSelectionEnabled && col0 instanceof IDColumn && ((IDColumn) col0).getRecord_ID() != null)
-						{
-							Integer recordId = ((IDColumn) col0).getRecord_ID();
-							originalValuesOfSelection.put(recordId, cacheOriginalValues.get(getColumnValue(row)));
-							editedColumnsOfSelection.remove(recordId);
-						}
-					}
+						onRowSelected(row);
 					else
-					{
-						restoreOriginalValues(row);
-						// edit on selection: a new selection of the record takes the values shown at that time as original values
-						if (editOnSelectionEnabled && col0 instanceof IDColumn && ((IDColumn) col0).getRecord_ID() != null)
-						{
-							originalValuesOfSelection.remove(((IDColumn) col0).getRecord_ID());
-							editedColumnsOfSelection.remove(((IDColumn) col0).getRecord_ID());
-						}
-					}
+						onRowUnselected(row);
 				}
 			}
 			
@@ -3626,6 +3666,14 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 		super.tableChanged(event);
 	}
 	
+	@Override
+	protected void deSelectAllRecords()
+	{
+		super.deSelectAllRecords();
+		originalValuesOfSelection.clear();
+		editedColumnsOfSelection.clear();
+	}
+
 	@Override
 	public void onUserQuery()
 	{
@@ -3679,6 +3727,9 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 	protected void restoreSelectedInPage()
 	{
 		super.restoreSelectedInPage();
+
+		if (hasEditable)
+			syncSelectedFlagOfRows();
 		
 		if(temporarySelectedData != null)
 		{
