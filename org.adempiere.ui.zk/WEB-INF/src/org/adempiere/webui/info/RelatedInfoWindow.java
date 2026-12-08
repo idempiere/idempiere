@@ -162,7 +162,7 @@ public class RelatedInfoWindow implements EventListener<Event>, Sortable<Object>
     			model = new ListModelTable(subList);
     			model.setSorter(this);
 	            model.setMultiple(false);
-	            contentPanel.setData(model, null);
+	            contentPanel.setData(model, (List<String>) null);
 
 	            pageNo = 0;
         	}
@@ -178,7 +178,7 @@ public class RelatedInfoWindow implements EventListener<Event>, Sortable<Object>
 	            model = new ListModelTable(readLine(0, -1));
 	            model.setSorter(this);
 	            model.setMultiple(false);
-	            contentPanel.setData(model, null);
+	            contentPanel.setData(model, (List<String>) null);
         	}
         }
         else
@@ -192,7 +192,7 @@ public class RelatedInfoWindow implements EventListener<Event>, Sortable<Object>
     		}
         	model = new ListModelTable(new ArrayList<Object>());
             model.setMultiple(false);
-            contentPanel.setData(model, null);
+            contentPanel.setData(model, (List<String>) null);
         }
 		contentPanel.getParent().invalidate();
 	}
@@ -224,7 +224,7 @@ public class RelatedInfoWindow implements EventListener<Event>, Sortable<Object>
     			model = new ListModelTable(subList);
     			model.setSorter(this);
 	            model.setMultiple(false);
-	            contentPanel.setData(model, null);
+	            contentPanel.setData(model, (List<String>) null);
 
 				contentPanel.setSelectedIndex(0);
 			}

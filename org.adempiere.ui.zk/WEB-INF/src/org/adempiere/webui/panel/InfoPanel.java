@@ -1061,7 +1061,7 @@ public abstract class InfoPanel extends Window implements EventListener<Event>, 
     			model.setSorter(this);
 	            model.addTableModelListener(this);
 	            model.setMultiple(p_multipleSelection);
-	            contentPanel.setData(model, null);
+	            contentPanel.setData(model, (List<String>) null);
 
 	            pageNo = 0;
         	}
@@ -1077,7 +1077,7 @@ public abstract class InfoPanel extends Window implements EventListener<Event>, 
 	            model.setSorter(this);
 	            model.addTableModelListener(this);
 	            model.setMultiple(p_multipleSelection);
-	            contentPanel.setData(model, null);
+	            contentPanel.setData(model, (List<String>) null);
         	}
         }
         else
@@ -1092,7 +1092,7 @@ public abstract class InfoPanel extends Window implements EventListener<Event>, 
         	model.setSorter(this);
             model.addTableModelListener(this);
             model.setMultiple(p_multipleSelection);
-            contentPanel.setData(model, null);
+            contentPanel.setData(model, (List<String>) null);
             contentPanel.renderCustomHeaderWidth();
         }
         autoHideEmptyColumns();
@@ -2524,7 +2524,7 @@ public abstract class InfoPanel extends Window implements EventListener<Event>, 
     			model.setSorter(this);
 	            model.addTableModelListener(this);
 	            model.setMultiple(p_multipleSelection);
-	            contentPanel.setData(model, null);
+	            contentPanel.setData(model, (List<String>) null);
 	            restoreSelectedInPage();
 				//contentPanel.setSelectedIndex(0);
 	            

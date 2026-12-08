@@ -887,16 +887,16 @@ public class WListItemRenderer implements ListitemRenderer<Object>, EventListene
 	}
 
 	/**
-	 * Check whether the renderer is already registered with another Listbox.
+	 * Check whether the renderer is already registered with another WListbox.
 	 *
 	 * @param listener The listener to check
-	 * @return true if another listener is registered
+	 * @return true if another WListbox is registered
 	 */
 	public boolean isUsedByAnotherListbox(TableValueChangeListener listener)
 	{
 	    for (TableValueChangeListener registeredListener : m_listeners)
 	    {
-	        if (registeredListener != listener)
+	        if (registeredListener instanceof WListbox && registeredListener != listener)
 	            return true;
 	    }
 	    return false;

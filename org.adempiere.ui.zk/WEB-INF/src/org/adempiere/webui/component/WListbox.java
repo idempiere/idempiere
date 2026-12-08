@@ -109,49 +109,47 @@ public class WListbox extends Listbox implements IMiniTable, TableValueChangeLis
 	 * Set the data model and column header names for the Listbox.
 	 * Uses the default WListItemRenderer.
 	 *
-	 * @param model        The data model to assign to the table
-	 * @param columnNames  Header names of the table columns
+	 * @param model       The data model to assign to the table
+	 * @param columnNames Header names of the table columns
 	 */
 	public void setData(ListModelTable model, List<? extends String> columnNames)
 	{
 	    WListItemRenderer rowRenderer = null;
 
-	    if (columnNames != null && columnNames.size() > 0)
+	    if (columnNames != null && !columnNames.isEmpty())
 	        rowRenderer = new WListItemRenderer(columnNames);
 
-	    setData(model, columnNames, rowRenderer);
+	    setData(model, rowRenderer);
 	}
 
 	/**
-	 * Set the data model, column header names and a custom row renderer for the Listbox.
+	 * Set the data model and a custom row renderer for the Listbox.
 	 *
-	 * @param model        The data model to assign to the table
-	 * @param columnNames  Header names of the table columns
-	 * @param rowRenderer  Custom renderer used to render the table rows
+	 * @param model       The data model to assign to the table
+	 * @param rowRenderer Custom renderer used to render the table rows
 	 */
-	public void setData(ListModelTable model, List<? extends String> columnNames,
-	        WListItemRenderer rowRenderer)
+	public void setData(ListModelTable model, WListItemRenderer rowRenderer)
 	{
 	    if (rowRenderer != null)
 	    {
-	        if (columnNames == null || columnNames.isEmpty())
-	            throw new IllegalArgumentException(
-	                    "columnNames is required when a renderer is provided");
+	        if (model == null)
+	            throw new IllegalArgumentException("model is required when a renderer is provided");
 
-	        if (rowRenderer.getNoColumns() != columnNames.size())
-	            throw new IllegalArgumentException(
-	                    "The renderer must be initialized with the same number of columns as columnNames");
+	        if (rowRenderer.getTableColumns().isEmpty())
+	            throw new IllegalArgumentException("The renderer must be initialized with at least one column");
 
 	        if (rowRenderer.isUsedByAnotherListbox(this))
-	            throw new IllegalArgumentException("A renderer cannot be shared between multiple Listboxes");
+	            throw new IllegalArgumentException("A renderer cannot be shared between multiple WListbox instances");
 	    }
 
 	    // Remove this listbox from the previous renderer
 	    ListitemRenderer<Object> previousRenderer = getItemRenderer();
-	    if (rowRenderer != null && previousRenderer instanceof WListItemRenderer && previousRenderer != rowRenderer) {
+	    if (previousRenderer instanceof WListItemRenderer && previousRenderer != rowRenderer)
+	    {
 	    	WListItemRenderer previous = (WListItemRenderer) previousRenderer;
 	    	previous.removeTableValueChangeListener(this);
 	    	removeEventListener(Events.ON_SELECT, previous);
+	    	setCheckmark(false);
 	    }
 
 	    if (rowRenderer != null)
@@ -161,7 +159,7 @@ public class WListbox extends Listbox implements IMiniTable, TableValueChangeLis
 
 	    if (rowRenderer != null)
 	    {
-	        getModel().setNoColumns(columnNames.size());
+	        getModel().setNoColumns(rowRenderer.getTableColumns().size());
 	        this.setItemRenderer(rowRenderer);
 
 	        // Recreate listhead if needed
