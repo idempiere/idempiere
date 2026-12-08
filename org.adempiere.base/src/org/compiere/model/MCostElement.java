@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 
 import org.compiere.util.CCache;
@@ -166,16 +167,27 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 			synchronized (s_costingMethodsLock)
 			{
 				generation = s_costingMethodsGeneration;
+				// counted in the cache size, so CacheMgt resets the cache (and advances the generation) even when it holds no entry
+				s_costingMethodsLoading.incrementAndGet();
 			}
-			cached = queryCostingMethods(Env.getCtx(), po.getAD_Client_ID(), null);
-			for (MCostElement element : cached)
-				element.markImmutable();
-			// store only if no reset happened while querying, else a committed change could be overwritten
-			synchronized (s_costingMethodsLock)
+			MCostElement[] loaded = null;
+			try
 			{
-				if (generation == s_costingMethodsGeneration)
-					s_costingMethods.put(key, cached);
+				loaded = queryCostingMethods(Env.getCtx(), po.getAD_Client_ID(), null);
+				for (MCostElement element : loaded)
+					element.markImmutable();
 			}
+			finally
+			{
+				// store only if no reset happened while querying, else a committed change could be overwritten
+				synchronized (s_costingMethodsLock)
+				{
+					s_costingMethodsLoading.decrementAndGet();
+					if (loaded != null && generation == s_costingMethodsGeneration)
+						s_costingMethods.put(key, loaded);
+				}
+			}
+			cached = loaded;
 		}
 		Properties ctx = po.getCtx();
 		MCostElement[] retValue = new MCostElement[cached.length];
@@ -329,6 +341,8 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 	private static final Object s_costingMethodsLock = new Object();
 	/** Incremented by every reset of s_costingMethods; guarded by s_costingMethodsLock */
 	private static long s_costingMethodsGeneration = 0;
+	/** Number of s_costingMethods loads in progress */
+	private static final AtomicInteger s_costingMethodsLoading = new AtomicInteger();
 
 	/**
 	 * Active material cost elements with costing method, by AD_Client_ID (immutable).<br/>
@@ -352,6 +366,16 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 		public int reset(int recordId)
 		{
 			return reset();
+		}
+
+		/**
+		 * Includes loads in progress: CacheMgt resets only caches with a size above zero,
+		 * and a load that started before a reset must see that reset to discard its result.
+		 */
+		@Override
+		public int size()
+		{
+			return super.size() + s_costingMethodsLoading.get();
 		}
 
 		@Override
