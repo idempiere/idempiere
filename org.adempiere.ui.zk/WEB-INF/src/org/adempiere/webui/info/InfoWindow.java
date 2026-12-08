@@ -496,7 +496,7 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 	/**
 	 * Get the values of the editable columns changed by the user in the selected rows
 	 * @return record ID -&gt; (column name of the info column -&gt; cell value), in selection order; only the
-	 * columns whose value differs from the value of the row when it was selected; empty if nothing is selected
+	 * columns changed by the user whose value differs from the value of the row when it was selected; empty if nothing is selected
 	 */
 	public Map<Integer, Map<String, Object>> getEditableValuesOfSelection()
 	{
@@ -511,10 +511,14 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 			if (recordId == null)
 				continue;
 			List<Object> originalRow = originalValuesOfSelection.get(recordId);
+			Set<String> editedColumns = editedColumnsOfSelection.get(recordId);
 			Map<String, Object> valuesByColumn = new LinkedHashMap<>();
 			for (int i = 1; i < columnInfos.length && i < row.size(); i++)
 			{
 				if (columnInfos[i].isReadOnly() || Util.isEmpty(columnInfos[i].getColumnName(), true))
+					continue;
+				// only columns changed by the user, also when the original values of the row were not cached
+				if (editedColumns == null || !editedColumns.contains(columnInfos[i].getColumnName()))
 					continue;
 				Object value = row.get(i);
 				if (originalRow != null && i - 1 < originalRow.size() && isSameCellValue(originalRow.get(i - 1), value))
@@ -3586,6 +3590,13 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 					if(idc.isSelected())
 					{
 						cacheOriginalValues(row);
+						// edit on selection: a new selection of the record starts from the values shown now
+						if (editOnSelectionEnabled && col0 instanceof IDColumn && ((IDColumn) col0).getRecord_ID() != null)
+						{
+							Integer recordId = ((IDColumn) col0).getRecord_ID();
+							originalValuesOfSelection.put(recordId, cacheOriginalValues.get(getColumnValue(row)));
+							editedColumnsOfSelection.remove(recordId);
+						}
 					}
 					else
 					{
@@ -3606,6 +3617,15 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 		super.tableChanged(event);
 	}
 	
+	@Override
+	public void onUserQuery()
+	{
+		// the selection is cleared by the new query: the values cached for the edit on selection are no longer valid
+		originalValuesOfSelection.clear();
+		editedColumnsOfSelection.clear();
+		super.onUserQuery();
+	}
+
 	@Override
 	public void onQueryCallback(Event event)
 	{
