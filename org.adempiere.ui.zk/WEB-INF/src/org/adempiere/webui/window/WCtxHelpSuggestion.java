@@ -233,10 +233,12 @@ public class WCtxHelpSuggestion extends Window implements EventListener<Event> {
 					ctxHelpMsg.setMsgText(AEnv.sanitize(helpTextbox.getValue()));
 				ctxHelpMsg.saveEx(trx.getTrxName());
 			}
-			StringBuilder update = new StringBuilder("UPDATE AD_CtxHelpMsg_Trl SET MsgText=? ");
-			update.append("WHERE AD_CtxHelpMsg_ID=? AND AD_Client_ID=? AND AD_Language=? AND IsActive='Y' ");
-			Object[] params = new Object[]{AEnv.sanitize(helpTextbox.getValue()), ctxHelpMsg.get_ID(), ctxHelpMsg.getAD_Client_ID(), Env.getAD_Language(Env.getCtx())};
-			DB.executeUpdateEx(update.toString(), params, trx.getTrxName());			
+			if (helpTextbox.getValue() != null) {
+				StringBuilder update = new StringBuilder("UPDATE AD_CtxHelpMsg_Trl SET MsgText=? ");
+				update.append("WHERE AD_CtxHelpMsg_ID=? AND AD_Client_ID=? AND AD_Language=? AND IsActive='Y' ");
+				Object[] params = new Object[]{AEnv.sanitize(helpTextbox.getValue()), ctxHelpMsg.get_ID(), ctxHelpMsg.getAD_Client_ID(), Env.getAD_Language(Env.getCtx())};
+				DB.executeUpdateEx(update.toString(), params, trx.getTrxName());
+			}
 		} else {
 			/* this whole block code is forcefully writing records on System tenant */
 			MCtxHelpSuggestion suggestion = new MCtxHelpSuggestion(Env.getCtx(), 0, trx.getTrxName());
