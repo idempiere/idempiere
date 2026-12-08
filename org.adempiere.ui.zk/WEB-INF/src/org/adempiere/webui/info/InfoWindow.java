@@ -540,8 +540,17 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 	public Map<Integer, Set<String>> getEditedColumnsOfSelection()
 	{
 		Map<Integer, Set<String>> columnsByRecord = new HashMap<>();
-		for (Map.Entry<Integer, Set<String>> entry : editedColumnsOfSelection.entrySet())
-			columnsByRecord.put(entry.getKey(), new HashSet<>(entry.getValue()));
+		if (contentPanel == null || editedColumnsOfSelection.isEmpty())
+			return columnsByRecord;
+		for (List<Object> row : getSelectedRowInfo().values())
+		{
+			if (row == null || row.isEmpty() || !(row.get(0) instanceof IDColumn))
+				continue;
+			Integer recordId = ((IDColumn) row.get(0)).getRecord_ID();
+			Set<String> editedColumns = recordId == null ? null : editedColumnsOfSelection.get(recordId);
+			if (editedColumns != null)
+				columnsByRecord.put(recordId, new HashSet<>(editedColumns));
+		}
 		return columnsByRecord;
 	}
 
