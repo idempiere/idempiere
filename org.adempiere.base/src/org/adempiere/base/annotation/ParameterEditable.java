@@ -41,7 +41,7 @@ import org.compiere.util.EditableMultiSelection;
  * before being set, so the field must be declared as <code>Map&lt;String, Map&lt;String, String&gt;&gt;</code>:
  * record ID -&gt; (info column name -&gt; value), in selection order.<br/>
  * Class fields are matched against process parameters with the same rules of {@link Parameter}.
- * When the parameter is empty the field receives an empty map.
+ * When the parameter is empty the field is not set (it keeps its initial value, null if not initialized).
  * <pre>
  * &#64;ParameterEditable
  * private Map&lt;String, Map&lt;String, String&gt;&gt; p_M_Product_ID;
