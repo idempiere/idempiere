@@ -520,7 +520,7 @@ public class ValidateMFAPanel extends Window implements EventListener<Event> {
 		try {
 			message = mailText.getMailText(true, true, true);
 			message = Env.parseVariable(message, to, to.get_TrxName(), true);
-			header = mailText.getMailHeader();
+			header = mailText.getMailHeader(false);
 			header = Env.parseVariable(header, to, to.get_TrxName(), true);
 		} finally {
 			Env.setContext(m_ctx, "#_MFA_Failed_IPAddress_", "");
