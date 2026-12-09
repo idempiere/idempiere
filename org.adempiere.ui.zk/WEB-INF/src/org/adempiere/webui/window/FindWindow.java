@@ -214,6 +214,8 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
     protected boolean         initialSlowQuery = false;
     /** target tab ({@link #m_AD_Tab_ID}) and its child tabs */
     protected MTab[] m_tabs;
+    /** Tabs left out of {@link #m_tabs} because the window does not show them **/
+    private List<MTab> m_hiddenTabs;
     
     /** List of WEditors for simple search tab */
     protected ArrayList<WEditor>          m_sEditors = new ArrayList<WEditor>();
@@ -2305,6 +2307,14 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
     		fQueryName.setReadonly(false); 
     	}
 
+    	MTab hiddenTab = index > 0 ? getHiddenTab(userQueries[index-1]) : null;
+    	if (hiddenTab != null)
+    	{ // do not apply the query without the criteria of the hidden tab
+    		Dialog.error(m_targetWindowNo, "AccessTableNoView", hiddenTab.get_Translation("Name", Env.getAD_Language(Env.getCtx())));
+    		fQueryName.setSelectedIndex(0);
+    		index = 0;
+    	}
+
     	if(index == 0) 
     	{ // no query - wipe and start over.
     		List<?> rowList = advancedPanel.getChildren();
@@ -2398,6 +2408,34 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 		winAdvanced.invalidate();
 	}
     
+    /**
+     * Get the first tab used by a saved query that the window does not show
+     * @param userQuery saved query
+     * @return hidden tab or null
+     */
+    private MTab getHiddenTab(MUserQuery userQuery)
+    {
+    	String code = userQuery.getCode();
+    	if (code == null || code.startsWith(MColumn.VIRTUAL_UI_COLUMN_PREFIX))
+    		return null;
+    	if (m_hiddenTabs == null)
+    		initTabs();
+    	if (m_hiddenTabs == null) // initTabs overridden
+    		return null;
+    	for (String segment : code.split(Pattern.quote(SEGMENT_SEPARATOR)))
+    	{
+    		String[] fields = segment.split(Pattern.quote(FIELD_SEPARATOR));
+    		if (fields.length <= INDEX_TABLE)
+    			continue;
+    		for (MTab hiddenTab : m_hiddenTabs)
+    		{
+    			if (fields[INDEX_TABLE].equals(hiddenTab.getAD_Tab_UU()))
+    				return hiddenTab;
+    		}
+    	}
+    	return null;
+    }
+
     protected int getHistoryIndex(String value)
     {
     	int myIndex = 0;
@@ -3483,7 +3521,14 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
      * Simulate the user query selection and click ok
      */
     public void advancedOkClick() {
+    	int index = fQueryName.getSelectedIndex();
     	onSelectedQueryChanged();
+    	if (index > 0 && fQueryName.getSelectedIndex() == 0)
+    	{ // query rejected, see onSelectedQueryChanged
+    		m_query = null;
+    		m_isCancel = true;
+    		return;
+    	}
     	cmd_ok_Advanced();
     }
     
@@ -4392,7 +4437,8 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
     }   //  parseAttributeValue
 
 	/**
-     * Get target tab ({@link #m_AD_Tab_ID}) and its child tabs into {@link #m_tabs}
+     * Get target tab ({@link #m_AD_Tab_ID}) and its child tabs into {@link #m_tabs}.<br/>
+     * Tabs that the window does not show (no access, or translation, accounting or advanced tabs not enabled) are left out.
      */
 	protected void initTabs ()
 	{
@@ -4416,6 +4462,15 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 		.setOnlyActiveRecords(true)
 		.setOrderBy(I_AD_Tab.COLUMNNAME_SeqNo + " ASC")
 		.list();
+
+		m_hiddenTabs = new ArrayList<MTab>();
+		if (m_windowPanel != null) {
+			for (MTab childTab : list) {
+				if (m_windowPanel.getGridWindow().getGridTab(childTab.getAD_Tab_UU()) == null)
+					m_hiddenTabs.add(childTab);
+			}
+			list.removeAll(m_hiddenTabs);
+		}
 
 		m_tabs = new MTab[list.size ()];
 		list.toArray (m_tabs);
