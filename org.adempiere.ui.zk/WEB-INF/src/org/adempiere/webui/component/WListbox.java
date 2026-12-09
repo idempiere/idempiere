@@ -148,8 +148,8 @@ public class WListbox extends Listbox implements IMiniTable, TableValueChangeLis
 	    {
 	    	WListItemRenderer previous = (WListItemRenderer) previousRenderer;
 	    	previous.removeTableValueChangeListener(this);
-	    	removeEventListener(Events.ON_SELECT, previous);
-	    	setCheckmark(false);
+	    	if (removeEventListener(Events.ON_SELECT, previous))
+	    	    setCheckmark(false);
 	    }
 
 	    if (rowRenderer != null)
