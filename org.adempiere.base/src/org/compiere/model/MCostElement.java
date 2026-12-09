@@ -21,7 +21,6 @@ import java.util.List;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
 
 import org.compiere.util.CCache;
@@ -159,36 +158,13 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 		if (trxName != null && s_changedInTrx.contains(trxName))
 			return queryCostingMethods(po.getCtx(), po.getAD_Client_ID(), trxName);
 
-		Integer key = Integer.valueOf(po.getAD_Client_ID());
-		MCostElement[] cached = s_costingMethods.get(key);
-		if (cached == null)
-		{
-			long generation;
-			synchronized (s_costingMethodsLock)
-			{
-				generation = s_costingMethodsGeneration;
-				// counted in the cache size, so CacheMgt resets the cache (and advances the generation) even when it holds no entry
-				s_costingMethodsLoading.incrementAndGet();
-			}
-			MCostElement[] loaded = null;
-			try
-			{
-				loaded = queryCostingMethods(Env.getCtx(), po.getAD_Client_ID(), null);
-				for (MCostElement element : loaded)
-					element.markImmutable();
-			}
-			finally
-			{
-				// store only if no reset happened while querying, else a committed change could be overwritten
-				synchronized (s_costingMethodsLock)
-				{
-					s_costingMethodsLoading.decrementAndGet();
-					if (loaded != null && generation == s_costingMethodsGeneration)
-						s_costingMethods.put(key, loaded);
-				}
-			}
-			cached = loaded;
-		}
+		// not stored if the cache is reset during the load, so a committed change is not overwritten
+		MCostElement[] cached = s_costingMethods.computeIfAbsent(Integer.valueOf(po.getAD_Client_ID()), clientId -> {
+			MCostElement[] loaded = queryCostingMethods(Env.getCtx(), clientId, null);
+			for (MCostElement element : loaded)
+				element.markImmutable();
+			return loaded;
+		});
 		Properties ctx = po.getCtx();
 		MCostElement[] retValue = new MCostElement[cached.length];
 		for (int i = 0; i < cached.length; i++)
@@ -337,13 +313,6 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 	/**	Cache						*/
 	protected static ImmutableIntPOCache<Integer,MCostElement>	s_cache	= new ImmutableIntPOCache<Integer,MCostElement>(Table_Name, 20);
 
-	/** Lock for the reset generation of s_costingMethods */
-	private static final Object s_costingMethodsLock = new Object();
-	/** Incremented by every reset of s_costingMethods; guarded by s_costingMethodsLock */
-	private static long s_costingMethodsGeneration = 0;
-	/** Number of s_costingMethods loads in progress */
-	private static final AtomicInteger s_costingMethodsLoading = new AtomicInteger();
-
 	/**
 	 * Active material cost elements with costing method, by AD_Client_ID (immutable).<br/>
 	 * Its keys are client IDs, not M_CostElement_IDs, so any change of a cost element resets the whole cache.
@@ -353,29 +322,9 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 		private static final long serialVersionUID = -5096528137004447314L;
 
 		@Override
-		public int reset()
-		{
-			synchronized (s_costingMethodsLock)
-			{
-				s_costingMethodsGeneration++;
-				return super.reset();
-			}
-		}
-
-		@Override
 		public int reset(int recordId)
 		{
 			return reset();
-		}
-
-		/**
-		 * Includes loads in progress: CacheMgt resets only caches with a size above zero,
-		 * and a load that started before a reset must see that reset to discard its result.
-		 */
-		@Override
-		public int size()
-		{
-			return super.size() + s_costingMethodsLoading.get();
 		}
 
 		@Override
