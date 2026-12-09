@@ -31,7 +31,6 @@ import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.logging.Level;
-import java.util.regex.Pattern;
 
 import javax.servlet.http.Cookie;
 import javax.servlet.http.HttpServletRequest;
@@ -91,7 +90,7 @@ public class ValidateMFAPanel extends Window implements EventListener<Event> {
 	/**
 	 * 
 	 */
-	private static final long serialVersionUID = -1399888532908616563L;
+	private static final long serialVersionUID = 1151502500716324596L;
 
 	private static final CLogger logger = CLogger.getCLogger(ValidateMFAPanel.class);
 
@@ -371,12 +370,14 @@ public class ValidateMFAPanel extends Window implements EventListener<Event> {
 					String msg = reg.validateCode(reg, txtValidationCode.getText(), chkSetPreferred.isChecked());
 					if (msg != null) {
 
-						String x_Forward_IP = getClientIP();
+						String x_Forward_IP = Executions.getCurrent().getHeader("X-Forwarded-For");
+						if (x_Forward_IP == null)
+							x_Forward_IP = Executions.getCurrent().getRemoteAddr();
 						MUser user = MUser.get(m_ctx);
 						boolean email_login = MSysConfig.getBooleanValue(MSysConfig.USE_EMAIL_FOR_LOGIN, false);
 						logAuthFailure.log(x_Forward_IP, "/webui", email_login ? user.getEMail() : user.getName(), msg);
 
-						if (user != null && !Util.isEmpty(user.getEMail()))
+						if (!Util.isEmpty(user.getEMail()))
 							sendEmailAsync(user, x_Forward_IP, msg);
 
 						// Incremental delay to avoid brute-force attack on testing codes
@@ -419,25 +420,6 @@ public class ValidateMFAPanel extends Window implements EventListener<Event> {
 		}
 	}
 
-	private static final Pattern IP_PATTERN = Pattern.compile(
-			"^(([0-9]{1,3}\\.){3}[0-9]{1,3}|(\\[?[0-9a-fA-F:]+\\]?)(:[0-9]{1,5})?)$"
-			);
-	/**
-	 * Get the client IP address, considering possible reverse proxy headers
-	 * @return
-	 */
-	private String getClientIP() {
-		String x_Forward_IP = Executions.getCurrent().getHeader("X-Forwarded-For");
-		if (!Util.isEmpty(x_Forward_IP, true) && !"unknown".equalsIgnoreCase(x_Forward_IP)) {
-			int commaIndex = x_Forward_IP.indexOf(',');
-			if (commaIndex > 0)
-				x_Forward_IP = x_Forward_IP.substring(0, commaIndex).trim();
-			if (IP_PATTERN.matcher(x_Forward_IP).matches())
-				return x_Forward_IP;
-		}
-		return Executions.getCurrent().getRemoteAddr();
-	}
-	
 	/**
 	 * The cookie name for the MFA registered device
 	 * @return
@@ -496,9 +478,9 @@ public class ValidateMFAPanel extends Window implements EventListener<Event> {
 		Adempiere.getThreadPoolExecutor().execute(new ZkContextRunnable() {
 			@Override
 			protected void doRun() {
-				if (!sendEmail(to, ipAddress, failureReason, clientId)) {
+				if (!sendFailedMFAEmail(to, ipAddress, failureReason, clientId)) {
 					if (clientId != 0)
-						sendEmail(to, ipAddress, failureReason, 0); // fallback to send EMail from System tenant in case it failed
+						sendFailedMFAEmail(to, ipAddress, failureReason, 0); // fallback to send EMail from System tenant in case it failed
 				}
 			}
 		});
@@ -512,7 +494,7 @@ public class ValidateMFAPanel extends Window implements EventListener<Event> {
 	 * @param clientId AD_Client_ID to try sending the email from
 	 * @return true if email was sent
 	 */
-	protected boolean sendEmail(MUser to, String ipAddress, String failureReason, int clientId) {
+	protected boolean sendFailedMFAEmail(MUser to, String ipAddress, String failureReason, int clientId) {
 		MClient client = MClient.get(m_ctx, clientId);
 
 		MMailText mailText = new Query(m_ctx, MMailText.Table_Name, "Name=? AND AD_Client_ID IN (0, ?)", null)
@@ -547,12 +529,9 @@ public class ValidateMFAPanel extends Window implements EventListener<Event> {
 		}
 
 		EMail email = client.createEMail(to.getEMail(), header, message, mailText.isHtml());
-		if (mailText.isHtml()) {
-			email.setMessageHTML(header, message);
-		} else {
-			email.setSubject(header);
-			email.setMessageText(message);
-		}
+		email.setHeader("X-Priority", "1");
+		email.setHeader("Priority","Urgent");
+		email.setHeader("Importance","high");
 		return EMail.SENT_OK.equals(email.send());
 	}
 

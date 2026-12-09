@@ -257,13 +257,6 @@ public class SendMailText extends SvrProcess
 			message.append(unsubscribe);
 		//
 		EMail email = m_client.createEMail(m_from, to, m_MailText.getMailHeader(), message.toString());
-		if (m_MailText.isHtml())
-			email.setMessageHTML(m_MailText.getMailHeader(), message.toString());
-		else
-		{
-			email.setSubject (m_MailText.getMailHeader());
-			email.setMessageText (message.toString());
-		}
 		if (!email.isValid() && !email.isValid(true))
 		{
 			log.warning("NOT VALID - " + email);
