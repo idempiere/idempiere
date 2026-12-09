@@ -154,6 +154,28 @@ public class FixedAssetsTest extends AbstractTestCase {
 	}
 
 	@Test
+	public void testIndividualExpenseUsesAccountingSchemaStateFromItsTransaction() {
+		MAcctSchema schema = createInactiveAccountingSchema();
+		schema.setIsActive(true);
+		schema.saveEx();
+		Timestamp january = Timestamp.valueOf("2025-01-31 00:00:00");
+		MDepreciationWorkfile workfile = createPrimaryDepreciationWorkfile(january);
+		MDepreciationExp expense = createDepreciationExpense(workfile, january, 1);
+		moveToAccountingSchema(workfile, expense, schema);
+		assertTrue(MAcctSchema.get(workfile.getCtx(), schema.get_ID(), getTrxName()).isActive());
+
+		schema.setIsActive(false);
+		schema.saveEx();
+
+		AdempiereException error = assertThrows(AdempiereException.class, expense::process);
+		assertTrue(error.getMessage().contains(schema.getName()));
+		expense.load(getTrxName());
+		workfile.load(getTrxName());
+		assertFalse(expense.isProcessed());
+		assertEquals(0, workfile.getA_Accumulated_Depr().signum());
+	}
+
+	@Test
 	public void testRebuildingDepreciationPreservesPendingExpensesInAnInactiveAccountingSchema() {
 		MAcctSchema inactive = createInactiveAccountingSchema();
 		Timestamp january = Timestamp.valueOf("2025-01-31 00:00:00");

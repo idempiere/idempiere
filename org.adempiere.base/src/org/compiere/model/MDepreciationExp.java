@@ -211,7 +211,7 @@ public class MDepreciationExp extends X_A_Depreciation_Exp
 			return;
 		}
 
-		checkActiveAccountingSchema(MAcctSchema.get(getCtx(), getC_AcctSchema_ID(), get_TrxName()));
+		checkActiveAccountingSchema(new MAcctSchema(getCtx(), getC_AcctSchema_ID(), get_TrxName()));
 		
 		//
 		MDepreciationWorkfile assetwk = MDepreciationWorkfile.get(getCtx(), getA_Asset_ID(), getPostingType(),get_TrxName(), getC_AcctSchema_ID());
