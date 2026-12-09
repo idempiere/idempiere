@@ -533,28 +533,6 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 	}
 
 	/**
-	 * Get the editable columns changed by the user in the selected rows, including the ones changed back
-	 * to the original value (not returned by {@link #getEditableValuesOfSelection()}).
-	 * @return record ID -&gt; column names of the info columns; empty if nothing was changed
-	 */
-	public Map<Integer, Set<String>> getEditedColumnsOfSelection()
-	{
-		Map<Integer, Set<String>> columnsByRecord = new HashMap<>();
-		if (contentPanel == null || editedColumnsOfSelection.isEmpty())
-			return columnsByRecord;
-		for (List<Object> row : getSelectedRowInfo().values())
-		{
-			if (row == null || row.isEmpty() || !(row.get(0) instanceof IDColumn))
-				continue;
-			Integer recordId = ((IDColumn) row.get(0)).getRecord_ID();
-			Set<String> editedColumns = recordId == null ? null : editedColumnsOfSelection.get(recordId);
-			if (editedColumns != null)
-				columnsByRecord.put(recordId, new HashSet<>(editedColumns));
-		}
-		return columnsByRecord;
-	}
-
-	/**
 	 * @param original cell value when the row was selected
 	 * @param current current cell value
 	 * @return true if the cell value was not changed (null and empty string are the same, numbers are compared by value)

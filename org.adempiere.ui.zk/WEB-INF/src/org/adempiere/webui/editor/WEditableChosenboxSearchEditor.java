@@ -26,13 +26,11 @@ package org.adempiere.webui.editor;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
-import java.util.Set;
 import java.util.StringJoiner;
 import java.util.logging.Level;
 
@@ -312,9 +310,9 @@ public class WEditableChosenboxSearchEditor extends WEditor implements ContextMe
 	}
 
 	/**
-	 * IDs already selected are kept; the ones chosen in the info window are appended
-	 * and, if already selected, keep their values merged with the values edited in the info window
-	 * (a column changed back to the original value in the info window is no longer an edited column).
+	 * IDs already selected and not chosen again in the info window are kept with their values.
+	 * The ones chosen in the info window are appended, or replace the ones already selected, with only
+	 * the values edited in the info window: choosing a record again without editing it clears its values.
 	 * @param ip info panel
 	 * @param selectedKeys keys selected in the info panel
 	 */
@@ -323,9 +321,6 @@ public class WEditableChosenboxSearchEditor extends WEditor implements ContextMe
 		Map<Integer, Map<String, Object>> valuesByRecord = ip instanceof InfoWindow
 				? ((InfoWindow) ip).getEditableValuesOfSelection()
 				: Collections.emptyMap();
-		Map<Integer, Set<String>> editedColumnsByRecord = ip instanceof InfoWindow
-				? ((InfoWindow) ip).getEditedColumnsOfSelection()
-				: Collections.emptyMap();
 
 		EditableMultiSelection newSelection = EditableMultiSelection.parse(selection.format());
 		for (Object key : selectedKeys)
@@ -333,16 +328,7 @@ public class WEditableChosenboxSearchEditor extends WEditor implements ContextMe
 			int id = toID(key);
 			if (id <= 0)
 				continue;
-			// the info window returns only the columns edited there: keep the values edited before,
-			// except the columns changed back to the original value in the info window
-			Map<String, Object> values = new LinkedHashMap<>(newSelection.getValues(id));
-			Set<String> editedColumns = editedColumnsByRecord.get(id);
-			if (editedColumns != null)
-				values.keySet().removeAll(editedColumns);
-			Map<String, Object> editedValues = valuesByRecord.get(id);
-			if (editedValues != null)
-				values.putAll(editedValues);
-			newSelection.add(id, values);
+			newSelection.add(id, valuesByRecord.get(id));
 		}
 		updateValue(newSelection);
 		refreshChosenbox();
