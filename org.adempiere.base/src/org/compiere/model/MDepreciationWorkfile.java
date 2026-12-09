@@ -648,16 +648,31 @@ public class MDepreciationWorkfile extends X_A_Depreciation_Workfile
 	 */
 	public void buildDepreciation()
 	{
+		rebuildDepreciation();
+	}
+
+	/** Outcome of a depreciation schedule rebuild. */
+	public enum DepreciationBuildResult
+	{
+		REBUILT, NOT_DEPRECIATED, INACTIVE_ACCOUNTING_SCHEMA
+	}
+
+	/**
+	 * Rebuild pending depreciation expenses when this workfile is eligible.
+	 * @return whether the schedule was rebuilt or why the workfile was skipped
+	 */
+	public DepreciationBuildResult rebuildDepreciation()
+	{
 		if (!isDepreciated())
 		{
-			return;
+			return DepreciationBuildResult.NOT_DEPRECIATED;
 		}
 		
 		StringBuilder sb = new StringBuilder();
 		load(get_TrxName()); // reload workfile
 		MAcctSchema acctSchema = new MAcctSchema(getCtx(), getC_AcctSchema_ID(), get_TrxName());
 		if (acctSchema.get_ID() <= 0 || !acctSchema.isActive())
-			return;
+			return DepreciationBuildResult.INACTIVE_ACCOUNTING_SCHEMA;
 
 		MAssetAcct assetacct = getA_AssetAcct(null, get_TrxName()); 
 		// TODO: teo_sarca: need to evaluate what happens when we change Depreciation method !!!
@@ -784,7 +799,8 @@ public class MDepreciationWorkfile extends X_A_Depreciation_Workfile
 		if (log.isLoggable(Level.FINE)) log.fine(sb.toString());
 		
 		m_buildDepreciation = false;
-	}	//	buildDepreciation
+		return DepreciationBuildResult.REBUILT;
+	}
 	
 
 	

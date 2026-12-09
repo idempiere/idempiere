@@ -37,6 +37,7 @@ import java.util.Properties;
 import java.util.UUID;
 
 import org.adempiere.exceptions.AdempiereException;
+import org.adempiere.util.ProcessUtil;
 import org.compiere.model.MAcctSchema;
 import org.compiere.model.MAsset;
 import org.compiere.model.MAssetAcct;
@@ -45,11 +46,14 @@ import org.compiere.model.MAssetGroupAcct;
 import org.compiere.model.MDepreciationEntry;
 import org.compiere.model.MDepreciationExp;
 import org.compiere.model.MDepreciationWorkfile;
+import org.compiere.model.MProcess;
 import org.compiere.model.PO;
+import org.compiere.model.Query;
 import org.compiere.process.DocAction;
 import org.compiere.process.ProcessInfo;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
+import org.compiere.util.Msg;
 import org.compiere.wf.MWorkflow;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
@@ -188,13 +192,33 @@ public class FixedAssetsTest extends AbstractTestCase {
 		workfile.saveEx();
 		assertTrue(workfile.isDepreciated(), "The workfile must be eligible for depreciation");
 
-		workfile.buildDepreciation();
+		ProcessInfo info = rebuildDepreciation(workfile);
+		assertFalse(info.isError(), info.getSummary());
+		assertTrue(info.getSummary().contains(Msg.getMsg(workfile.getCtx(), "NotActive")), info.getSummary());
 
 		assertTrue(pending.load(getTrxName()), "Rebuilding must preserve the original pending expense");
 		assertFalse(pending.isProcessed());
 		assertEquals(1, DB.getSQLValueEx(getTrxName(),
 				"SELECT COUNT(*) FROM A_Depreciation_Exp WHERE A_Asset_ID=? AND C_AcctSchema_ID=?",
 				workfile.getA_Asset_ID(), inactive.get_ID()));
+
+		inactive.setIsActive(true);
+		inactive.saveEx();
+		info = rebuildDepreciation(workfile);
+		assertFalse(info.isError(), info.getSummary());
+		assertTrue(info.getSummary().endsWith("#1"), info.getSummary());
+	}
+
+	private ProcessInfo rebuildDepreciation(MDepreciationWorkfile workfile) {
+		MProcess process = new Query(workfile.getCtx(), MProcess.Table_Name, MProcess.COLUMNNAME_Classname + "=?", getTrxName())
+				.setParameters("org.idempiere.fa.process.A_Depreciation_Workfile_Build").firstOnly();
+		assertNotNull(process);
+		ProcessInfo info = new ProcessInfo(process.getName(), process.get_ID(), MDepreciationWorkfile.Table_ID, workfile.get_ID());
+		info.setClassName(process.getClassname());
+		info.setAD_Client_ID(getAD_Client_ID());
+		info.setAD_User_ID(getAD_User_ID());
+		ProcessUtil.startJavaProcessWithoutTrxClose(workfile.getCtx(), info, getTrx());
+		return info;
 	}
 
 	private MAcctSchema createInactiveAccountingSchema() {
