@@ -119,7 +119,7 @@ public class WListbox extends Listbox implements IMiniTable, TableValueChangeLis
 	    if (columnNames != null && !columnNames.isEmpty())
 	        rowRenderer = new WListItemRenderer(columnNames);
 
-	    setData(model, rowRenderer);
+	    setModelAndRenderer(model, rowRenderer);
 	}
 
 	/**
@@ -128,7 +128,7 @@ public class WListbox extends Listbox implements IMiniTable, TableValueChangeLis
 	 * @param model       The data model to assign to the table
 	 * @param rowRenderer Custom renderer used to render the table rows
 	 */
-	public void setData(ListModelTable model, WListItemRenderer rowRenderer)
+	public void setModelAndRenderer(ListModelTable model, WListItemRenderer rowRenderer)
 	{
 	    if (rowRenderer != null)
 	    {
@@ -144,7 +144,7 @@ public class WListbox extends Listbox implements IMiniTable, TableValueChangeLis
 
 	    // Remove this listbox from the previous renderer
 	    ListitemRenderer<Object> previousRenderer = getItemRenderer();
-	    if (previousRenderer instanceof WListItemRenderer && previousRenderer != rowRenderer)
+	    if (rowRenderer != null && previousRenderer instanceof WListItemRenderer && previousRenderer != rowRenderer)
 	    {
 	    	WListItemRenderer previous = (WListItemRenderer) previousRenderer;
 	    	previous.removeTableValueChangeListener(this);
