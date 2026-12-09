@@ -419,13 +419,6 @@ public class DefaultPasswordResetService implements IPasswordResetService
 		}
 
 		EMail mail = client.createEMail(email, mailText.getMailHeader(), message, mailText.isHtml());
-		if (mailText.isHtml())
-			mail.setMessageHTML(mailText.getMailHeader(), message);
-		else
-		{
-			mail.setSubject(mailText.getMailHeader());
-			mail.setMessageText(message);
-		}
 		if (!mail.isValid() && !mail.isValid(true))
 		{
 			if (log.isLoggable(Level.WARNING)) log.warning("NOT VALID - " + mail);
