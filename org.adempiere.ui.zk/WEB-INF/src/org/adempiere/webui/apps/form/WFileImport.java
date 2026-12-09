@@ -22,9 +22,14 @@
 package org.adempiere.webui.apps.form;
 
 import java.io.BufferedReader;
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.Charset;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -56,17 +61,22 @@ import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Ini;
 import org.compiere.util.Msg;
+import org.compiere.util.Util;
 import org.idempiere.db.util.SQLFragment;
+import org.zkoss.util.media.AMedia;
 import org.zkoss.util.media.Media;
+import org.zkoss.zk.ui.Desktop;
 import org.zkoss.zk.ui.Executions;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
 import org.zkoss.zk.ui.event.UploadEvent;
+import org.zkoss.zk.ui.util.DesktopCleanup;
 import org.zkoss.zul.Borderlayout;
 import org.zkoss.zul.Cell;
 import org.zkoss.zul.Center;
 import org.zkoss.zul.Div;
+import org.zkoss.zul.Filedownload;
 import org.zkoss.zul.North;
 import org.zkoss.zul.Separator;
 import org.zkoss.zul.South;
@@ -577,6 +587,7 @@ public class WFileImport extends ADForm implements EventListener<Event>
 		
 		for (int i = 0; i < size; i++)
 		{
+			lInfo[i] = lInfo[i].replace("''", "'");
 			m_fields[i].setText(lInfo[i]);
 			//m_fields[i].setCaretPosition(0);
 		}
@@ -597,15 +608,68 @@ public class WFileImport extends ADForm implements EventListener<Event>
 
 		//	For all rows - update/insert DB table
 		
-		int row = 0;
+		int processed = 0;
 		int imported = 0;
-		
-		for (row = 0; row < m_data.size(); row++)
-			if (m_format.updateDB(Env.getCtx(), m_data.get(row).toString(), null))
-				imported++;
+		int error = 0;
+		String baseName = bFile.getLabel();
+		String safePrefix = Util.isEmpty(baseName, true) ? "import" : baseName.replaceAll("[^A-Za-z0-9._-]", "_");
+		if (safePrefix.length() < 3)
+			safePrefix = "import_" + safePrefix;
+		File logFile = null;
+		try
+		{
+			logFile = Files.createTempFile(safePrefix + "_log_", ".csv").toFile();
+			logFile.deleteOnExit();
+			try (BufferedWriter writer = Files.newBufferedWriter(logFile.toPath(), StandardCharsets.UTF_8))
+			{
+				for (int row = 0; row < m_data.size(); row++)
+				{
+					String rowData = m_data.get(row).toString();
+					StringBuilder line = new StringBuilder();
+					line.append(row + 1).append(",").append(escapeCsvValue(rowData)).append(",");
+					try
+					{
+						String errorMsg = m_format.updateDBWithError(Env.getCtx(), rowData, null);
+						if (Util.isEmpty(errorMsg))
+						{
+							imported++;
+							line.append("Success");
+						}
+						else
+						{
+							error++;
+							line.append(escapeCsvValue(errorMsg));
+						}
+					}
+					catch (Exception e)
+					{
+						log.log(Level.SEVERE, e.getLocalizedMessage(), e);
+						error++;
+						String errorMsg = e.getLocalizedMessage();
+						line.append(escapeCsvValue(errorMsg != null ? errorMsg : e.toString()));
+					}
+					processed++;
+					writer.write(line.toString());
+					writer.newLine();
+				}
+			}
+		}
+		catch (IOException e)
+		{
+			log.log(Level.SEVERE, e.getLocalizedMessage(), e);
+			deleteQuietly(logFile);
+			String errorText = e.getLocalizedMessage();
+			if (imported > 0)
+			{
+				String partialSummary = Msg.getMsg(Env.getCtx(), "FileImportR/I") + " " + processed + " / " + imported;
+				errorText = Util.isEmpty(errorText, true) ? partialSummary : errorText + "\n" + partialSummary;
+			}
+			Dialog.error(m_WindowNo, "Error", errorText);
+			return;
+		}
 
 		final int importedFinal = imported;
-		Dialog.info(m_WindowNo, "FileImportR/I", row + " / " + imported + "#", Msg.getMsg(Env.getCtx(), "FileImport"),
+		Dialog.info(m_WindowNo, "FileImportR/I", processed + " / " + imported + "#", Msg.getMsg(Env.getCtx(), "FileImport"),
 			    result -> {
 			        if (importedFinal > 0) {
 			            MQuery query = new MQuery(m_format.getAD_Table_ID());
@@ -614,7 +678,56 @@ public class WFileImport extends ADForm implements EventListener<Event>
 			        }
 			    });
 
+		if (error > 0 && logFile != null)
+		{
+			final File fileToCleanup = logFile;
+			try
+			{
+				Filedownload.save(new AMedia(safePrefix + "_log.csv", "csv", "text/csv", fileToCleanup, true));
+				Desktop desktop = getDesktop();
+				if (desktop == null && Executions.getCurrent() != null)
+					desktop = Executions.getCurrent().getDesktop();
+				if (desktop != null)
+					desktop.addListener((DesktopCleanup) d -> deleteQuietly(fileToCleanup));
+			}
+			catch (IOException e)
+			{
+				log.log(Level.SEVERE, e.getLocalizedMessage(), e);
+				deleteQuietly(fileToCleanup);
+			}
+		}
+		else if (logFile != null)
+		{
+			deleteQuietly(logFile);
+		}
+
 		if (imported > 0)
 			SessionManager.getAppDesktop().closeActiveWindow();
 	}	//	cmd_process
+
+	private static void deleteQuietly(File file)
+	{
+		if (file == null)
+			return;
+		try
+		{
+			Files.deleteIfExists(file.toPath());
+		}
+		catch (IOException e)
+		{
+			log.log(Level.WARNING, e.getLocalizedMessage(), e);
+		}
+	}
+
+	private static String escapeCsvValue(String value)
+	{
+		if (value == null || value.isEmpty())
+			return "";
+		char first = value.charAt(0);
+		if (first == '=' || first == '+' || first == '-' || first == '@' || first == '\t' || first == '\r')
+			value = "'" + value;
+		if (value.indexOf(',') >= 0 || value.indexOf('"') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0)
+			return "\"" + value.replace("\"", "\"\"") + "\"";
+		return value;
+	}
 }
