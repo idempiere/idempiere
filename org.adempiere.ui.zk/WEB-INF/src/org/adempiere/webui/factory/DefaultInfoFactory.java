@@ -13,6 +13,8 @@
  *****************************************************************************/
 package org.adempiere.webui.factory;
 
+import java.util.Properties;
+
 import org.adempiere.webui.info.InfoAssetWindow;
 import org.adempiere.webui.info.InfoAssignmentWindow;
 import org.adempiere.webui.info.InfoBPartnerWindow;
@@ -210,32 +212,27 @@ public class DefaultInfoFactory implements IInfoFactory {
 		}
 		else if (col.equals("C_BPartner_ID"))
 		{
-			String originalWindowIsSOTrx = null;
+			Properties contextProperties = null;
 			String tempIsSOTrx = null;
-			try {
-				if (   field != null
-					&& I_C_Order.COLUMNNAME_DropShip_BPartner_ID.equals(field.getColumnName())
-					&& field.getGridTab() != null
-					&& (   field.getGridTab().getTableName().equals(I_C_Order.Table_Name)
-					    || field.getGridTab().getTableName().equals(I_M_InOut.Table_Name))) {
-					originalWindowIsSOTrx = Env.getCtx().getProperty(lookup.getWindowNo() + "|IsSOTrx");
-					String originalIsSOTrx = Env.getContext(Env.getCtx(), lookup.getWindowNo(), "IsSOTrx");
-					tempIsSOTrx = ("Y".equals(originalIsSOTrx) ? "N" : "Y");
-					Env.setContext(Env.getCtx(), lookup.getWindowNo(), "IsSOTrx", tempIsSOTrx);
-				}
-				InfoWindow infoWindow = new InfoBPartnerWindow(lookup.getWindowNo(), tableName, keyColumn, queryValue, multiSelection, AD_InfoWindow_ID, true, field, sqlFilter);
-				if (tempIsSOTrx != null)
-					infoWindow.setInfoContextValue("IsSOTrx", tempIsSOTrx);
-				if (infoWindow.loadedOK())
-					return infoWindow;
-			} finally {
-				if (tempIsSOTrx != null)
-					Env.setContext(Env.getCtx(), lookup.getWindowNo(), "IsSOTrx", originalWindowIsSOTrx);
+			if (   field != null
+				&& I_C_Order.COLUMNNAME_DropShip_BPartner_ID.equals(field.getColumnName())
+				&& field.getGridTab() != null
+				&& (   field.getGridTab().getTableName().equals(I_C_Order.Table_Name)
+				    || field.getGridTab().getTableName().equals(I_M_InOut.Table_Name))) {
+				String originalIsSOTrx = Env.getContext(Env.getCtx(), lookup.getWindowNo(), "IsSOTrx");
+				tempIsSOTrx = ("Y".equals(originalIsSOTrx) ? "N" : "Y");
+				contextProperties = new Properties();
+				contextProperties.setProperty("IsSOTrx", tempIsSOTrx);
 			}
+			InfoWindow infoWindow = new InfoBPartnerWindow(lookup.getWindowNo(), tableName, keyColumn, queryValue, multiSelection, AD_InfoWindow_ID, true, field, null, sqlFilter, contextProperties);
+			if (infoWindow.loadedOK())
+				return infoWindow;
 
 			boolean isSOTrx = true;     //  default
 
-			if (Env.getContext(Env.getCtx(), lookup.getWindowNo(), "IsSOTrx").equals("N"))
+			if (tempIsSOTrx != null)
+				isSOTrx = "Y".equals(tempIsSOTrx);
+			else if (Env.getContext(Env.getCtx(), lookup.getWindowNo(), "IsSOTrx").equals("N"))
 				isSOTrx = false;
 
 			info = new InfoBPartnerPanel(queryValue, lookup.getWindowNo(), isSOTrx,false, sqlFilter);
