@@ -778,7 +778,7 @@ public class MAssetAddition extends X_A_Asset_Addition
 			}
 			//
 			// Rebuild depreciation:
-			assetworkFile.buildDepreciation();
+			assetworkFile.rebuildAfterAssetChange();
 		}		
 		
 		MAssetChange.createAddition(this, assetwk);
@@ -885,7 +885,7 @@ public class MAssetAddition extends X_A_Asset_Addition
 		{
 			assetwk.setA_Current_Period();
 			assetwk.saveEx();
-			assetwk.buildDepreciation();
+			assetwk.rebuildAfterAssetChange();
 		}
 		
 		// Creating/Updating asset product

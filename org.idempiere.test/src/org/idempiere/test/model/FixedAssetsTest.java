@@ -58,6 +58,8 @@ import org.compiere.wf.MWorkflow;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 
 public class FixedAssetsTest extends AbstractTestCase {
 
@@ -197,6 +199,7 @@ public class FixedAssetsTest extends AbstractTestCase {
 		assertTrue(info.getSummary().contains(Msg.getMsg(workfile.getCtx(), "NotActive")), info.getSummary());
 
 		assertTrue(pending.load(getTrxName()), "Rebuilding must preserve the original pending expense");
+		assertTrue(pending.isActive(), "A rebuild request alone must not invalidate the existing schedule");
 		assertFalse(pending.isProcessed());
 		assertEquals(1, DB.getSQLValueEx(getTrxName(),
 				"SELECT COUNT(*) FROM A_Depreciation_Exp WHERE A_Asset_ID=? AND C_AcctSchema_ID=?",
@@ -207,6 +210,117 @@ public class FixedAssetsTest extends AbstractTestCase {
 		info = rebuildDepreciation(workfile);
 		assertFalse(info.isError(), info.getSummary());
 		assertTrue(info.getSummary().endsWith("#1"), info.getSummary());
+	}
+
+
+	@Test
+	public void testReactivatedSchemaRequiresRebuildingExpensesAfterCapitalAddition() {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		Timestamp additionDate = Timestamp.valueOf("2025-01-15 00:00:00");
+		Timestamp expenseDate = Timestamp.valueOf("2025-01-31 00:00:00");
+		MDepreciationWorkfile primary = createPrimaryDepreciationWorkfile(additionDate);
+		MDepreciationWorkfile secondary = MDepreciationWorkfile.forA_Asset_ID(ctx, primary.getA_Asset_ID(), trxName).stream()
+				.filter(workfile -> workfile.getC_AcctSchema_ID() != primary.getC_AcctSchema_ID()
+						&& primary.getPostingType().equals(workfile.getPostingType()))
+				.findFirst().orElseThrow();
+		secondary.setA_Asset_Cost(new BigDecimal("1200"));
+		secondary.setA_Current_Period(1);
+		secondary.setDateAcct(expenseDate);
+		secondary.setUseLifeMonths(12);
+		secondary.setUseLifeMonths_F(12);
+		secondary.saveEx();
+
+		MDepreciationExp pending = createDepreciationExpense(secondary, expenseDate, 1);
+		MAcctSchema schema = createInactiveAccountingSchema();
+		moveToAccountingSchema(secondary, pending, schema);
+		MDepreciationExp loadedBeforeAddition = new MDepreciationExp(ctx, pending.get_ID(), trxName);
+
+		MAssetAddition addition = new MAssetAddition(ctx, 0, trxName);
+		addition.setA_Asset_ID(primary.getA_Asset_ID());
+		addition.setAD_Org_ID(primary.getAD_Org_ID());
+		addition.setDateDoc(additionDate);
+		addition.setDateAcct(additionDate);
+		addition.setC_DocType_ID(DictionaryIDs.C_DocType.ASSET_ADDITION.id);
+		addition.setPostingType(primary.getPostingType());
+		addition.setA_SourceType(MAssetAddition.A_SOURCETYPE_Manual);
+		addition.setA_CapvsExp(MAssetAddition.A_CAPVSEXP_Capital);
+		addition.setAssetAmtEntered(new BigDecimal("120"));
+		addition.setAssetSourceAmt(addition.getAssetAmtEntered());
+		// The original addition lookup and currency cache use a connection outside this test transaction.
+		try (MockedStatic<DB> db = Mockito.mockStatic(DB.class, invocation -> {
+			if ("getSQLValueEx".equals(invocation.getMethod().getName())
+					&& invocation.getArguments().length > 1 && invocation.getArgument(1) instanceof String sql
+					&& sql.startsWith("SELECT COUNT(*) FROM A_Asset_Addition WHERE A_Asset_ID=? AND A_CreateAsset='Y'"))
+				return 1;
+			return invocation.callRealMethod();
+		}); MockedStatic<MAcctSchema> schemas = Mockito.mockStatic(MAcctSchema.class, invocation -> {
+			if ("get".equals(invocation.getMethod().getName()) && invocation.getArguments().length == 1
+					&& Integer.valueOf(schema.get_ID()).equals(invocation.getArgument(0)))
+				return schema;
+			return invocation.callRealMethod();
+		})) {
+			addition.saveEx();
+			assertFalse(addition.isA_CreateAsset());
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(addition, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+		}
+		addition.load(trxName);
+		assertEquals(DocAction.STATUS_Completed, addition.getDocStatus());
+		secondary.load(trxName);
+		assertEquals(0, new BigDecimal("1320").compareTo(secondary.getA_Asset_Cost()));
+		assertTrue(pending.load(trxName), "The old expense must be preserved while the schema is inactive");
+		assertEquals(0, new BigDecimal("20").compareTo(pending.getExpense()));
+		assertFalse(pending.isProcessed());
+		assertFalse(pending.isActive(), "The preserved expense must be excluded from processing");
+
+		schema.setIsActive(true);
+		schema.saveEx();
+		assertThrows(AdempiereException.class, pending::process, "Reactivating the schema alone must not allow the old amount to post");
+		assertTrue(loadedBeforeAddition.isActive());
+		assertThrows(AdempiereException.class, loadedBeforeAddition::process, "An already-loaded expense must also be rejected");
+
+		MDepreciationEntry depreciation = new MDepreciationEntry(ctx, 0, trxName);
+		depreciation.setAD_Org_ID(secondary.getAD_Org_ID());
+		depreciation.setC_DocType_ID(DictionaryIDs.C_DocType.ASSET_DEPRECIATION.id);
+		depreciation.setC_AcctSchema_ID(schema.get_ID());
+		depreciation.setDateDoc(expenseDate);
+		depreciation.setDateAcct(expenseDate);
+		depreciation.setPostingType(secondary.getPostingType());
+		depreciation.setIsApproved(false);
+		depreciation.saveEx();
+		assertTrue(pending.load(trxName));
+		assertEquals(depreciation.get_ID(), pending.getA_Depreciation_Entry_ID());
+		AdempiereException completion = assertThrows(AdempiereException.class, depreciation::completeIt);
+		assertTrue(completion.getMessage().contains(Msg.getMsg(ctx, "NotActive")), completion.getMessage());
+		depreciation.load(trxName);
+		assertFalse(depreciation.isProcessed());
+		assertFalse(depreciation.isPosted());
+		assertEquals(0, DB.getSQLValueEx(trxName,
+				"SELECT COUNT(*) FROM Fact_Acct WHERE AD_Table_ID=? AND Record_ID=?",
+				MDepreciationEntry.Table_ID, depreciation.get_ID()));
+		pending.load(trxName);
+		assertFalse(pending.isProcessed());
+		secondary.load(trxName);
+		assertEquals(0, secondary.getA_Accumulated_Depr().signum());
+
+		ProcessInfo rebuild = rebuildDepreciation(secondary);
+		assertFalse(rebuild.isError(), rebuild.getSummary());
+		assertTrue(rebuild.getSummary().endsWith("#1"), rebuild.getSummary());
+		MDepreciationExp rebuilt = new Query(ctx, MDepreciationExp.Table_Name,
+				"A_Asset_ID=? AND C_AcctSchema_ID=? AND PostingType=? AND A_Period=? AND Processed=?", trxName)
+				.setParameters(secondary.getA_Asset_ID(), schema.get_ID(), secondary.getPostingType(), 1, false)
+				.firstOnly();
+		assertNotNull(rebuilt);
+		assertNotEquals(pending.get_ID(), rebuilt.get_ID());
+		assertTrue(rebuilt.isActive());
+		assertEquals(0, new BigDecimal("1320").compareTo(rebuilt.getA_Asset_Cost()));
+		assertNotEquals(0, pending.getExpense().compareTo(rebuilt.getExpense()));
+		rebuilt.process();
+		rebuilt.load(trxName);
+		secondary.load(trxName);
+		assertTrue(rebuilt.isProcessed());
+		assertEquals(0, rebuilt.getExpense().compareTo(secondary.getA_Accumulated_Depr()));
 	}
 
 	private ProcessInfo rebuildDepreciation(MDepreciationWorkfile workfile) {

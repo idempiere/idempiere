@@ -223,6 +223,11 @@ public class MDepreciationExp extends X_A_Depreciation_Exp
 		String entryType = getA_Entry_Type();
 		if (MDepreciationExp.A_ENTRY_TYPE_Depreciation.equals(entryType))
 		{
+			if (!isActive() || (get_ID() > 0 && !new Query(getCtx(), Table_Name, COLUMNNAME_A_Depreciation_Exp_ID + "=?", get_TrxName())
+					.setParameters(get_ID()).setOnlyActiveRecords(true).match()))
+				throw new AssetException("@A_Depreciation_Exp_ID@ " + get_ID() + ": @NotActive@. "
+						+ "@Update@ @A_Depreciation_Workfile_ID@ " + assetwk.get_ID());
+
 			checkExistsNotProcessedEntries(getCtx(), getA_Asset_ID(), getDateAcct(), getPostingType(),
 					getC_AcctSchema_ID(), get_TrxName());
 			//

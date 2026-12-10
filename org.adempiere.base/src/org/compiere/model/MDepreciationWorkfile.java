@@ -5,6 +5,7 @@ import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.util.Calendar;
 import java.util.Collection;
+import java.util.List;
 import java.util.Properties;
 import java.util.logging.Level;
 
@@ -649,6 +650,33 @@ public class MDepreciationWorkfile extends X_A_Depreciation_Workfile
 	public void buildDepreciation()
 	{
 		rebuildDepreciation();
+	}
+
+	/**
+	 * A cost change invalidates pending expenses that cannot be rebuilt until
+	 * the accounting schema is reactivated.
+	 */
+	void rebuildAfterAssetChange()
+	{
+		if (rebuildDepreciation() != DepreciationBuildResult.INACTIVE_ACCOUNTING_SCHEMA)
+			return;
+
+		String whereClause = MDepreciationExp.COLUMNNAME_A_Asset_ID + "=? AND "
+				+ MDepreciationExp.COLUMNNAME_C_AcctSchema_ID + "=? AND "
+				+ MDepreciationExp.COLUMNNAME_PostingType + "=? AND "
+				+ MDepreciationExp.COLUMNNAME_A_Entry_Type + "=? AND "
+				+ MDepreciationExp.COLUMNNAME_Processed + "=? AND "
+				+ MDepreciationExp.COLUMNNAME_A_Period + ">=?";
+		List<MDepreciationExp> pendingExpenses = new Query(getCtx(), MDepreciationExp.Table_Name, whereClause, get_TrxName())
+				.setParameters(getA_Asset_ID(), getC_AcctSchema_ID(), getPostingType(),
+						MDepreciationExp.A_ENTRY_TYPE_Depreciation, false, getA_Current_Period())
+				.setOnlyActiveRecords(true)
+				.list();
+		for (MDepreciationExp pendingExpense : pendingExpenses)
+		{
+			pendingExpense.setIsActive(false);
+			pendingExpense.saveEx();
+		}
 	}
 
 	/** Outcome of a depreciation schedule rebuild. */
