@@ -367,6 +367,25 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 	 */
 	public InfoWindow(int WindowNo, String tableName, String keyColumn, String queryValue, 
 			boolean multipleSelection, int AD_InfoWindow_ID, boolean lookup, GridField field, String predefinedContextVariables, SQLFragment sqlFilter) {
+		this(WindowNo, tableName, keyColumn, queryValue, multipleSelection, AD_InfoWindow_ID, lookup, field, predefinedContextVariables, sqlFilter, null);
+	}
+
+	/**
+	 * @param WindowNo
+	 * @param tableName
+	 * @param keyColumn
+	 * @param queryValue
+	 * @param multipleSelection
+	 * @param AD_InfoWindow_ID
+	 * @param lookup
+	 * @param field
+	 * @param predefinedContextVariables
+	 * @param sqlFilter
+	 * @param contextProperties optional context overrides scoped to this info window
+	 */
+	public InfoWindow(int WindowNo, String tableName, String keyColumn, String queryValue,
+			boolean multipleSelection, int AD_InfoWindow_ID, boolean lookup, GridField field, String predefinedContextVariables, SQLFragment sqlFilter,
+			Properties contextProperties) {
 		super(WindowNo, tableName, keyColumn, multipleSelection, lookup, AD_InfoWindow_ID, queryValue, sqlFilter);		
 		this.m_gridfield = field;
 		this.autoCollapsedParameterPanel = ClientInfo.isMobile()
@@ -397,7 +416,7 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
    		});
 
    		Env.setPredefinedVariables(Env.getCtx(), getWindowNo(), predefinedContextVariables);
-		infoContext = new Properties(Env.getCtx());
+		infoContext = createInfoContext(getWindowNo(), contextProperties);
 		p_loadedOK = loadInfoDefinition(); 
 		
 		// make process button only in window mode
@@ -442,6 +461,43 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 		// F3P: add export button
 		if (!isAutoComplete)
 			initExport();
+	}
+
+	/**
+	 * Create an isolated {@link Properties} backed by {@link Env#getCtx()} and apply info-scoped overrides.
+	 * Keys without {@code |} are scoped to {@code windowNo|key} and {@code windowNo|0|key} (unless {@code windowNo|0|key} is explicitly provided).
+	 * @param windowNo window number
+	 * @param contextProperties context overrides
+	 * @return {@link Properties} backed by {@link Env#getCtx()}
+	 */
+	private static Properties createInfoContext(int windowNo, Properties contextProperties) {
+		Properties ctx = new Properties(Env.getCtx());
+		if (contextProperties != null) {
+			String winPrefix = windowNo + "|";
+			for (String key : contextProperties.stringPropertyNames()) {
+				String value = contextProperties.getProperty(key);
+				String varName = null;
+				if (key.indexOf('|') >= 0) {
+					ctx.setProperty(key, value);
+					if (key.startsWith(winPrefix)) {
+						String rest = key.substring(winPrefix.length());
+						if (rest.indexOf('|') < 0)
+							varName = rest;
+					}
+				} else {
+					ctx.setProperty(winPrefix + key, value);
+					varName = key;
+				}
+				if (varName != null) {
+					// Env.parseContext / parseContextForSql default to tab 0 when resolving window variables
+					String tab0Key = winPrefix + "0|" + varName;
+					if (!contextProperties.containsKey(tab0Key)) {
+						ctx.setProperty(tab0Key, value);
+					}
+				}
+			}
+		}
+		return ctx;
 	}
 	
 	/**
@@ -3150,7 +3206,8 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 	protected int getADWindowID() {
 		if(infoWindow == null)
 			return 0;
-		String isSOTrx = Env.getContext(Env.getCtx(), p_WindowNo, "IsSOTrx");
+		Properties ctx = infoContext != null ? infoContext : Env.getCtx();
+		String isSOTrx = Env.getContext(ctx, p_WindowNo, "IsSOTrx");
 		if (!isLookup() && Util.isEmpty(isSOTrx)) {
 			isSOTrx = "Y";
 		}
