@@ -469,7 +469,7 @@ public final class ImpFormatRow
 	/**
 	 *  <pre>
 	 *  Return String.
-	 *  - clean ' and backslash
+	 *  - clean '
 	 *  - check max length
 	 *  </pre>
 	 *  @param info data
@@ -489,8 +489,6 @@ public final class ImpFormatRow
 			char c = retValue.charAt(i);
 			if (c == '\'')
 				out.append("''");
-			else if (c == '\\')
-				out.append("\\\\");
 			else
 				out.append(c);
 		}
