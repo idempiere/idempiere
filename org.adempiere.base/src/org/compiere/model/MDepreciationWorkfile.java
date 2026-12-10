@@ -672,11 +672,13 @@ public class MDepreciationWorkfile extends X_A_Depreciation_Workfile
 						MDepreciationExp.A_ENTRY_TYPE_Depreciation, false, getA_Current_Period())
 				.setOnlyActiveRecords(true)
 				.list();
+		BatchUpdate<MDepreciationExp> batch = new BatchUpdate<>(MDepreciationExp.class);
 		for (MDepreciationExp pendingExpense : pendingExpenses)
 		{
 			pendingExpense.setIsActive(false);
-			pendingExpense.saveEx();
+			batch.add(pendingExpense);
 		}
+		batch.executeBatch(get_TrxName());
 	}
 
 	/** Outcome of a depreciation schedule rebuild. */
