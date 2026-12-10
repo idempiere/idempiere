@@ -28,6 +28,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.intThat;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
 import static org.mockito.Mockito.clearInvocations;
@@ -43,7 +44,9 @@ import static org.mockito.Mockito.when;
 import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import org.adempiere.model.MTabCustomization;
 import org.adempiere.util.Callback;
@@ -64,6 +67,7 @@ import org.compiere.util.DisplayType;
 import org.compiere.util.KeyNamePair;
 import org.compiere.util.NamePair;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
 import org.mockito.MockedStatic;
 
@@ -185,6 +189,7 @@ public class RecordNavigationTest {
 			// Substring filter (case-insensitive)
 			FilterResult acme = builder.filter("acme", 10);
 			assertEquals(2, acme.items.size());
+			assertEquals(Arrays.asList(0, 2), Arrays.asList(acme.items.get(0).rowIndex, acme.items.get(1).rowIndex));
 			assertEquals(2, acme.totalMatches);
 			assertEquals(2, acme.minMatches);
 			assertFalse(acme.truncated);
@@ -192,6 +197,7 @@ public class RecordNavigationTest {
 			// Truncation at maxResults (4 rows match "so-", cap=2 stops early with lower bound 3)
 			FilterResult capped = builder.filter("so-", 2);
 			assertEquals(2, capped.items.size());
+			assertEquals(Arrays.asList(0, 1), Arrays.asList(capped.items.get(0).rowIndex, capped.items.get(1).rowIndex));
 			assertEquals(-1, capped.totalMatches);
 			assertEquals(3, capped.minMatches);
 			assertTrue(capped.truncated);
@@ -328,6 +334,7 @@ public class RecordNavigationTest {
 			RecordSummaryBuilder builder = new RecordSummaryBuilder(gridTab);
 			FilterResult result = builder.filter("match", 10);
 			assertEquals(2, result.items.size());
+			assertEquals(Arrays.asList(0, 2), Arrays.asList(result.items.get(0).rowIndex, result.items.get(1).rowIndex));
 			assertTrue(result.partialScan);
 			assertEquals(2, result.loadedCount);
 			// Empty result on partially loaded tab still reports partialScan and loadedCount
@@ -352,6 +359,7 @@ public class RecordNavigationTest {
 		AbstractADWindowContent contentId = mock(AbstractADWindowContent.class, CALLS_REAL_METHODS);
 		List<Integer> idRows = new ArrayList<Integer>(Arrays.asList(100, -1, 200, 300));
 		GridTab gtId = mock(GridTab.class);
+		when(gtId.getKeyColumnName()).thenReturn("C_Order_ID");
 		when(gtId.getRowCount()).thenAnswer(inv -> idRows.size());
 		when(gtId.getKeyID(anyInt())).thenAnswer(inv -> {
 			int idx = inv.getArgument(0);
@@ -388,7 +396,8 @@ public class RecordNavigationTest {
 		when(gtUU.getCurrentRow()).thenReturn(1);
 
 		doAnswer(inv -> {
-			uuRows.remove(1); // simulate saveAndNavigate removing the untouched new row
+			uuRows.clear();
+			uuRows.addAll(Arrays.asList("uuid-B", "uuid-C", "uuid-A")); // remove draft and reorder surviving rows
 			Callback<Boolean> cb = inv.getArgument(0);
 			cb.onCallback(Boolean.TRUE);
 			return null;
@@ -397,7 +406,33 @@ public class RecordNavigationTest {
 		contentUU.onRecordNavigate(gtUU, 2, null);
 		InOrder uuOrder = inOrder(contentUU, gtUU);
 		uuOrder.verify(contentUU).saveAndNavigate(any(Callback.class));
-		uuOrder.verify(gtUU).navigate(1);
+		uuOrder.verify(gtUU).navigate(0);
+
+		// Case 3: Zero-ID system record on a MTable.isZeroIDTable (AD_Org) is accepted and tracked across cleanup
+		AbstractADWindowContent contentZero = mock(AbstractADWindowContent.class, CALLS_REAL_METHODS);
+		List<Integer> zeroRows = new ArrayList<Integer>(Arrays.asList(11, -1, 0, 12));
+		GridTab gtZero = mock(GridTab.class);
+		when(gtZero.getTableName()).thenReturn("AD_Org");
+		when(gtZero.getKeyColumnName()).thenReturn("AD_Org_ID");
+		when(gtZero.getRowCount()).thenAnswer(inv -> zeroRows.size());
+		when(gtZero.getKeyID(anyInt())).thenAnswer(inv -> {
+			int idx = inv.getArgument(0);
+			return (idx >= 0 && idx < zeroRows.size()) ? zeroRows.get(idx) : -1;
+		});
+		when(gtZero.isNew()).thenAnswer(inv -> zeroRows.contains(-1));
+		when(gtZero.getCurrentRow()).thenReturn(1);
+		when(gtZero.navigate(anyInt())).thenAnswer(inv -> inv.getArgument(0));
+		doAnswer(inv -> {
+			zeroRows.remove(1); // untouched new row discarded; ID 0 shifts from index 2 to index 1
+			Callback<Boolean> cb = inv.getArgument(0);
+			cb.onCallback(Boolean.TRUE);
+			return null;
+		}).when(contentZero).saveAndNavigate(any(Callback.class));
+		Callback<Boolean> zeroCb = mock(Callback.class);
+
+		contentZero.onRecordNavigate(gtZero, 2, zeroCb);
+		verify(gtZero).navigate(1);
+		verify(zeroCb).onCallback(Boolean.TRUE);
 	}
 
 	@Test
@@ -407,6 +442,7 @@ public class RecordNavigationTest {
 		AbstractADWindowContent contentTimeout = mock(AbstractADWindowContent.class, CALLS_REAL_METHODS);
 		int[] rowCount = new int[] { 1000 };
 		GridTab gtTimeout = mock(GridTab.class);
+		when(gtTimeout.getKeyColumnName()).thenReturn("C_Order_ID");
 		when(gtTimeout.getRowCount()).thenAnswer(inv -> rowCount[0]);
 		when(gtTimeout.getKeyID(999)).thenAnswer(inv -> {
 			rowCount[0] = 50; // simulate GridTable.waitLoadingForRow timeout
@@ -441,6 +477,7 @@ public class RecordNavigationTest {
 		AbstractADWindowContent contentDeleted = mock(AbstractADWindowContent.class, CALLS_REAL_METHODS);
 		List<Integer> idRows = new ArrayList<Integer>(Arrays.asList(100, -1, 200, 300));
 		GridTab gtDeleted = mock(GridTab.class);
+		when(gtDeleted.getKeyColumnName()).thenReturn("C_Order_ID");
 		when(gtDeleted.getRowCount()).thenAnswer(inv -> idRows.size());
 		when(gtDeleted.getKeyID(anyInt())).thenAnswer(inv -> {
 			int idx = inv.getArgument(0);
@@ -456,8 +493,65 @@ public class RecordNavigationTest {
 			return null;
 		}).when(contentDeleted).saveAndNavigate(any(Callback.class));
 
-		contentDeleted.onRecordNavigate(gtDeleted, 2, null);
+		Callback<Boolean> deletedCb = mock(Callback.class);
+		contentDeleted.onRecordNavigate(gtDeleted, 2, deletedCb);
 		verify(gtDeleted, never()).navigate(anyInt());
+		verify(deletedCb).onCallback(Boolean.FALSE);
+
+		// Case 5: Selecting the current untouched draft is a no-op (must not discard draft or navigate to B)
+		AbstractADWindowContent contentDraft = mock(AbstractADWindowContent.class, CALLS_REAL_METHODS);
+		GridTab gtDraft = mock(GridTab.class);
+		when(gtDraft.getRowCount()).thenReturn(3);
+		when(gtDraft.getCurrentRow()).thenReturn(1);
+		when(gtDraft.isNew()).thenReturn(true);
+		Callback<Boolean> draftCb = mock(Callback.class);
+
+		contentDraft.onRecordNavigate(gtDraft, 1, draftCb);
+		verify(contentDraft, never()).saveAndNavigate(any(Callback.class));
+		verify(gtDraft, never()).navigate(anyInt());
+		verify(draftCb).onCallback(Boolean.TRUE);
+
+		// Case 4: Virtual table [A(100), B(200), C(300)] where B is deleted externally during getKeyID(1),
+		// shifting C into index 1: must NOT fall back to reading C's UUID or navigate to C
+		AbstractADWindowContent contentShifted = mock(AbstractADWindowContent.class, CALLS_REAL_METHODS);
+		List<Integer> shiftedIds = new ArrayList<Integer>(Arrays.asList(100, 200, 300));
+		List<String> shiftedUUs = new ArrayList<String>(Arrays.asList("uuid-A", "uuid-B", "uuid-C"));
+		GridTab gtShifted = mock(GridTab.class);
+		GridTable tmShifted = mock(GridTable.class);
+		when(gtShifted.getTableModel()).thenReturn(tmShifted);
+		when(gtShifted.getKeyColumnName()).thenReturn("C_Order_ID");
+		when(gtShifted.getRowCount()).thenAnswer(inv -> shiftedIds.size());
+		when(gtShifted.getKeyID(1)).thenAnswer(inv -> {
+			// simulate GridTable.fillBuffer removing deleted B from m_sort and returning -1
+			shiftedIds.remove(1);
+			shiftedUUs.remove(1);
+			return -1;
+		});
+		when(tmShifted.getKeyUUID(anyInt())).thenAnswer(inv -> {
+			int idx = inv.getArgument(0);
+			return (idx >= 0 && idx < shiftedUUs.size()) ? shiftedUUs.get(idx) : null;
+		});
+		Callback<Boolean> afterShifted = mock(Callback.class);
+
+		contentShifted.onRecordNavigate(gtShifted, 1, afterShifted);
+		verify(tmShifted, never()).getKeyUUID(anyInt());
+		verify(contentShifted, never()).saveAndNavigate(any(Callback.class));
+		verify(gtShifted, never()).navigate(anyInt());
+		verify(afterShifted).onCallback(Boolean.FALSE);
+
+		// Case 6: Key read returns -1 without shrinking getRowCount(): invalid-ID guard must still abort
+		AbstractADWindowContent contentInvalidId = mock(AbstractADWindowContent.class, CALLS_REAL_METHODS);
+		GridTab gtInvalidId = mock(GridTab.class);
+		when(gtInvalidId.getKeyColumnName()).thenReturn("C_Order_ID");
+		when(gtInvalidId.getRowCount()).thenReturn(3);
+		when(gtInvalidId.getCurrentRow()).thenReturn(0);
+		when(gtInvalidId.getKeyID(1)).thenReturn(-1);
+		Callback<Boolean> afterInvalidId = mock(Callback.class);
+
+		contentInvalidId.onRecordNavigate(gtInvalidId, 1, afterInvalidId);
+		verify(contentInvalidId, never()).saveAndNavigate(any(Callback.class));
+		verify(gtInvalidId, never()).navigate(anyInt());
+		verify(afterInvalidId).onCallback(Boolean.FALSE);
 	}
 
 	@Test
@@ -472,13 +566,23 @@ public class RecordNavigationTest {
 				"C_BPartner", "C_BPartner_ID", 0, 0, null);
 		bpInfo.QueryDirect = "SELECT C_BPartner_ID, Value, Name, IsActive FROM C_BPartner WHERE C_BPartner_ID=?";
 
+		Map<Object, NamePair> bpEntries = new HashMap<Object, NamePair>();
+		bpEntries.put(1001, new KeyNamePair(1001, "Acme Corp"));
+		bpEntries.put(1002, new KeyNamePair(1002, "Beta LLC"));
+		bpEntries.put(1003, new KeyNamePair(1003, "Gamma Inc"));
+
 		MLookup bpLookup = mock(MLookup.class);
 		when(bpLookup.getLookupInfo()).thenReturn(bpInfo);
 		when(bpLookup.getNoDirect(any())).thenReturn(null);
-		when(bpLookup.getDirect(any(Object[].class))).thenReturn(new NamePair[] {
-				new KeyNamePair(1001, "Acme Corp"),
-				new KeyNamePair(1002, "Beta LLC"),
-				new KeyNamePair(1003, "Gamma Inc")
+		when(bpLookup.getDirect(any(Object[].class))).thenAnswer(inv -> {
+			Object[] requested = inv.getArgument(0);
+			List<NamePair> found = new ArrayList<NamePair>();
+			for (Object k : requested) {
+				NamePair np = bpEntries.get(k);
+				if (np != null)
+					found.add(np);
+			}
+			return found.toArray(new NamePair[0]);
 		});
 		when(bpLookup.getDisplay(1001)).thenReturn("Acme Corp");
 		when(bpLookup.getDisplay(1002)).thenReturn("Beta LLC");
@@ -534,7 +638,9 @@ public class RecordNavigationTest {
 			assertEquals(1, matchedByPartner.items.get(0).rowIndex);
 			assertTrue(matchedByPartner.items.get(0).subtitle.contains("Beta LLC"));
 			assertTrue(matchedByPartner.items.get(0).subtitle.contains("SQL-SECRET-1"));
-			verify(bpLookup, times(1)).getDirect(any(Object[].class));
+			ArgumentCaptor<Object[]> batchCaptor = ArgumentCaptor.forClass(Object[].class);
+			verify(bpLookup, times(1)).getDirect(batchCaptor.capture());
+			assertEquals(Arrays.asList(1001, 1002, 1003), Arrays.asList(batchCaptor.getValue()));
 			// Per-row getDisplay is only called for the matched row, never for non-matching rows
 			verify(bpLookup, times(1)).getDisplay(1002);
 			verify(bpLookup, never()).getDisplay(1001);
@@ -579,6 +685,155 @@ public class RecordNavigationTest {
 			assertNotNull(summary);
 			assertEquals(prefix56 + "...", summary.title);
 			assertFalse(Character.isHighSurrogate(summary.title.charAt(summary.title.length() - 4)));
+		}
+	}
+
+	@Test
+	public void testSearchTextRefreshedOnFullSummaryAndMultiSelectNumericKeyNormalized() {
+		GridTab gridTab = mock(GridTab.class);
+		when(gridTab.getAD_Table_ID()).thenReturn(259);
+		when(gridTab.getAD_Tab_ID()).thenReturn(186);
+		when(gridTab.getRowCount()).thenReturn(2);
+		when(gridTab.getCurrentRow()).thenReturn(0);
+
+		// Lookup 1: initial batch getDirect fails (returns empty), later direct getDisplay succeeds
+		MLookupInfo bpInfo = new MLookupInfo("SELECT C_BPartner_ID, Value, Name, IsActive FROM C_BPartner",
+				"C_BPartner", "C_BPartner_ID", 0, 0, null);
+		bpInfo.QueryDirect = "SELECT C_BPartner_ID, Value, Name, IsActive FROM C_BPartner WHERE C_BPartner_ID=?";
+		MLookup bpLookup = mock(MLookup.class);
+		when(bpLookup.getLookupInfo()).thenReturn(bpInfo);
+		when(bpLookup.getNoDirect(any())).thenReturn(null);
+		when(bpLookup.getDirect(any(Object[].class))).thenReturn(new NamePair[0]);
+		when(bpLookup.getDisplay(1001)).thenReturn("Recovered Corp");
+
+		// Lookup 2: ChosenMultipleSelectionTable with numeric _ID key where 2001 is cached locally as Integer
+		MLookupInfo tagInfo = new MLookupInfo("SELECT M_Product_ID, Value, Name, IsActive FROM M_Product",
+				"M_Product", "M_Product_ID", 0, 0, null);
+		tagInfo.QueryDirect = "SELECT M_Product_ID, Value, Name, IsActive FROM M_Product WHERE M_Product_ID=?";
+		MLookup multiLookup = mock(MLookup.class);
+		when(multiLookup.getLookupInfo()).thenReturn(tagInfo);
+		// Only Integer key 2001 hits local cache (String "2001" returns null, matching MLookup)
+		when(multiLookup.getNoDirect(Integer.valueOf(2001))).thenReturn(new KeyNamePair(2001, "Local Widget"));
+		when(multiLookup.getDirect(any(Object[].class))).thenReturn(new NamePair[] {
+				new KeyNamePair(2002, "Remote Gadget")
+		});
+		when(multiLookup.getDisplay("2001,2002")).thenReturn("Local Widget, Remote Gadget");
+
+		GridField fDocNo = mockField(1, "DocumentNo", DisplayType.String, 10, true, false, null);
+		GridField fBP = mockField(2, "C_BPartner_ID", DisplayType.Search, 20, true, false, bpLookup);
+		GridField fMulti = mockField(3, "Tags", DisplayType.ChosenMultipleSelectionTable, 30, true, false, multiLookup);
+
+		when(gridTab.getFields()).thenReturn(new GridField[] { fDocNo, fBP, fMulti });
+		when(gridTab.getField("DocumentNo")).thenReturn(fDocNo);
+		when(gridTab.getField("C_BPartner_ID")).thenReturn(fBP);
+		when(gridTab.getField("Tags")).thenReturn(fMulti);
+
+		when(gridTab.getValue(0, "DocumentNo")).thenReturn("SO-1");
+		when(gridTab.getValue(0, "C_BPartner_ID")).thenReturn(1001);
+		when(gridTab.getValue(0, "Tags")).thenReturn(null);
+
+		when(gridTab.getValue(1, "DocumentNo")).thenReturn("SO-2");
+		when(gridTab.getValue(1, "C_BPartner_ID")).thenReturn(null);
+		when(gridTab.getValue(1, "Tags")).thenReturn("2001, 2002");
+
+		MTable mTable = mock(MTable.class);
+		when(mTable.getIdentifierColumns()).thenReturn(new String[] { "DocumentNo" });
+
+		try (MockedStatic<MTable> tableMock = mockStatic(MTable.class);
+			 MockedStatic<MTabCustomization> custMock = mockStatic(MTabCustomization.class)) {
+			tableMock.when(() -> MTable.get(any(), eq(259))).thenReturn(mTable);
+			custMock.when(() -> MTabCustomization.get(any(), anyInt(), eq(186), isNull())).thenReturn(null);
+
+			RecordSummaryBuilder builder = new RecordSummaryBuilder(gridTab);
+
+			// Initial scan misses "Recovered Corp" because batch getDirect returned empty (simulated DB failure)
+			assertEquals(0, builder.filter("Recovered Corp", 10).items.size());
+
+			// After DB recovers, editing/re-running filter retries getDirect without needing getSummary(0) first
+			when(bpLookup.getDirect(any(Object[].class))).thenReturn(new NamePair[] {
+					new KeyNamePair(1001, "Recovered Corp")
+			});
+			FilterResult afterRecovery = builder.filter("Recovered Corp", 10);
+			assertEquals(1, afterRecovery.items.size());
+			assertEquals(0, afterRecovery.items.get(0).rowIndex);
+			assertEquals("Recovered Corp", afterRecovery.items.get(0).subtitle);
+
+			// Multi-select numeric key "2001" normalized to Integer hits local MLookup cache; "2002" hits batch cache
+			FilterResult localHit = builder.filter("Local Widget", 10);
+			assertEquals(1, localHit.items.size());
+			assertEquals(1, localHit.items.get(0).rowIndex);
+			assertEquals("Local Widget, Remote Gadget", localHit.items.get(0).subtitle);
+			FilterResult remoteHit = builder.filter("Remote Gadget", 10);
+			assertEquals(1, remoteHit.items.size());
+			assertEquals(1, remoteHit.items.get(0).rowIndex);
+			assertEquals("Local Widget, Remote Gadget", remoteHit.items.get(0).subtitle);
+			ArgumentCaptor<Object[]> multiBatch = ArgumentCaptor.forClass(Object[].class);
+			verify(multiLookup, times(1)).getDirect(multiBatch.capture());
+			assertEquals(Arrays.asList(Integer.valueOf(2002)), Arrays.asList(multiBatch.getValue()));
+		}
+	}
+
+	@Test
+	public void testLocatorDisplayAndChunkedLookupStopsAtResultCap() {
+		GridTab gridTab = mock(GridTab.class);
+		when(gridTab.getAD_Table_ID()).thenReturn(259);
+		when(gridTab.getAD_Tab_ID()).thenReturn(186);
+		when(gridTab.getRowCount()).thenReturn(250);
+		when(gridTab.getCurrentRow()).thenReturn(0);
+
+		Lookup locatorLookup = mock(Lookup.class);
+		when(locatorLookup.getDisplay(123)).thenReturn("A-01");
+
+		MLookupInfo bpInfo = new MLookupInfo("SELECT C_BPartner_ID, Value, Name, IsActive FROM C_BPartner",
+				"C_BPartner", "C_BPartner_ID", 0, 0, null);
+		bpInfo.QueryDirect = "SELECT C_BPartner_ID, Value, Name, IsActive FROM C_BPartner WHERE C_BPartner_ID=?";
+		MLookup bpLookup = mock(MLookup.class);
+		when(bpLookup.getLookupInfo()).thenReturn(bpInfo);
+		when(bpLookup.getNoDirect(any())).thenReturn(null);
+		when(bpLookup.getDirect(any(Object[].class))).thenAnswer(inv -> {
+			Object[] keys = inv.getArgument(0);
+			NamePair[] pairs = new NamePair[keys.length];
+			for (int i = 0; i < keys.length; i++) {
+				int id = ((Integer) keys[i]).intValue();
+				pairs[i] = new KeyNamePair(id, "Partner-" + id);
+			}
+			return pairs;
+		});
+		when(bpLookup.getDisplay(any())).thenAnswer(inv -> "Partner-" + inv.getArgument(0));
+
+		GridField fDocNo = mockField(1, "DocumentNo", DisplayType.String, 10, true, false, null);
+		GridField fLocator = mockField(2, "M_Locator_ID", DisplayType.Locator, 20, true, false, locatorLookup);
+		GridField fBP = mockField(3, "C_BPartner_ID", DisplayType.Search, 30, true, false, bpLookup);
+
+		when(gridTab.getFields()).thenReturn(new GridField[] { fDocNo, fLocator, fBP });
+		when(gridTab.getField("DocumentNo")).thenReturn(fDocNo);
+		when(gridTab.getField("M_Locator_ID")).thenReturn(fLocator);
+		when(gridTab.getField("C_BPartner_ID")).thenReturn(fBP);
+
+		when(gridTab.getValue(anyInt(), eq("DocumentNo"))).thenAnswer(inv -> "INV-" + inv.getArgument(0));
+		when(gridTab.getValue(anyInt(), eq("M_Locator_ID"))).thenReturn(123);
+		when(gridTab.getValue(anyInt(), eq("C_BPartner_ID"))).thenAnswer(inv -> 1000 + (Integer) inv.getArgument(0));
+
+		MTable mTable = mock(MTable.class);
+		when(mTable.getIdentifierColumns()).thenReturn(new String[] { "DocumentNo" });
+
+		try (MockedStatic<MTable> tableMock = mockStatic(MTable.class);
+			 MockedStatic<MTabCustomization> custMock = mockStatic(MTabCustomization.class)) {
+			tableMock.when(() -> MTable.get(any(), eq(259))).thenReturn(mTable);
+			custMock.when(() -> MTabCustomization.get(any(), anyInt(), eq(186), isNull())).thenReturn(null);
+
+			RecordSummaryBuilder builder = new RecordSummaryBuilder(gridTab);
+
+			// Filter with maxResults=2 should stop in chunk 1 ([0,100)) and never read rows in chunks [100,250)
+			FilterResult capped = builder.filter("INV-", 2);
+			assertEquals(2, capped.items.size());
+			assertEquals(Arrays.asList(0, 1), Arrays.asList(capped.items.get(0).rowIndex, capped.items.get(1).rowIndex));
+			assertTrue(capped.truncated);
+			// Locator display text is formatted as "A-01" on matched cards, not raw "123"
+			assertTrue(capped.items.get(0).subtitle.startsWith("A-01"));
+			assertFalse(capped.items.get(0).subtitle.contains("123"));
+			// Rows in later chunks (>= 100) were never read or preloaded
+			verify(gridTab, never()).getValue(intThat(idx -> idx >= 100), any());
 		}
 	}
 }

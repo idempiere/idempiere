@@ -86,13 +86,16 @@ public class RecordSwitcherPopup extends Popup {
 		ZKUpdateUtil.setHflex(filterBox, "1");
 		filterBox.setCtrlKeys("#up#down");
 		filterBox.setPlaceholder(getLabel("JumpToRecordPlaceholder", "Jump to record or #row..."));
+		filterBox.setClientAttribute("aria-label", getLabel("JumpToRecord", "Jump to record"));
 		filterBox.setClientAttribute("role", "combobox");
 		filterBox.setClientAttribute("aria-autocomplete", "list");
 		filterBox.setClientAttribute("aria-expanded", "false");
 
 		filterBox.addEventListener(Events.ON_CHANGING, e -> {
 			String val = e instanceof InputEvent ? ((InputEvent) e).getValue() : filterBox.getValue();
-			renderFiltered(val != null ? val : "");
+			String normalized = val != null ? val : "";
+			if (!normalized.equals(lastRenderedQuery))
+				renderFiltered(normalized);
 		});
 		filterBox.addEventListener(Events.ON_CTRL_KEY, e -> {
 			if (e instanceof KeyEvent ke) {
@@ -150,8 +153,8 @@ public class RecordSwitcherPopup extends Popup {
 		if (getPage() == null && anchor.getPage() != null)
 			setPage(anchor.getPage());
 
-		filterBox.setClientAttribute("aria-controls", body.getUuid());
-		filterBox.setClientAttribute("aria-expanded", "true");
+		setLiveAriaAttribute(filterBox, "aria-controls", body.getUuid());
+		setLiveAriaAttribute(filterBox, "aria-expanded", "true");
 		filterBox.setValue("");
 		renderFiltered("");
 		open(anchor, "after_end");
@@ -160,8 +163,20 @@ public class RecordSwitcherPopup extends Popup {
 
 	private void clearAriaState() {
 		if (filterBox != null) {
-			filterBox.setClientAttribute("aria-expanded", "false");
-			filterBox.setClientAttribute("aria-activedescendant", null);
+			setLiveAriaAttribute(filterBox, "aria-expanded", "false");
+			setLiveAriaAttribute(filterBox, "aria-activedescendant", null);
+		}
+	}
+
+	private void setLiveAriaAttribute(Component comp, String name, String value) {
+		if (comp == null)
+			return;
+		comp.setClientAttribute(name, value);
+		if (getPage() != null && comp.getUuid() != null) {
+			String jsAction = value != null
+					? "el.setAttribute('" + name + "','" + value + "');"
+					: "el.removeAttribute('" + name + "');";
+			Clients.evalJavaScript("(function(){var el=jq('#" + comp.getUuid() + "')[0];if(el){" + jsAction + "}})();");
 		}
 	}
 
@@ -186,7 +201,7 @@ public class RecordSwitcherPopup extends Popup {
 		renderedItems.addAll(result.items);
 
 		if (renderedItems.isEmpty()) {
-			filterBox.setClientAttribute("aria-activedescendant", null);
+			setLiveAriaAttribute(filterBox, "aria-activedescendant", null);
 			Label empty = new Label(getLabel("FindZeroRecords", "No records found"));
 			empty.setSclass("record-card-empty");
 			body.appendChild(empty);
@@ -221,7 +236,7 @@ public class RecordSwitcherPopup extends Popup {
 
 		if (result.partialScan) {
 			String loadedDisplay = isTextQuery
-					? (result.loadedCount + "/" + gridTab.getRowCount())
+					? (result.loadedCount + "/" + result.totalRows)
 					: String.valueOf(result.loadedCount);
 			footerLabel.setValue(formatMessage("RecordSwitcherShowingLoaded",
 					"Showing {0} of {1} ({2} loaded)", renderedItems.size(), totalDisplay, loadedDisplay));
@@ -246,23 +261,23 @@ public class RecordSwitcherPopup extends Popup {
 		Div topRow = new Div();
 		topRow.setSclass("record-card-top");
 
-		Label rowNo = new Label("#" + (summary.rowIndex + 1));
+		org.zkoss.zul.Label rowNo = new org.zkoss.zul.Label("#" + (summary.rowIndex + 1));
 		rowNo.setSclass("record-switcher-rowno");
 		topRow.appendChild(rowNo);
 
-		Label title = new Label(summary.title);
+		org.zkoss.zul.Label title = new org.zkoss.zul.Label(summary.title);
 		title.setSclass("record-card-title");
 		topRow.appendChild(title);
 
 		if (!Util.isEmpty(summary.statusLabel, true)) {
-			Label badge = new Label(summary.statusLabel);
+			org.zkoss.zul.Label badge = new org.zkoss.zul.Label(summary.statusLabel);
 			badge.setSclass("record-card-badge");
 			topRow.appendChild(badge);
 		}
 		item.appendChild(topRow);
 
 		if (!Util.isEmpty(summary.subtitle, true)) {
-			Label subtitle = new Label(summary.subtitle);
+			org.zkoss.zul.Label subtitle = new org.zkoss.zul.Label(summary.subtitle);
 			subtitle.setSclass("record-card-subtitle");
 			item.appendChild(subtitle);
 		}
@@ -270,6 +285,9 @@ public class RecordSwitcherPopup extends Popup {
 	}
 
 	private void moveFocus(int delta) {
+		String currentQuery = filterBox.getValue() != null ? filterBox.getValue() : "";
+		if (!currentQuery.equals(lastRenderedQuery))
+			renderFiltered(currentQuery);
 		if (renderedDivs.isEmpty())
 			return;
 		int next = focusedIndex + delta;
@@ -284,19 +302,19 @@ public class RecordSwitcherPopup extends Popup {
 		if (focusedIndex >= 0 && focusedIndex < renderedDivs.size()) {
 			Div prev = renderedDivs.get(focusedIndex);
 			LayoutUtils.removeSclass("record-switcher-item-focused", prev);
-			prev.setClientAttribute("aria-selected", "false");
+			setLiveAriaAttribute(prev, "aria-selected", "false");
 		}
 		focusedIndex = index;
 		if (focusedIndex >= 0 && focusedIndex < renderedDivs.size()) {
 			Div focused = renderedDivs.get(focusedIndex);
 			LayoutUtils.addSclass("record-switcher-item-focused", focused);
-			focused.setClientAttribute("aria-selected", "true");
-			filterBox.setClientAttribute("aria-activedescendant", focused.getUuid());
+			setLiveAriaAttribute(focused, "aria-selected", "true");
+			setLiveAriaAttribute(filterBox, "aria-activedescendant", focused.getUuid());
 			if (scrollIntoView && getPage() != null) {
 				Clients.evalJavaScript("(function(){var el=jq('#" + focused.getUuid() + "')[0];if(el){el.scrollIntoView({block:'nearest'});}})();");
 			}
 		} else {
-			filterBox.setClientAttribute("aria-activedescendant", null);
+			setLiveAriaAttribute(filterBox, "aria-activedescendant", null);
 		}
 	}
 

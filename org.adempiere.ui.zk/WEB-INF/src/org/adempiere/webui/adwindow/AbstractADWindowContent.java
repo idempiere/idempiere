@@ -1177,40 +1177,70 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
      */
     public void onRecordNavigate(final GridTab gt, final int rowIndex, final Callback<Boolean> afterNavigate)
     {
-    	final int selectedKeyId = gt.getKeyID(rowIndex);
-    	final String selectedKeyUU = (selectedKeyId <= 0 && gt.getTableModel() != null)
-    			? gt.getTableModel().getKeyUUID(rowIndex) : null;
-    	if (rowIndex < 0 || rowIndex >= gt.getRowCount()) {
+    	final int initialRowCount = gt.getRowCount();
+    	if (rowIndex < 0 || rowIndex >= initialRowCount) {
     		if (afterNavigate != null) {
     			afterNavigate.onCallback(Boolean.FALSE);
     		}
     		return;
     	}
-    	final boolean wasNew = gt.isNew();
     	final int oldCurrentRow = gt.getCurrentRow();
+    	if (rowIndex == oldCurrentRow) {
+    		if (afterNavigate != null) {
+    			afterNavigate.onCallback(Boolean.TRUE);
+    		}
+    		return;
+    	}
+    	final boolean wasNew = gt.isNew();
+    	final String keyCol = gt.getKeyColumnName();
+    	final boolean hasIdKey = !Util.isEmpty(keyCol, true) && keyCol.endsWith("_ID");
+    	final boolean allowZeroId = !Util.isEmpty(gt.getTableName(), true) && MTable.isZeroIDTable(gt.getTableName());
+    	final int selectedKeyId;
+    	final String selectedKeyUU;
+    	if (hasIdKey) {
+    		selectedKeyId = gt.getKeyID(rowIndex);
+    		selectedKeyUU = null;
+    		boolean hasValidKeyId = selectedKeyId > 0 || (selectedKeyId == 0 && allowZeroId);
+    		if (gt.getRowCount() < initialRowCount || !hasValidKeyId) {
+    			if (afterNavigate != null) {
+    				afterNavigate.onCallback(Boolean.FALSE);
+    			}
+    			return;
+    		}
+    	} else {
+    		selectedKeyId = -1;
+    		selectedKeyUU = gt.getTableModel() != null ? gt.getTableModel().getKeyUUID(rowIndex) : null;
+    		if (gt.getRowCount() < initialRowCount) {
+    			if (afterNavigate != null) {
+    				afterNavigate.onCallback(Boolean.FALSE);
+    			}
+    			return;
+    		}
+    	}
     	final int oldRowCount = gt.getRowCount();
 
     	saveAndNavigate(result -> {
+    		boolean navigated = false;
     		if (result != null && result.booleanValue()) {
-    			int targetRow = resolveTargetRow(gt, rowIndex, selectedKeyId, selectedKeyUU, wasNew, oldCurrentRow, oldRowCount);
+    			int targetRow = resolveTargetRow(gt, rowIndex, selectedKeyId, allowZeroId, selectedKeyUU, wasNew, oldCurrentRow, oldRowCount);
     			if (targetRow >= 0) {
-    				gt.navigate(targetRow);
+    				navigated = gt.navigate(targetRow) == targetRow;
     			}
     		}
     		if (afterNavigate != null) {
-    			afterNavigate.onCallback(result);
+    			afterNavigate.onCallback(Boolean.valueOf(navigated));
     		}
     	});
     }
 
-    private int resolveTargetRow(GridTab gt, int rowIndex, int selectedKeyId, String selectedKeyUU,
+    private int resolveTargetRow(GridTab gt, int rowIndex, int selectedKeyId, boolean allowZeroId, String selectedKeyUU,
     		boolean wasNew, int oldCurrentRow, int oldRowCount)
     {
     	int rowCount = gt.getRowCount();
     	if (rowCount <= 0)
     		return -1;
 
-    	if (selectedKeyId > 0) {
+    	if (selectedKeyId > 0 || (selectedKeyId == 0 && allowZeroId)) {
     		if (rowIndex >= 0 && rowIndex < rowCount && gt.getKeyID(rowIndex) == selectedKeyId)
     			return rowIndex;
     		if (rowIndex - 1 >= 0 && rowIndex - 1 < rowCount && gt.getKeyID(rowIndex - 1) == selectedKeyId)
@@ -1233,10 +1263,14 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
     	}
 
     	int targetRow = rowIndex;
-    	if (wasNew && oldCurrentRow >= 0 && rowIndex > oldCurrentRow && rowCount == oldRowCount - 1) {
-    		targetRow = rowIndex - 1;
+    	if (wasNew && oldCurrentRow >= 0 && rowCount == oldRowCount - 1) {
+    		if (rowIndex > oldCurrentRow) {
+    			targetRow = rowIndex - 1;
+    		}
+    	} else if (rowCount != oldRowCount) {
+    		return -1;
     	}
-    	return Math.max(0, Math.min(targetRow, rowCount - 1));
+    	return (targetRow >= 0 && targetRow < rowCount) ? targetRow : -1;
     }
 
 	private Menupopup 	m_popup = null;
