@@ -136,15 +136,21 @@ public class FixedAssetsTest extends AbstractTestCase {
 
 	@Test
 	public void testDepreciationEntryCannotCompleteInAnInactiveAccountingSchema() {
-		Properties ctx = Env.getCtx();
-		String trxName = getTrxName();
 		MAcctSchema inactive = createInactiveAccountingSchema();
+		Timestamp date = Timestamp.valueOf("2025-01-31 00:00:00");
+		MDepreciationWorkfile workfile = createPrimaryDepreciationWorkfile(date);
+		MDepreciationExp expense = createDepreciationExpense(workfile, date, 1);
+		moveToAccountingSchema(workfile, expense, inactive);
 
-		MDepreciationEntry entry = new MDepreciationEntry(ctx, 0, trxName);
-		entry.setC_AcctSchema_ID(inactive.get_ID());
-		AdempiereException error = assertThrows(AdempiereException.class, entry::completeIt);
-		assertTrue(error.getMessage().contains(inactive.getName()), "The error must identify the inactive accounting schema");
-		assertFalse(entry.isProcessed());
+		MDepreciationEntry entry = createDepreciationEntry(workfile, date);
+		assertEquals(DocAction.STATUS_Drafted, entry.getDocStatus());
+		assertTrue(expense.load(getTrxName()));
+		assertEquals(entry.get_ID(), expense.getA_Depreciation_Entry_ID());
+
+		ProcessInfo info = assertDepreciationCompletionRejected(entry, "NotActive");
+		assertTrue(info.getSummary().contains(inactive.getName()), info.getSummary());
+		assertTrue(expense.load(getTrxName()));
+		assertFalse(expense.isProcessed());
 	}
 
 	@Test
@@ -345,7 +351,7 @@ public class FixedAssetsTest extends AbstractTestCase {
 		assertEquals(0, expense.getExpense().compareTo(workfile.getA_Accumulated_Depr()));
 	}
 
-	private void assertDepreciationCompletionRejected(MDepreciationEntry entry, String messageKey) {
+	private ProcessInfo assertDepreciationCompletionRejected(MDepreciationEntry entry, String messageKey) {
 		ProcessInfo info = completeDepreciationEntry(entry);
 		assertTrue(info.isError(), info.getSummary());
 		assertTrue(Msg.parseTranslation(entry.getCtx(), info.getSummary()).contains(Msg.getMsg(entry.getCtx(), messageKey)), info.getSummary());
@@ -354,6 +360,7 @@ public class FixedAssetsTest extends AbstractTestCase {
 		assertFalse(entry.isProcessed());
 		assertFalse(entry.isPosted());
 		assertTrue(getDepreciationFacts(entry).isEmpty());
+		return info;
 	}
 
 	private void assertDepreciationCompletedAndPosted(MDepreciationEntry entry, MAcctSchema schema, BigDecimal amount) {
