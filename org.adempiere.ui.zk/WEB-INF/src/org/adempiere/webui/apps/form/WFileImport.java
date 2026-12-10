@@ -618,7 +618,7 @@ public class WFileImport extends ADForm implements EventListener<Event>
 		File logFile = null;
 		try
 		{
-			logFile = Files.createTempFile(safePrefix + "_log_", ".csv").toFile();
+			logFile = Files.createTempFile("import_log_", ".csv").toFile();
 			logFile.deleteOnExit();
 			try (BufferedWriter writer = Files.newBufferedWriter(logFile.toPath(), StandardCharsets.UTF_8))
 			{
