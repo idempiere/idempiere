@@ -33,7 +33,7 @@ public class MDepreciationWorkfile extends X_A_Depreciation_Workfile
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = -3814417671427820714L;
+	private static final long serialVersionUID = -6426303902132764645L;
 
     /**
      * UUID based Constructor
