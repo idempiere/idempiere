@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
@@ -103,6 +104,9 @@ public class ImportBPartnerTest extends AbstractTestCase
 		impBP1.setC_BP_Group_ID(DictionaryIDs.C_BP_Group.STANDARD_CUSTOMERS.id);
 		impBP1.setIsCustomer(true);
 		impBP1.saveEx();
+		// PO.saveNew() auto-populates Value via DB.getDocumentNo(); clear it via update to test the empty-Value path
+		impBP1.setValue(null);
+		impBP1.saveEx();
 
 		X_I_BPartner impBP2 = new X_I_BPartner(ctx, 0, trxName);
 		impBP2.setName("Test Import BP Two " + suffix);
@@ -111,6 +115,13 @@ public class ImportBPartnerTest extends AbstractTestCase
 		impBP2.setC_BP_Group_ID(DictionaryIDs.C_BP_Group.STANDARD_CUSTOMERS.id);
 		impBP2.setIsCustomer(true);
 		impBP2.saveEx();
+		impBP2.setValue(null);
+		impBP2.saveEx();
+
+		impBP1.load(trxName);
+		impBP2.load(trxName);
+		assertNull(impBP1.getValue(), "First I_BPartner.Value should be null before import");
+		assertNull(impBP2.getValue(), "Second I_BPartner.Value should be null before import");
 
 		MProcess process = new Query(ctx, MProcess.Table_Name, "Classname=?", trxName)
 				.setParameters(ImportBPartner.class.getName())
