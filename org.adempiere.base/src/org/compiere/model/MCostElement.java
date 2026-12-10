@@ -19,12 +19,17 @@ package org.compiere.model;
 import java.sql.ResultSet;
 import java.util.List;
 import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 
+import org.compiere.util.CCache;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
+import org.compiere.util.Trx;
+import org.compiere.util.TrxEventListener;
 import org.compiere.util.Util;
 import org.idempiere.cache.ImmutableIntPOCache;
 import org.idempiere.cache.ImmutablePOSupport;
@@ -141,22 +146,51 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 	}	//	getCostElementCostingMethod	
 	
 	/**
-	 * 	Get active Material Cost Element (associated with costing method) for client 
+	 * 	Get active Material Cost Element (associated with costing method) for client.<br/>
+	 * 	Cached per client; the returned elements are immutable.
 	 *	@param po parent
 	 *	@return cost element array
 	 */
 	public static MCostElement[] getCostingMethods (PO po)
 	{
+		String trxName = po.get_TrxName();
+		// a transaction that changed cost elements and is not committed yet must see its own changes
+		if (trxName != null && s_changedInTrx.contains(trxName))
+			return queryCostingMethods(po.getCtx(), po.getAD_Client_ID(), trxName);
+
+		// not stored if the cache is reset during the load, so a committed change is not overwritten
+		MCostElement[] cached = s_costingMethods.computeIfAbsent(Integer.valueOf(po.getAD_Client_ID()), clientId -> {
+			MCostElement[] loaded = queryCostingMethods(Env.getCtx(), clientId, null);
+			for (MCostElement element : loaded)
+				element.markImmutable();
+			return loaded;
+		});
+		Properties ctx = po.getCtx();
+		MCostElement[] retValue = new MCostElement[cached.length];
+		for (int i = 0; i < cached.length; i++)
+			retValue[i] = cached[i].getCtx() == ctx ? cached[i] : new MCostElement(ctx, cached[i]).markImmutable();
+		return retValue;
+	}	//	getCostingMethods
+
+	/**
+	 * 	Query active material cost elements with costing method of a client
+	 *	@param ctx context
+	 *	@param AD_Client_ID client
+	 *	@param trxName transaction
+	 *	@return cost element array
+	 */
+	private static MCostElement[] queryCostingMethods (Properties ctx, int AD_Client_ID, String trxName)
+	{
 		final String whereClause ="AD_Client_ID=? AND CostElementType=? AND CostingMethod IS NOT NULL";
-		List<MCostElement> list = new Query(po.getCtx(), I_M_CostElement.Table_Name, whereClause, po.get_TrxName())
-		.setParameters(po.getAD_Client_ID(),COSTELEMENTTYPE_Material)
+		List<MCostElement> list = new Query(ctx, I_M_CostElement.Table_Name, whereClause, trxName)
+		.setParameters(AD_Client_ID,COSTELEMENTTYPE_Material)
 		.setOnlyActiveRecords(true)
 		.list();
 		//
 		MCostElement[] retValue = new MCostElement[list.size ()];
 		list.toArray (retValue);
 		return retValue;
-	}	//	getMaterialCostElement
+	}	//	queryCostingMethods
 
 	/**
 	 * 	Get active non Material Cost Element (i.e costing method is null) for client 
@@ -209,6 +243,25 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 	} //	get
 	
 	/**
+	 * 	Get Cost Element for a transaction: from the cache (immutable), unless the transaction saved or deleted a
+	 * 	cost element and is not committed yet; then it is read in that transaction.
+	 *	@param ctx context
+	 *	@param M_CostElement_ID id
+	 *	@param trxName transaction
+	 *	@return Cost Element, never null (a new one when the id does not exist)
+	 */
+	static MCostElement getInTrx (Properties ctx, int M_CostElement_ID, String trxName)
+	{
+		if (M_CostElement_ID > 0 && (trxName == null || !s_changedInTrx.contains(trxName)))
+		{
+			MCostElement retValue = get(ctx, M_CostElement_ID);
+			if (retValue != null)
+				return retValue;
+		}
+		return new MCostElement(ctx, M_CostElement_ID, trxName);
+	}	//	getInTrx
+	
+	/**
 	 * Get updateable copy of MCostElement from cache
 	 * @param ctx
 	 * @param M_CostElement_ID
@@ -259,6 +312,30 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 
 	/**	Cache						*/
 	protected static ImmutableIntPOCache<Integer,MCostElement>	s_cache	= new ImmutableIntPOCache<Integer,MCostElement>(Table_Name, 20);
+
+	/**
+	 * Active material cost elements with costing method, by AD_Client_ID (immutable).<br/>
+	 * Its keys are client IDs, not M_CostElement_IDs, so any change of a cost element resets the whole cache.
+	 */
+	private static final CCache<Integer,MCostElement[]> s_costingMethods = new CCache<Integer,MCostElement[]>(Table_Name, Table_Name + "|CostingMethods", 5, 0, false, 0)
+	{
+		private static final long serialVersionUID = -5096528137004447314L;
+
+		@Override
+		public int reset(int recordId)
+		{
+			return reset();
+		}
+
+		@Override
+		public void newRecord(int record_ID)
+		{
+			reset();
+		}
+	};
+
+	/** Transactions that saved or deleted a cost element and are not committed yet */
+	private static final Set<String> s_changedInTrx = ConcurrentHashMap.newKeySet();
 	
 	/**	Logger	*/
 	private static CLogger	s_log	= CLogger.getCLogger (MCostElement.class);
@@ -338,6 +415,69 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 		copyPO(copy);
 	}
 	
+	@Override
+	protected boolean afterSave (boolean newRecord, boolean success)
+	{
+		if (success)
+			costingMethodsChanged(get_TrxName());
+		return success;
+	}	//	afterSave
+
+	@Override
+	protected boolean afterDelete (boolean success)
+	{
+		if (success)
+			costingMethodsChanged(get_TrxName());
+		return success;
+	}	//	afterDelete
+
+	/**
+	 * 	Reset the costing methods cache now, or when the transaction commits; until then, the transaction reads
+	 * 	its costing methods from the database
+	 *	@param trxName transaction of the change
+	 */
+	private static void costingMethodsChanged (String trxName)
+	{
+		Trx trx = Util.isEmpty(trxName, true) ? null : Trx.get(trxName, false);
+		if (trx == null || !trx.isActive())
+		{
+			resetCaches();
+			return;
+		}
+		if (!s_changedInTrx.add(trxName))
+			return;
+		trx.addTrxEventListener(new TrxEventListener() {
+			@Override
+			public void afterCommit(Trx trx, boolean success) {
+				resetCaches();
+				done(trx);
+			}
+			@Override
+			public void afterRollback(Trx trx, boolean success) {
+				done(trx);
+			}
+			@Override
+			public void afterClose(Trx trx) {
+				done(trx);
+			}
+			private void done(Trx trx) {
+				s_changedInTrx.remove(trxName);
+				trx.removeTrxEventListener(this);
+			}
+		});
+	}	//	costingMethodsChanged
+
+	/**
+	 * 	Reset the costing methods cache and the cost element cache now. The PO cache reset of the cost element
+	 * 	cache runs later on a thread pool; getInTrx stops reading the changing transaction on commit and must not
+	 * 	find the element from before the change in the cache meanwhile.
+	 */
+	private static void resetCaches ()
+	{
+		s_cache.reset();
+		s_costingMethods.reset();
+	}	//	resetCaches
+
 	@Override
 	protected boolean beforeSave (boolean newRecord)
 	{

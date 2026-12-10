@@ -1762,7 +1762,7 @@ public class MCost extends X_M_Cost implements ICostInfo
 	public void add (BigDecimal amt, BigDecimal qty)
 	{
 		if (!isSkipAverageCostingQtyCheck) {
-			MCostElement costElement = new MCostElement(getCtx(), getM_CostElement_ID(), get_TrxName());
+			MCostElement costElement = MCostElement.getInTrx(getCtx(), getM_CostElement_ID(), get_TrxName());
 			if (costElement.isAveragePO() || costElement.isAverageInvoice()) 
 			{
 				if (getCurrentQty().add(qty).signum() < 0)
@@ -1928,8 +1928,8 @@ public class MCost extends X_M_Cost implements ICostInfo
 	@Override
 	protected boolean beforeSave (boolean newRecord)
 	{
-		//The method getCostElement() not should be cached because is a transaction
-		MCostElement ce = new MCostElement(getCtx(), getM_CostElement_ID(), get_TrxName());
+		// from the cache, unless this transaction changed cost elements and is not committed yet
+		MCostElement ce = MCostElement.getInTrx(getCtx(), getM_CostElement_ID(), get_TrxName());
 		//	Check if data entry makes sense
 		if (m_manual)
 		{
@@ -2010,7 +2010,7 @@ public class MCost extends X_M_Cost implements ICostInfo
 	@Override
 	public void setCurrentQty(BigDecimal CurrentQty) {
 		if (!isSkipAverageCostingQtyCheck) {
-			MCostElement ce = new MCostElement(getCtx(), getM_CostElement_ID(), get_TrxName());
+			MCostElement ce = MCostElement.getInTrx(getCtx(), getM_CostElement_ID(), get_TrxName());
 			if (ce.isAveragePO() || ce.isAverageInvoice()) 
 			{
 				if (CurrentQty.signum() < 0)
