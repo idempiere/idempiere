@@ -212,6 +212,7 @@ public class MField extends X_AD_Field implements ImmutablePOSupport
 			if (   column.isKey()
 				|| column.isVirtualColumn()
 				|| column.isUUIDColumn()
+				|| column.isForbidCopyColumn()
 				|| (column.isStandardColumn() && !column.getColumnName().equals("AD_Org_ID")) // AD_Org_ID can be copied
 			)
 				setIsAllowCopy(null);
