@@ -43,12 +43,13 @@ import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.TimeUtil;
 import org.compiere.util.Util;
+import org.eevolution.model.MPPProductBOM;
 
 public class MProduction extends X_M_Production implements DocAction {
 	/**
-	 * generated serial id
+	 * 
 	 */
-	private static final long serialVersionUID = -1185737281702437745L;
+	private static final long serialVersionUID = 8196384297181365420L;
 
 	/** Log								*/
 	protected static CLogger		m_log = CLogger.getCLogger (MProduction.class);
@@ -662,14 +663,21 @@ public class MProduction extends X_M_Production implements DocAction {
 	 */
 	protected String isBom(int M_Product_ID)
 	{
-		String bom = DB.getSQLValueString(get_TrxName(), "SELECT isbom FROM M_Product WHERE M_Product_ID = ?", M_Product_ID);
-		if ("N".compareTo(bom) == 0)
+		MProduct product = MProduct.get(getCtx(), M_Product_ID, get_TrxName());
+		if (!product.isBOM())
 		{
 			return "Attempt to create product line for Non Bill Of Materials";
 		}
-		int materials = DB.getSQLValue(get_TrxName(), "SELECT count(bl.PP_Product_BOMLine_ID) FROM PP_Product_BOMLine bl JOIN PP_Product_BOM b ON b.PP_Product_BOM_ID = bl.PP_Product_BOM_ID WHERE b.M_Product_ID = ? " +
-				" AND bl.IsActive='Y' AND b.IsActive='Y' AND b.BOMType='A' AND b.BOMUse='A' ", M_Product_ID );
-		if (materials == 0)
+		if (!product.isVerified())
+		{
+			return "Attempt to create product line for Bill Of Materials with a non-verified BOM";
+		}
+		MPPProductBOM bom = MPPProductBOM.getDefault(product, get_TrxName());
+		if (bom == null)
+		{
+			return "Attempt to create product line for Bill Of Materials with no default BOM";
+		}
+		if (bom.getLines().length == 0)
 		{
 			return "Attempt to create product line for Bill Of Materials with no BOM Components";
 		}
@@ -1097,4 +1105,11 @@ public class MProduction extends X_M_Production implements DocAction {
 			|| DOCSTATUS_Reversed.equals(ds);
 	}	//	isStatusComplete
 
+	@Override
+	public String toString() {
+		StringBuilder sb = new StringBuilder ("MProduction[")
+				.append(get_ID()).append("-").append(getDocumentNo());
+		sb.append ("]");
+		return sb.toString ();
+	}
 }
