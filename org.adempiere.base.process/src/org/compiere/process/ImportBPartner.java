@@ -36,6 +36,7 @@ import org.compiere.model.MUser;
 import org.compiere.model.ModelValidationEngine;
 import org.compiere.model.X_I_BPartner;
 import org.compiere.util.DB;
+import org.compiere.util.Util;
 
 /**
  *	Import BPartners from I_BPartner
@@ -262,14 +263,6 @@ implements ImportProcess
 		no = DB.executeUpdateEx(sql.toString(), get_TrxName());
 		if (log.isLoggable(Level.FINE)) log.fine("Set Interest Area=" + no);
 
-		// Value is mandatory error
-		sql = new StringBuilder ("UPDATE I_BPartner ")
-				.append("SET I_IsImported='E', I_ErrorMsg=I_ErrorMsg||'ERR=Value is mandatory, ' ")
-				.append("WHERE Value IS NULL ")
-				.append(" AND I_IsImported<>'Y'").append(clientCheck);
-		no = DB.executeUpdateEx(sql.toString(), get_TrxName());
-		if (log.isLoggable(Level.CONFIG)) log.config("Value is mandatory=" + no);
-		
 		ModelValidationEngine.get().fireImportValidate(this, null, null, ImportValidator.TIMING_AFTER_VALIDATE);
 
 		commitEx();
@@ -313,7 +306,7 @@ implements ImportProcess
 				if (log.isLoggable(Level.FINE)) log.fine(msglog.toString());
 
 
-				if ( ! New_BPValue.equals(Old_BPValue)) {
+				if (Util.isEmpty(New_BPValue) || ! New_BPValue.equals(Old_BPValue)) {
 					//	****	Create/Update BPartner	****
 					bp = null;
 
@@ -327,6 +320,11 @@ implements ImportProcess
 						if (bp.save())
 						{
 							impBP.setC_BPartner_ID(bp.getC_BPartner_ID());
+							if (Util.isEmpty(impBP.getValue()))
+							{
+								impBP.setValue(bp.getValue());
+								New_BPValue = impBP.getValue();
+							}
 							msglog = new StringBuilder("Insert BPartner - ").append(bp.getC_BPartner_ID());
 							if (log.isLoggable(Level.FINEST)) log.finest(msglog.toString());
 							noInsert++;
@@ -366,6 +364,11 @@ implements ImportProcess
 						//
 						if (bp.save())
 						{
+							if (Util.isEmpty(impBP.getValue()))
+							{
+								impBP.setValue(bp.getValue());
+								New_BPValue = impBP.getValue();
+							}
 							msglog = new StringBuilder("Update BPartner - ").append(bp.getC_BPartner_ID());
 							if (log.isLoggable(Level.FINEST)) log.finest(msglog.toString());
 							noUpdate++;
