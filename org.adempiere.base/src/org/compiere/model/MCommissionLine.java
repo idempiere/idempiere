@@ -19,6 +19,7 @@ package org.compiere.model;
 import java.sql.ResultSet;
 import java.util.Properties;
 
+import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Util;
 
@@ -34,7 +35,7 @@ public class MCommissionLine extends X_C_CommissionLine
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = 2167566875518334780L;
+	private static final long serialVersionUID = -5945513419962919168L;
 
     /**
      * UUID based Constructor
@@ -94,5 +95,18 @@ public class MCommissionLine extends X_C_CommissionLine
 	public MCommissionLine(Properties ctx, int C_CommissionLine_ID, String trxName, String... virtualColumns) {
 		super(ctx, C_CommissionLine_ID, trxName, virtualColumns);
 	}
+
+	@Override
+	protected boolean beforeSave (boolean newRecord)
+	{
+		//	Set Line No
+		if (getLine() == 0)
+		{
+			String sql = "SELECT COALESCE(MAX(Line),0)+10 FROM C_CommissionLine WHERE C_Commission_ID=?";
+			int ii = DB.getSQLValueEx (get_TrxName(), sql, getC_Commission_ID());
+			setLine (ii);
+		}
+		return true;
+	}	//	beforeSave
 
 }	//	MCommissionLine

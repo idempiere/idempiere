@@ -1123,6 +1123,9 @@ public class MInventory extends X_M_Inventory implements DocAction
 			rLine.setQtyBook (oLine.getQtyCount());		//	switch
 			rLine.setQtyCount (oLine.getQtyBook());
 			rLine.setQtyInternalUse (oLine.getQtyInternalUse().negate());		
+			// IDEMPIERE-7211 clear the copied QtyEntered, beforeSave sets it from the reversed stock quantity (in product UOM)
+			rLine.setC_UOM_ID(rLine.getProduct().getC_UOM_ID());
+			rLine.setQtyEntered(Env.ZERO);
 			rLine.setNewCostPrice(oLine.getCurrentCostPrice());
 			rLine.setCurrentCostPrice(oLine.getNewCostPrice());
 			

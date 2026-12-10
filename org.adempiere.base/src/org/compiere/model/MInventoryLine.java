@@ -385,9 +385,8 @@ public class MInventoryLine extends X_M_InventoryLine
 		//	New record: use value-based detection — stock-qty is "explicitly set" when it is non-zero,
 		//	because setInitialDefaults always sets QtyCount=0 so is_ValueChanged is useless on new records.
 		//	  - QtyEntered!=0 and stock-qty==0  → forward convert (UI/REST set QtyEntered)
-		//	  - QtyEntered==0 and stock-qty!=0  → backward compat back-fill (legacy/API set stock qty)
+		//	  - QtyEntered==0 and stock-qty!=0  → back-fill (legacy/API set stock qty, or reversal line)
 		//	  - QtyEntered!=0 and stock-qty!=0  → neither branch runs; stock-qty wins
-		//	    (reversal: copyValues copied QtyEntered, then setQtyCount/setQtyInternalUse overrode it)
 		//	Existing record: forward-convert only when QtyEntered or C_UOM_ID was changed.
 		boolean stockQtyExplicitlySet;
 		if (newRecord) {

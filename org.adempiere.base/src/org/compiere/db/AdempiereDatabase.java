@@ -270,6 +270,18 @@ public interface AdempiereDatabase
 		boolean autoCommit, int transactionIsolation) throws Exception;
 
 	/**
+	 * 	Get Cached Connection on Server without applying autoCommit or transactionIsolation.
+	 *  Callers are responsible for configuring the connection settings as needed.
+	 *	@param connection info
+	 *	@return connection or null
+	 *  @throws Exception
+	 */
+	public default Connection getCachedConnection (CConnection connection) throws Exception
+	{
+		return getCachedConnection(connection, true, Connection.TRANSACTION_READ_COMMITTED);
+	}
+
+	/**
 	 * 	Get Connection from Driver
 	 *	@param connection info
 	 *	@return connection or null
