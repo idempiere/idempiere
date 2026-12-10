@@ -235,6 +235,7 @@ public class FixedAssetsTest extends AbstractTestCase {
 		MAcctSchema schema = createInactiveAccountingSchema();
 		moveToAccountingSchema(secondary, pending, schema);
 		MDepreciationExp loadedBeforeAddition = new MDepreciationExp(ctx, pending.get_ID(), trxName);
+		MDepreciationExp laterPending = createDepreciationExpense(secondary, Timestamp.valueOf("2025-02-28 00:00:00"), 2);
 
 		MAssetAddition addition = new MAssetAddition(ctx, 0, trxName);
 		addition.setA_Asset_ID(primary.getA_Asset_ID());
@@ -273,6 +274,9 @@ public class FixedAssetsTest extends AbstractTestCase {
 		assertEquals(0, new BigDecimal("20").compareTo(pending.getExpense()));
 		assertFalse(pending.isProcessed());
 		assertFalse(pending.isActive(), "The preserved expense must be excluded from processing");
+		assertTrue(laterPending.load(trxName));
+		assertFalse(laterPending.isActive(), "The batch must invalidate the remaining schedule");
+		assertFalse(laterPending.isProcessed());
 
 		schema.setIsActive(true);
 		schema.saveEx();
@@ -280,15 +284,7 @@ public class FixedAssetsTest extends AbstractTestCase {
 		assertTrue(loadedBeforeAddition.isActive());
 		assertThrows(AdempiereException.class, loadedBeforeAddition::process, "An already-loaded expense must also be rejected");
 
-		MDepreciationEntry depreciation = new MDepreciationEntry(ctx, 0, trxName);
-		depreciation.setAD_Org_ID(secondary.getAD_Org_ID());
-		depreciation.setC_DocType_ID(DictionaryIDs.C_DocType.ASSET_DEPRECIATION.id);
-		depreciation.setC_AcctSchema_ID(schema.get_ID());
-		depreciation.setDateDoc(expenseDate);
-		depreciation.setDateAcct(expenseDate);
-		depreciation.setPostingType(secondary.getPostingType());
-		depreciation.setIsApproved(false);
-		depreciation.saveEx();
+		MDepreciationEntry depreciation = createDepreciationEntry(secondary, expenseDate);
 		assertTrue(pending.load(trxName));
 		assertEquals(depreciation.get_ID(), pending.getA_Depreciation_Entry_ID());
 		AdempiereException completion = assertThrows(AdempiereException.class, depreciation::completeIt);
@@ -316,11 +312,62 @@ public class FixedAssetsTest extends AbstractTestCase {
 		assertTrue(rebuilt.isActive());
 		assertEquals(0, new BigDecimal("1320").compareTo(rebuilt.getA_Asset_Cost()));
 		assertNotEquals(0, pending.getExpense().compareTo(rebuilt.getExpense()));
-		rebuilt.process();
+
+		assertEquals(DocAction.STATUS_Invalid, depreciation.completeIt(), "The same draft must not complete without lines");
+		assertEquals("@NoLines@", depreciation.getProcessMsg());
+		depreciation.load(trxName);
+		assertEquals(DocAction.STATUS_Drafted, depreciation.getDocStatus());
+		assertFalse(depreciation.isProcessed());
+		assertFalse(depreciation.isPosted());
+		assertEquals(0, DB.getSQLValueEx(trxName,
+				"SELECT COUNT(*) FROM Fact_Acct WHERE AD_Table_ID=? AND Record_ID=?",
+				MDepreciationEntry.Table_ID, depreciation.get_ID()));
+		assertTrue(rebuilt.load(trxName));
+		assertFalse(rebuilt.isProcessed());
+		assertEquals(0, rebuilt.getA_Depreciation_Entry_ID());
+
+		MDepreciationEntry replacement = createDepreciationEntry(secondary, expenseDate);
+		assertEquals(DocAction.STATUS_Completed, replacement.completeIt());
+		assertTrue(replacement.isProcessed());
 		rebuilt.load(trxName);
+		assertEquals(replacement.get_ID(), rebuilt.getA_Depreciation_Entry_ID());
 		secondary.load(trxName);
 		assertTrue(rebuilt.isProcessed());
 		assertEquals(0, rebuilt.getExpense().compareTo(secondary.getA_Accumulated_Depr()));
+	}
+
+	@Test
+	public void testDepreciationEntryCompletesWithAnAlreadyProcessedExpense() {
+		Timestamp date = Timestamp.valueOf("2025-01-31 00:00:00");
+		MDepreciationWorkfile workfile = createPrimaryDepreciationWorkfile(date);
+		MDepreciationExp expense = createDepreciationExpense(workfile, date, 1);
+		MAcctSchema schema = createInactiveAccountingSchema();
+		moveToAccountingSchema(workfile, expense, schema);
+		schema.setIsActive(true);
+		schema.saveEx();
+
+		MDepreciationEntry entry = createDepreciationEntry(workfile, date);
+		assertTrue(expense.load(getTrxName()));
+		assertEquals(entry.get_ID(), expense.getA_Depreciation_Entry_ID());
+		expense.process();
+
+		assertEquals(DocAction.STATUS_Completed, entry.completeIt());
+		assertTrue(entry.isProcessed());
+		assertTrue(workfile.load(getTrxName()));
+		assertEquals(0, expense.getExpense().compareTo(workfile.getA_Accumulated_Depr()));
+	}
+
+	private MDepreciationEntry createDepreciationEntry(MDepreciationWorkfile workfile, Timestamp date) {
+		MDepreciationEntry entry = new MDepreciationEntry(workfile.getCtx(), 0, getTrxName());
+		entry.setAD_Org_ID(workfile.getAD_Org_ID());
+		entry.setC_DocType_ID(DictionaryIDs.C_DocType.ASSET_DEPRECIATION.id);
+		entry.setC_AcctSchema_ID(workfile.getC_AcctSchema_ID());
+		entry.setDateDoc(date);
+		entry.setDateAcct(date);
+		entry.setPostingType(workfile.getPostingType());
+		entry.setIsApproved(false);
+		entry.saveEx();
+		return entry;
 	}
 
 	private ProcessInfo rebuildDepreciation(MDepreciationWorkfile workfile) {
