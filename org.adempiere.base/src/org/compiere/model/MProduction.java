@@ -41,9 +41,9 @@ import org.compiere.util.AdempiereUserError;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
+import org.compiere.util.Msg;
 import org.compiere.util.TimeUtil;
 import org.compiere.util.Util;
-import org.eevolution.model.MPPProductBOM;
 
 public class MProduction extends X_M_Production implements DocAction {
 	/**
@@ -663,23 +663,16 @@ public class MProduction extends X_M_Production implements DocAction {
 	 */
 	protected String isBom(int M_Product_ID)
 	{
-		MProduct product = MProduct.get(getCtx(), M_Product_ID, get_TrxName());
-		if (!product.isBOM())
+		MProduct product = new MProduct(getCtx(), M_Product_ID, get_TrxName());
+		if (!product.isBOM() || !product.isVerified())
 		{
-			return "Attempt to create product line for Non Bill Of Materials";
+			return Msg.getMsg(getCtx(), "InvalidEndProductInProductionLine");
 		}
-		if (!product.isVerified())
+		int materials = DB.getSQLValue(get_TrxName(), "SELECT count(bl.PP_Product_BOMLine_ID) FROM PP_Product_BOMLine bl JOIN PP_Product_BOM b ON b.PP_Product_BOM_ID = bl.PP_Product_BOM_ID WHERE b.M_Product_ID = ? " +
+				" AND bl.IsActive='Y' AND b.IsActive='Y' AND b.BOMType='A' AND b.BOMUse='A' ", M_Product_ID );
+		if (materials == 0)
 		{
-			return "Attempt to create product line for Bill Of Materials with a non-verified BOM";
-		}
-		MPPProductBOM bom = MPPProductBOM.getDefault(product, get_TrxName());
-		if (bom == null)
-		{
-			return "Attempt to create product line for Bill Of Materials with no default BOM";
-		}
-		if (bom.getLines().length == 0)
-		{
-			return "Attempt to create product line for Bill Of Materials with no BOM Components";
+			return Msg.getMsg(getCtx(), "InvalidEndProductInProductionLine");
 		}
 		return null;
 	}
