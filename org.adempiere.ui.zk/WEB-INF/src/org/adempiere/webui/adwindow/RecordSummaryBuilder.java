@@ -25,6 +25,7 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -37,9 +38,14 @@ import org.compiere.model.GridField;
 import org.compiere.model.GridTab;
 import org.compiere.model.GridTable;
 import org.compiere.model.Lookup;
+import org.compiere.model.MColumn;
+import org.compiere.model.MLookup;
+import org.compiere.model.MLookupInfo;
 import org.compiere.model.MTable;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
+import org.compiere.util.KeyNamePair;
+import org.compiere.util.NamePair;
 import org.compiere.util.Util;
 
 /**
@@ -50,6 +56,7 @@ public class RecordSummaryBuilder {
 
 	private static final int MAX_SUBTITLE_FIELDS = 3;
 	private static final int MAX_FIELD_TEXT_LENGTH = 60;
+	private static final int DIRECT_LOOKUP_BATCH_SIZE = 50;
 	private static final Pattern ROW_NUMBER_PATTERN = Pattern.compile("^#(\\d+)$");
 
 	public static final class RecordSummary {
@@ -75,23 +82,32 @@ public class RecordSummaryBuilder {
 
 	public static final class FilterResult {
 		public final List<RecordSummary> items;
+		/** Exact match count (or total tab rows for an unfiltered window), or {@code -1} when text-filter scanning stopped early at the result cap. */
 		public final int totalMatches;
+		/** Guaranteed lower bound on matching rows (equals {@link #totalMatches} when exact, or {@code items.size() + 1} when text-filter scanning stopped early). */
+		public final int minMatches;
 		public final boolean truncated;
 		public final boolean partialScan;
 		public final int loadedCount;
 
 		public FilterResult(List<RecordSummary> items, int totalMatches, boolean truncated) {
-			this(items, totalMatches, truncated, false, totalMatches);
+			this(items, totalMatches, totalMatches, truncated, false, totalMatches);
 		}
 
 		public FilterResult(List<RecordSummary> items, int totalMatches, boolean truncated, boolean partialScan) {
-			this(items, totalMatches, truncated, partialScan, totalMatches);
+			this(items, totalMatches, totalMatches, truncated, partialScan, totalMatches);
 		}
 
 		public FilterResult(List<RecordSummary> items, int totalMatches, boolean truncated, boolean partialScan,
 				int loadedCount) {
+			this(items, totalMatches, totalMatches, truncated, partialScan, loadedCount);
+		}
+
+		public FilterResult(List<RecordSummary> items, int totalMatches, int minMatches, boolean truncated,
+				boolean partialScan, int loadedCount) {
 			this.items = items;
 			this.totalMatches = totalMatches;
+			this.minMatches = minMatches;
 			this.truncated = truncated;
 			this.partialScan = partialScan;
 			this.loadedCount = loadedCount;
@@ -100,11 +116,14 @@ public class RecordSummaryBuilder {
 
 	private final GridTab gridTab;
 	private final Map<Integer, RecordSummary> cache = new HashMap<Integer, RecordSummary>();
+	private final Map<Integer, String> searchTextCache = new HashMap<Integer, String>();
+	private final Map<GridField, Map<Object, String>> directLookupCache = new HashMap<GridField, Map<Object, String>>();
 	private List<GridField> titleFields;
 	private List<GridField> subtitleFields;
 	private GridField statusField;
 	private GridField activeField;
 	private boolean columnsLoaded = false;
+	private int preloadedLoadedCount = -1;
 
 	public RecordSummaryBuilder(GridTab gridTab) {
 		this.gridTab = gridTab;
@@ -116,15 +135,23 @@ public class RecordSummaryBuilder {
 
 	public void invalidateAll() {
 		cache.clear();
+		searchTextCache.clear();
+		directLookupCache.clear();
+		preloadedLoadedCount = -1;
 	}
 
 	public void invalidateRow(int rowIndex) {
 		cache.remove(rowIndex);
+		searchTextCache.remove(rowIndex);
+		preloadedLoadedCount = -1;
 	}
 
 	public void reloadColumns() {
 		columnsLoaded = false;
 		cache.clear();
+		searchTextCache.clear();
+		directLookupCache.clear();
+		preloadedLoadedCount = -1;
 	}
 
 	private void ensureColumnsLoaded() {
@@ -240,6 +267,13 @@ public class RecordSummaryBuilder {
 		if (cached != null)
 			return cached;
 
+		RecordSummary summary = buildSummary(rowIndex, true);
+		if (summary != null)
+			cache.put(rowIndex, summary);
+		return summary;
+	}
+
+	private RecordSummary buildSummary(int rowIndex, boolean allowDirectLookup) {
 		ensureColumnsLoaded();
 
 		GridRowCtx rowCtx = new GridRowCtx(Env.getCtx(), gridTab, rowIndex);
@@ -248,12 +282,12 @@ public class RecordSummaryBuilder {
 
 		StringBuilder titleBuf = new StringBuilder();
 		for (GridField field : titleFields) {
-			String text = formatFieldValue(field, rowIndex, rowCtx);
+			String text = formatFieldValue(field, rowIndex, rowCtx, allowDirectLookup);
 			if (!Util.isEmpty(text, true)) {
 				if (titleBuf.length() > 0)
 					titleBuf.append(" - ");
 				titleBuf.append(truncate(text));
-				if (!field.isEncrypted())
+				if (isSearchableInBroadScan(field))
 					searchBuf.append(' ').append(text);
 			}
 		}
@@ -261,12 +295,12 @@ public class RecordSummaryBuilder {
 
 		StringBuilder subBuf = new StringBuilder();
 		for (GridField field : subtitleFields) {
-			String text = formatFieldValue(field, rowIndex, rowCtx);
+			String text = formatFieldValue(field, rowIndex, rowCtx, allowDirectLookup);
 			if (!Util.isEmpty(text, true)) {
 				if (subBuf.length() > 0)
 					subBuf.append(" \u00b7 ");
 				subBuf.append(truncate(text));
-				if (!field.isEncrypted())
+				if (isSearchableInBroadScan(field))
 					searchBuf.append(' ').append(text);
 			}
 		}
@@ -278,9 +312,9 @@ public class RecordSummaryBuilder {
 			Object statusVal = gridTab.getValue(rowIndex, statusField.getColumnName());
 			if (statusVal != null) {
 				statusCode = statusVal.toString();
-				String fullStatus = formatFieldValue(statusField, rowIndex, rowCtx);
+				String fullStatus = formatFieldValue(statusField, rowIndex, rowCtx, allowDirectLookup);
 				statusLabel = truncate(fullStatus);
-				if (!Util.isEmpty(fullStatus, true) && !statusField.isEncrypted())
+				if (!Util.isEmpty(fullStatus, true) && isSearchableInBroadScan(statusField))
 					searchBuf.append(' ').append(fullStatus);
 			}
 		}
@@ -294,21 +328,50 @@ public class RecordSummaryBuilder {
 			}
 		}
 
-		RecordSummary summary = new RecordSummary(rowIndex, title, subtitle, statusLabel, statusCode,
+		return new RecordSummary(rowIndex, title, subtitle, statusLabel, statusCode,
 				inactive, searchBuf.toString().toLowerCase(Locale.ROOT));
-		cache.put(rowIndex, summary);
-		return summary;
 	}
 
 	private String truncate(String text) {
 		if (text == null)
 			return "";
-		if (text.length() > MAX_FIELD_TEXT_LENGTH)
-			return text.substring(0, MAX_FIELD_TEXT_LENGTH - 3) + "...";
+		if (text.length() > MAX_FIELD_TEXT_LENGTH) {
+			int cut = MAX_FIELD_TEXT_LENGTH - 3;
+			if (cut > 0 && Character.isHighSurrogate(text.charAt(cut - 1)))
+				cut--;
+			return text.substring(0, cut) + "...";
+		}
 		return text;
 	}
 
-	private String formatFieldValue(GridField field, int rowIndex, GridRowCtx rowCtx) {
+	private boolean hasSqlDisplayLogic(GridField field) {
+		String displayLogic = field != null ? field.getDisplayLogic() : null;
+		return displayLogic != null && displayLogic.startsWith(MColumn.VIRTUAL_UI_COLUMN_PREFIX);
+	}
+
+	private boolean isDirectLookupType(int displayType) {
+		return displayType == DisplayType.Search || displayType == DisplayType.SearchUU
+				|| displayType == DisplayType.ChosenMultipleSelectionSearch
+				|| displayType == DisplayType.Location || displayType == DisplayType.Locator
+				|| displayType == DisplayType.Account || displayType == DisplayType.PAttribute
+				|| displayType == DisplayType.Assignment;
+	}
+
+	private boolean isSearchableInBroadScan(GridField field) {
+		if (field == null || field.isEncrypted() || hasSqlDisplayLogic(field))
+			return false;
+		int dt = field.getDisplayType();
+		if (DisplayType.isLookup(dt)) {
+			Lookup lookup = field.getLookup();
+			if (lookup != null && !(lookup instanceof MLookup) && isDirectLookupType(dt))
+				return false;
+		}
+		return true;
+	}
+
+	private String formatFieldValue(GridField field, int rowIndex, GridRowCtx rowCtx, boolean allowDirectLookup) {
+		if (!allowDirectLookup && hasSqlDisplayLogic(field))
+			return "";
 		if (!field.isDisplayedGrid(rowCtx, true))
 			return "";
 		Object value = gridTab.getValue(rowIndex, field.getColumnName());
@@ -321,7 +384,7 @@ public class RecordSummaryBuilder {
 		String text;
 		if (DisplayType.isLookup(dt)) {
 			Lookup lookup = field.getLookup();
-			text = lookup != null ? lookup.getDisplay(value) : value.toString();
+			text = formatLookupValue(field, lookup, dt, value, allowDirectLookup);
 		} else if (DisplayType.isDate(dt) && value instanceof Date) {
 			text = DisplayType.getDateFormat(dt).format((Date) value);
 		} else if (DisplayType.isNumeric(dt) && value instanceof Number) {
@@ -336,6 +399,160 @@ public class RecordSummaryBuilder {
 		if (text == null)
 			return "";
 		return text.trim();
+	}
+
+	private String formatLookupValue(GridField field, Lookup lookup, int displayType, Object value, boolean allowDirectLookup) {
+		if (lookup == null)
+			return value.toString();
+		if (allowDirectLookup)
+			return lookup.getDisplay(value);
+		if (lookup instanceof MLookup mlookup) {
+			Map<Object, String> fieldCache = directLookupCache.get(field);
+			if (displayType == DisplayType.ChosenMultipleSelectionList
+					|| displayType == DisplayType.ChosenMultipleSelectionSearch
+					|| displayType == DisplayType.ChosenMultipleSelectionTable) {
+				StringBuilder builder = new StringBuilder();
+				String[] keys = value.toString().split("[,]");
+				for (String k : keys) {
+					String display = resolveCachedMLookupValue(mlookup, fieldCache, k);
+					if (!Util.isEmpty(display, true)) {
+						if (builder.length() > 0)
+							builder.append(", ");
+						builder.append(display);
+					}
+				}
+				return builder.toString();
+			}
+			return resolveCachedMLookupValue(mlookup, fieldCache, value);
+		}
+		if (isDirectLookupType(displayType)) {
+			return "";
+		}
+		return lookup.getDisplay(value);
+	}
+
+	private String resolveCachedMLookupValue(MLookup mlookup, Map<Object, String> fieldCache, Object key) {
+		if (key == null)
+			return "";
+		NamePair np = mlookup.getNoDirect(key);
+		if (np != null)
+			return np.toString();
+		if (fieldCache != null) {
+			String cached = fieldCache.get(key);
+			if (cached == null)
+				cached = fieldCache.get(key.toString().trim());
+			if (cached != null)
+				return cached;
+		}
+		return "";
+	}
+
+	private void preloadDirectLookups(int rowCount, int loadedCount) {
+		if (preloadedLoadedCount == loadedCount || gridTab == null)
+			return;
+		ensureColumnsLoaded();
+		preloadedLoadedCount = loadedCount;
+
+		List<GridField> summaryFields = new ArrayList<GridField>(titleFields.size() + subtitleFields.size() + 1);
+		summaryFields.addAll(titleFields);
+		summaryFields.addAll(subtitleFields);
+		if (statusField != null)
+			summaryFields.add(statusField);
+
+		for (GridField field : summaryFields) {
+			if (field == null || field.isEncrypted() || hasSqlDisplayLogic(field))
+				continue;
+			int dt = field.getDisplayType();
+			if (!DisplayType.isLookup(dt))
+				continue;
+			Lookup lookup = field.getLookup();
+			if (!(lookup instanceof MLookup mlookup))
+				continue;
+			MLookupInfo info = mlookup.getLookupInfo();
+			if (info == null || Util.isEmpty(info.QueryDirect, true))
+				continue;
+
+			boolean isMulti = dt == DisplayType.ChosenMultipleSelectionList
+					|| dt == DisplayType.ChosenMultipleSelectionSearch
+					|| dt == DisplayType.ChosenMultipleSelectionTable;
+			boolean isNumberKey = info.KeyColumn != null && info.KeyColumn.endsWith("_ID");
+
+			Map<Object, String> fieldCache = directLookupCache.computeIfAbsent(field, k -> new HashMap<Object, String>());
+			Set<Object> missingKeys = new LinkedHashSet<Object>();
+			for (int i = 0; i < rowCount; i++) {
+				if (!isRowLoaded(i) || cache.containsKey(i))
+					continue;
+				Object val = gridTab.getValue(i, field.getColumnName());
+				if (val == null)
+					continue;
+				if (isMulti) {
+					for (String part : val.toString().split("[,]")) {
+						collectMissingKey(mlookup, fieldCache, missingKeys, part, isNumberKey);
+					}
+				} else {
+					collectMissingKey(mlookup, fieldCache, missingKeys, val, isNumberKey);
+				}
+			}
+			if (missingKeys.isEmpty())
+				continue;
+
+			List<Object> keyList = new ArrayList<Object>(missingKeys);
+			for (int start = 0; start < keyList.size(); start += DIRECT_LOOKUP_BATCH_SIZE) {
+				int end = Math.min(keyList.size(), start + DIRECT_LOOKUP_BATCH_SIZE);
+				Object[] batch = keyList.subList(start, end).toArray(new Object[0]);
+				NamePair[] pairs = mlookup.getDirect(batch);
+				if (pairs != null) {
+					for (NamePair np : pairs) {
+						if (np == null)
+							continue;
+						String display = np.toString();
+						if (np instanceof KeyNamePair knp) {
+							fieldCache.put(knp.getKey(), display);
+							fieldCache.put(String.valueOf(knp.getKey()), display);
+						} else {
+							fieldCache.put(np.getID(), display);
+						}
+					}
+				}
+				for (Object k : batch) {
+					fieldCache.putIfAbsent(k, "");
+					fieldCache.putIfAbsent(k.toString(), "");
+				}
+			}
+		}
+	}
+
+	private void collectMissingKey(MLookup mlookup, Map<Object, String> fieldCache, Set<Object> missingKeys,
+			Object rawKey, boolean isNumberKey) {
+		if (rawKey == null)
+			return;
+		String strKey = rawKey.toString().trim();
+		if (strKey.isEmpty() || "-1".equals(strKey))
+			return;
+		Object lookupKey;
+		if (isNumberKey) {
+			if (rawKey instanceof Integer i) {
+				if (i.intValue() == -1)
+					return;
+				lookupKey = i;
+			} else {
+				try {
+					int parsed = Integer.parseInt(strKey);
+					if (parsed == -1)
+						return;
+					lookupKey = Integer.valueOf(parsed);
+				} catch (NumberFormatException e) {
+					return;
+				}
+			}
+		} else {
+			lookupKey = strKey;
+		}
+		if (fieldCache.containsKey(lookupKey) || fieldCache.containsKey(strKey))
+			return;
+		if (mlookup.getNoDirect(lookupKey) != null)
+			return;
+		missingKeys.add(lookupKey);
 	}
 
 	private boolean isRowLoaded(int rowIndex) {
@@ -432,23 +649,44 @@ public class RecordSummaryBuilder {
 			return new FilterResult(items, items.size(), false, false, loadedCount);
 		}
 
+		preloadDirectLookups(rowCount, loadedCount);
+
 		String needle = trimmed.toLowerCase(Locale.ROOT);
 		int matches = 0;
 		boolean truncated = false;
 		for (int i = 0; i < rowCount; i++) {
 			if (!isRowLoaded(i))
 				continue;
-			RecordSummary s = getSummary(i);
-			if (s != null && s.searchableText.contains(needle)) {
+			String searchableText = getSearchableText(i);
+			if (searchableText != null && searchableText.contains(needle)) {
 				matches++;
 				if (maxResults <= 0 || items.size() < maxResults) {
-					items.add(s);
+					RecordSummary full = getSummary(i);
+					if (full != null)
+						items.add(full);
 				} else {
 					truncated = true;
 					break;
 				}
 			}
 		}
-		return new FilterResult(items, matches, truncated, partialScan, loadedCount);
+		int totalMatches = truncated ? -1 : matches;
+		return new FilterResult(items, totalMatches, matches, truncated, partialScan, loadedCount);
+	}
+
+	private String getSearchableText(int rowIndex) {
+		String cachedText = searchTextCache.get(rowIndex);
+		if (cachedText != null)
+			return cachedText;
+		RecordSummary cachedSummary = cache.get(rowIndex);
+		if (cachedSummary != null) {
+			searchTextCache.put(rowIndex, cachedSummary.searchableText);
+			return cachedSummary.searchableText;
+		}
+		RecordSummary scanSummary = buildSummary(rowIndex, false);
+		if (scanSummary == null)
+			return null;
+		searchTextCache.put(rowIndex, scanSummary.searchableText);
+		return scanSummary.searchableText;
 	}
 }

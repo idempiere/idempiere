@@ -73,7 +73,7 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 	/**
 	 * generated serial id 
 	 */
-	private static final long serialVersionUID = 929253935475618911L;
+	private static final long serialVersionUID = -7841295036184729513L;
 	
 	private static final String BTNPREFIX = "Btn";
 	

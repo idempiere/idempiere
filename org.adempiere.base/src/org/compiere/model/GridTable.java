@@ -100,7 +100,7 @@ public class GridTable extends AbstractTableModel
 	/**
 	 * 
 	 */
-	private static final long serialVersionUID = 1852095729689900949L;
+	private static final long serialVersionUID = -3948172650412983741L;
 
 	protected static final String SORTED_DSE_EVENT = "Sorted";
 	

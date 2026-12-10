@@ -1180,6 +1180,12 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
     	final int selectedKeyId = gt.getKeyID(rowIndex);
     	final String selectedKeyUU = (selectedKeyId <= 0 && gt.getTableModel() != null)
     			? gt.getTableModel().getKeyUUID(rowIndex) : null;
+    	if (rowIndex < 0 || rowIndex >= gt.getRowCount()) {
+    		if (afterNavigate != null) {
+    			afterNavigate.onCallback(Boolean.FALSE);
+    		}
+    		return;
+    	}
     	final boolean wasNew = gt.isNew();
     	final int oldCurrentRow = gt.getCurrentRow();
     	final int oldRowCount = gt.getRowCount();
@@ -1213,6 +1219,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
     			if (gt.getKeyID(i) == selectedKeyId)
     				return i;
     		}
+    		return -1;
     	} else if (!Util.isEmpty(selectedKeyUU, true) && gt.getTableModel() != null) {
     		if (rowIndex >= 0 && rowIndex < rowCount && selectedKeyUU.equals(gt.getTableModel().getKeyUUID(rowIndex)))
     			return rowIndex;
@@ -1222,6 +1229,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
     			if (selectedKeyUU.equals(gt.getTableModel().getKeyUUID(i)))
     				return i;
     		}
+    		return -1;
     	}
 
     	int targetRow = rowIndex;

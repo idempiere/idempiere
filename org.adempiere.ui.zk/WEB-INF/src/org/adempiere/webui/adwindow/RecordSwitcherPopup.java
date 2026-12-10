@@ -38,6 +38,7 @@ import org.zkoss.zk.ui.Component;
 import org.zkoss.zk.ui.event.Events;
 import org.zkoss.zk.ui.event.InputEvent;
 import org.zkoss.zk.ui.event.KeyEvent;
+import org.zkoss.zk.ui.event.OpenEvent;
 import org.zkoss.zk.ui.util.Clients;
 import org.zkoss.zul.Div;
 import org.zkoss.zul.Popup;
@@ -64,11 +65,17 @@ public class RecordSwitcherPopup extends Popup {
 	private List<RecordSummary> renderedItems = new ArrayList<RecordSummary>();
 	private List<Div> renderedDivs = new ArrayList<Div>();
 	private int focusedIndex = -1;
+	private String lastRenderedQuery = "";
 
 	public RecordSwitcherPopup() {
 		setSclass("record-switcher-popup");
 		ZKUpdateUtil.setWidth(this, "340px");
 		initComponents();
+		addEventListener(Events.ON_OPEN, e -> {
+			if (e instanceof OpenEvent oe && !oe.isOpen()) {
+				clearAriaState();
+			}
+		});
 	}
 
 	private void initComponents() {
@@ -151,16 +158,22 @@ public class RecordSwitcherPopup extends Popup {
 		filterBox.focus();
 	}
 
-	@Override
-	public void close() {
+	private void clearAriaState() {
 		if (filterBox != null) {
 			filterBox.setClientAttribute("aria-expanded", "false");
 			filterBox.setClientAttribute("aria-activedescendant", null);
 		}
+	}
+
+	@Override
+	public void close() {
+		clearAriaState();
 		super.close();
 	}
 
 	private void renderFiltered(String query) {
+		String normalizedQuery = query != null ? query : "";
+		lastRenderedQuery = normalizedQuery;
 		body.getChildren().clear();
 		renderedItems.clear();
 		renderedDivs.clear();
@@ -169,7 +182,7 @@ public class RecordSwitcherPopup extends Popup {
 		if (summaryBuilder == null || gridTab == null)
 			return;
 
-		FilterResult result = summaryBuilder.filter(query, MAX_RESULTS);
+		FilterResult result = summaryBuilder.filter(normalizedQuery, MAX_RESULTS);
 		renderedItems.addAll(result.items);
 
 		if (renderedItems.isEmpty()) {
@@ -198,20 +211,20 @@ public class RecordSwitcherPopup extends Popup {
 	}
 
 	private void updateFooter(String query, FilterResult result) {
+		boolean isTextQuery = !Util.isEmpty(query, true);
 		String totalDisplay;
-		if (renderedItems.isEmpty()) {
-			totalDisplay = String.valueOf(gridTab.getRowCount());
-		} else if (result.truncated && !Util.isEmpty(query, true)) {
-			totalDisplay = renderedItems.size() + "+";
-		} else if (result.partialScan) {
-			totalDisplay = String.valueOf(gridTab.getRowCount());
-		} else {
+		if (result.totalMatches >= 0) {
 			totalDisplay = String.valueOf(result.totalMatches);
+		} else {
+			totalDisplay = renderedItems.size() + "+";
 		}
 
 		if (result.partialScan) {
+			String loadedDisplay = isTextQuery
+					? (result.loadedCount + "/" + gridTab.getRowCount())
+					: String.valueOf(result.loadedCount);
 			footerLabel.setValue(formatMessage("RecordSwitcherShowingLoaded",
-					"Showing {0} of {1} ({2} loaded)", renderedItems.size(), totalDisplay, result.loadedCount));
+					"Showing {0} of {1} ({2} loaded)", renderedItems.size(), totalDisplay, loadedDisplay));
 		} else {
 			footerLabel.setValue(formatMessage("RecordSwitcherShowing",
 					"Showing {0} of {1}", renderedItems.size(), totalDisplay));
@@ -288,12 +301,16 @@ public class RecordSwitcherPopup extends Popup {
 	}
 
 	private void selectFocusedOrJump() {
+		String currentQuery = filterBox.getValue() != null ? filterBox.getValue() : "";
 		if (summaryBuilder != null) {
-			int directRow = summaryBuilder.parseDirectRowJump(filterBox.getValue());
+			int directRow = summaryBuilder.parseDirectRowJump(currentQuery);
 			if (directRow >= 0) {
 				selectRow(directRow);
 				return;
 			}
+		}
+		if (!currentQuery.equals(lastRenderedQuery)) {
+			renderFiltered(currentQuery);
 		}
 		if (focusedIndex >= 0 && focusedIndex < renderedItems.size()) {
 			selectRow(renderedItems.get(focusedIndex).rowIndex);

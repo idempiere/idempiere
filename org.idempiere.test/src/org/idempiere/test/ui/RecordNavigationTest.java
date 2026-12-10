@@ -30,6 +30,7 @@ import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.CALLS_REAL_METHODS;
+import static org.mockito.Mockito.clearInvocations;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -56,8 +57,12 @@ import org.compiere.model.GridField;
 import org.compiere.model.GridTab;
 import org.compiere.model.GridTable;
 import org.compiere.model.Lookup;
+import org.compiere.model.MLookup;
+import org.compiere.model.MLookupInfo;
 import org.compiere.model.MTable;
 import org.compiere.util.DisplayType;
+import org.compiere.util.KeyNamePair;
+import org.compiere.util.NamePair;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 import org.mockito.MockedStatic;
@@ -107,7 +112,7 @@ public class RecordNavigationTest {
 		GridTab gridTab = mock(GridTab.class);
 		when(gridTab.getAD_Table_ID()).thenReturn(259);
 		when(gridTab.getAD_Tab_ID()).thenReturn(186);
-		when(gridTab.getRowCount()).thenReturn(3);
+		when(gridTab.getRowCount()).thenReturn(4);
 		when(gridTab.getCurrentRow()).thenReturn(0);
 
 		Lookup statusLookup = mock(Lookup.class);
@@ -145,6 +150,12 @@ public class RecordNavigationTest {
 		when(gridTab.getValue(2, "DocStatus")).thenReturn("CO");
 		when(gridTab.getValue(2, "IsActive")).thenReturn("Y");
 
+		when(gridTab.getValue(3, "DocumentNo")).thenReturn("SO-1004");
+		when(gridTab.getValue(3, "Description")).thenReturn("Delta Order");
+		when(gridTab.getValue(3, "SecretCode")).thenReturn("456");
+		when(gridTab.getValue(3, "DocStatus")).thenReturn("CO");
+		when(gridTab.getValue(3, "IsActive")).thenReturn("Y");
+
 		MTable mTable = mock(MTable.class);
 		when(mTable.getIdentifierColumns()).thenReturn(new String[] { "DocumentNo" });
 
@@ -175,12 +186,14 @@ public class RecordNavigationTest {
 			FilterResult acme = builder.filter("acme", 10);
 			assertEquals(2, acme.items.size());
 			assertEquals(2, acme.totalMatches);
+			assertEquals(2, acme.minMatches);
 			assertFalse(acme.truncated);
 
-			// Truncation at maxResults
+			// Truncation at maxResults (4 rows match "so-", cap=2 stops early with lower bound 3)
 			FilterResult capped = builder.filter("so-", 2);
 			assertEquals(2, capped.items.size());
-			assertEquals(3, capped.totalMatches);
+			assertEquals(-1, capped.totalMatches);
+			assertEquals(3, capped.minMatches);
 			assertTrue(capped.truncated);
 
 			// Direct #row jump
@@ -211,13 +224,15 @@ public class RecordNavigationTest {
 		when(singleRowTab.isSortTab()).thenReturn(false);
 		when(singleRowTab.getRowCount()).thenReturn(1);
 		breadCrumb.setStatusDB("1/1", null, singleRowTab);
+		verify(btnRecordSwitcher).setDisabled(true);
+		clearInvocations(btnRecordSwitcher);
 
 		GridTab sortTab = mock(GridTab.class);
 		when(sortTab.isSortTab()).thenReturn(true);
 		when(sortTab.getRowCount()).thenReturn(10);
 		breadCrumb.setStatusDB("1/10", null, sortTab);
-
-		verify(btnRecordSwitcher, times(2)).setDisabled(true);
+		verify(btnRecordSwitcher).setDisabled(true);
+		clearInvocations(btnRecordSwitcher);
 
 		GridTab multiRowTab = mock(GridTab.class);
 		when(multiRowTab.isSortTab()).thenReturn(false);
@@ -383,5 +398,187 @@ public class RecordNavigationTest {
 		InOrder uuOrder = inOrder(contentUU, gtUU);
 		uuOrder.verify(contentUU).saveAndNavigate(any(Callback.class));
 		uuOrder.verify(gtUU).navigate(1);
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	public void testOnRecordNavigateStopsOnLoadTimeoutAndDeletedRecord() {
+		// Case 1: Direct jump target fails to load (waitLoadingForRow shrinks rowCount below rowIndex)
+		AbstractADWindowContent contentTimeout = mock(AbstractADWindowContent.class, CALLS_REAL_METHODS);
+		int[] rowCount = new int[] { 1000 };
+		GridTab gtTimeout = mock(GridTab.class);
+		when(gtTimeout.getRowCount()).thenAnswer(inv -> rowCount[0]);
+		when(gtTimeout.getKeyID(999)).thenAnswer(inv -> {
+			rowCount[0] = 50; // simulate GridTable.waitLoadingForRow timeout
+			return -1;
+		});
+		Callback<Boolean> afterNav = mock(Callback.class);
+
+		contentTimeout.onRecordNavigate(gtTimeout, 999, afterNav);
+		verify(contentTimeout, never()).saveAndNavigate(any(Callback.class));
+		verify(gtTimeout, never()).navigate(anyInt());
+		verify(afterNav).onCallback(Boolean.FALSE);
+
+		// Case 2: Valid keyless row (no ID/UUID) still navigates via positional fallback
+		AbstractADWindowContent contentKeyless = mock(AbstractADWindowContent.class, CALLS_REAL_METHODS);
+		int[] keylessCount = new int[] { 4 };
+		GridTab gtKeyless = mock(GridTab.class);
+		when(gtKeyless.getRowCount()).thenAnswer(inv -> keylessCount[0]);
+		when(gtKeyless.getKeyID(anyInt())).thenReturn(-1);
+		when(gtKeyless.isNew()).thenReturn(true);
+		when(gtKeyless.getCurrentRow()).thenReturn(1);
+		doAnswer(inv -> {
+			keylessCount[0] = 3; // untouched new row discarded
+			Callback<Boolean> cb = inv.getArgument(0);
+			cb.onCallback(Boolean.TRUE);
+			return null;
+		}).when(contentKeyless).saveAndNavigate(any(Callback.class));
+
+		contentKeyless.onRecordNavigate(gtKeyless, 2, null);
+		verify(gtKeyless).navigate(1);
+
+		// Case 3: Captured key ID deleted during saveAndNavigate must not fall back to another row
+		AbstractADWindowContent contentDeleted = mock(AbstractADWindowContent.class, CALLS_REAL_METHODS);
+		List<Integer> idRows = new ArrayList<Integer>(Arrays.asList(100, -1, 200, 300));
+		GridTab gtDeleted = mock(GridTab.class);
+		when(gtDeleted.getRowCount()).thenAnswer(inv -> idRows.size());
+		when(gtDeleted.getKeyID(anyInt())).thenAnswer(inv -> {
+			int idx = inv.getArgument(0);
+			return (idx >= 0 && idx < idRows.size()) ? idRows.get(idx) : -1;
+		});
+		when(gtDeleted.isNew()).thenAnswer(inv -> idRows.contains(-1));
+		when(gtDeleted.getCurrentRow()).thenReturn(1);
+		doAnswer(inv -> {
+			idRows.clear();
+			idRows.addAll(Arrays.asList(100, 300)); // new row discarded AND 200 deleted externally
+			Callback<Boolean> cb = inv.getArgument(0);
+			cb.onCallback(Boolean.TRUE);
+			return null;
+		}).when(contentDeleted).saveAndNavigate(any(Callback.class));
+
+		contentDeleted.onRecordNavigate(gtDeleted, 2, null);
+		verify(gtDeleted, never()).navigate(anyInt());
+	}
+
+	@Test
+	public void testFilterBatchesDirectLookupAndSkipsSqlDisplayLogicDuringBroadScan() {
+		GridTab gridTab = mock(GridTab.class);
+		when(gridTab.getAD_Table_ID()).thenReturn(259);
+		when(gridTab.getAD_Tab_ID()).thenReturn(186);
+		when(gridTab.getRowCount()).thenReturn(3);
+		when(gridTab.getCurrentRow()).thenReturn(0);
+
+		MLookupInfo bpInfo = new MLookupInfo("SELECT C_BPartner_ID, Value, Name, IsActive FROM C_BPartner",
+				"C_BPartner", "C_BPartner_ID", 0, 0, null);
+		bpInfo.QueryDirect = "SELECT C_BPartner_ID, Value, Name, IsActive FROM C_BPartner WHERE C_BPartner_ID=?";
+
+		MLookup bpLookup = mock(MLookup.class);
+		when(bpLookup.getLookupInfo()).thenReturn(bpInfo);
+		when(bpLookup.getNoDirect(any())).thenReturn(null);
+		when(bpLookup.getDirect(any(Object[].class))).thenReturn(new NamePair[] {
+				new KeyNamePair(1001, "Acme Corp"),
+				new KeyNamePair(1002, "Beta LLC"),
+				new KeyNamePair(1003, "Gamma Inc")
+		});
+		when(bpLookup.getDisplay(1001)).thenReturn("Acme Corp");
+		when(bpLookup.getDisplay(1002)).thenReturn("Beta LLC");
+		when(bpLookup.getDisplay(1003)).thenReturn("Gamma Inc");
+
+		MLookup statusLookup = mock(MLookup.class);
+		when(statusLookup.getNoDirect("CO")).thenReturn(new KeyNamePair(1, "Completed"));
+		when(statusLookup.getDisplay("CO")).thenReturn("Completed");
+
+		GridField fDocNo = mockField(1, "DocumentNo", DisplayType.String, 10, true, false, null);
+		GridField fBP = mockField(2, "C_BPartner_ID", DisplayType.Search, 20, true, false, bpLookup);
+		GridField fSqlLogic = mockField(3, "DynamicNote", DisplayType.String, 25, true, false, null);
+		when(fSqlLogic.getDisplayLogic()).thenReturn("@SQL=SELECT 1 FROM Dual WHERE @C_Order_ID@>0");
+		GridField fStatus = mockField(4, "DocStatus", DisplayType.List, 30, true, false, statusLookup);
+
+		when(gridTab.getFields()).thenReturn(new GridField[] { fDocNo, fBP, fSqlLogic, fStatus });
+		when(gridTab.getField("DocumentNo")).thenReturn(fDocNo);
+		when(gridTab.getField("C_BPartner_ID")).thenReturn(fBP);
+		when(gridTab.getField("DynamicNote")).thenReturn(fSqlLogic);
+		when(gridTab.getField("DocStatus")).thenReturn(fStatus);
+
+		when(gridTab.getValue(0, "DocumentNo")).thenReturn("SO-1001");
+		when(gridTab.getValue(0, "C_BPartner_ID")).thenReturn(1001);
+		when(gridTab.getValue(0, "DynamicNote")).thenReturn("SQL-SECRET-0");
+		when(gridTab.getValue(0, "DocStatus")).thenReturn("CO");
+
+		when(gridTab.getValue(1, "DocumentNo")).thenReturn("SO-1002");
+		when(gridTab.getValue(1, "C_BPartner_ID")).thenReturn(1002);
+		when(gridTab.getValue(1, "DynamicNote")).thenReturn("SQL-SECRET-1");
+		when(gridTab.getValue(1, "DocStatus")).thenReturn("CO");
+
+		when(gridTab.getValue(2, "DocumentNo")).thenReturn("SO-1003");
+		when(gridTab.getValue(2, "C_BPartner_ID")).thenReturn(1003);
+		when(gridTab.getValue(2, "DynamicNote")).thenReturn("SQL-SECRET-2");
+		when(gridTab.getValue(2, "DocStatus")).thenReturn("CO");
+
+		MTable mTable = mock(MTable.class);
+		when(mTable.getIdentifierColumns()).thenReturn(new String[] { "DocumentNo" });
+
+		try (MockedStatic<MTable> tableMock = mockStatic(MTable.class);
+			 MockedStatic<MTabCustomization> custMock = mockStatic(MTabCustomization.class)) {
+			tableMock.when(() -> MTable.get(any(), eq(259))).thenReturn(mTable);
+			custMock.when(() -> MTabCustomization.get(any(), anyInt(), eq(186), isNull())).thenReturn(null);
+
+			RecordSummaryBuilder builder = new RecordSummaryBuilder(gridTab);
+
+			// Before any row is cached, searching @SQL= display-logic field text returns no match
+			assertEquals(0, builder.filter("SQL-SECRET-1", 10).items.size());
+
+			// Search by Search-lookup display text works for unpreviewed rows via one batched getDirect(Object[]) call
+			FilterResult matchedByPartner = builder.filter("Beta LLC", 10);
+			assertEquals(1, matchedByPartner.items.size());
+			assertEquals(1, matchedByPartner.items.get(0).rowIndex);
+			assertTrue(matchedByPartner.items.get(0).subtitle.contains("Beta LLC"));
+			assertTrue(matchedByPartner.items.get(0).subtitle.contains("SQL-SECRET-1"));
+			verify(bpLookup, times(1)).getDirect(any(Object[].class));
+			// Per-row getDisplay is only called for the matched row, never for non-matching rows
+			verify(bpLookup, times(1)).getDisplay(1002);
+			verify(bpLookup, never()).getDisplay(1001);
+			verify(bpLookup, never()).getDisplay(1003);
+
+			// Repeating @SQL= field search after row 1 is cached still returns 0 matches (independent of preview history)
+			assertEquals(0, builder.filter("SQL-SECRET-1", 10).items.size());
+			assertEquals(0, builder.filter("SQL-SECRET-2", 10).items.size());
+			verify(bpLookup, times(1)).getDirect(any(Object[].class));
+			// fSqlLogic.isDisplayedGrid was only called when building full summary for matched row 1
+			verify(fSqlLogic, times(1)).isDisplayedGrid(any(), eq(true));
+		}
+	}
+
+	@Test
+	public void testTruncatePreservesSurrogatePairs() {
+		GridTab gridTab = mock(GridTab.class);
+		when(gridTab.getAD_Table_ID()).thenReturn(259);
+		when(gridTab.getAD_Tab_ID()).thenReturn(186);
+		when(gridTab.getRowCount()).thenReturn(1);
+		when(gridTab.getCurrentRow()).thenReturn(0);
+
+		GridField fDocNo = mockField(1, "DocumentNo", DisplayType.String, 10, true, false, null);
+		when(gridTab.getFields()).thenReturn(new GridField[] { fDocNo });
+		when(gridTab.getField("DocumentNo")).thenReturn(fDocNo);
+
+		// 56 ASCII chars + supplementary emoji (2 UTF-16 code units at indices 56..57) + tail -> length > 60
+		String prefix56 = "a".repeat(56);
+		String withEmoji = prefix56 + "\uD83D\uDE00" + "trailing-text";
+		when(gridTab.getValue(0, "DocumentNo")).thenReturn(withEmoji);
+
+		MTable mTable = mock(MTable.class);
+		when(mTable.getIdentifierColumns()).thenReturn(new String[] { "DocumentNo" });
+
+		try (MockedStatic<MTable> tableMock = mockStatic(MTable.class);
+			 MockedStatic<MTabCustomization> custMock = mockStatic(MTabCustomization.class)) {
+			tableMock.when(() -> MTable.get(any(), eq(259))).thenReturn(mTable);
+			custMock.when(() -> MTabCustomization.get(any(), anyInt(), eq(186), isNull())).thenReturn(null);
+
+			RecordSummaryBuilder builder = new RecordSummaryBuilder(gridTab);
+			RecordSummary summary = builder.getSummary(0);
+			assertNotNull(summary);
+			assertEquals(prefix56 + "...", summary.title);
+			assertFalse(Character.isHighSurrogate(summary.title.charAt(summary.title.length() - 4)));
+		}
 	}
 }
