@@ -30,7 +30,14 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.nullable;
+import static org.mockito.ArgumentMatchers.startsWith;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
+import java.lang.reflect.Field;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -39,7 +46,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Properties;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 
+import org.adempiere.exceptions.DBException;
+import org.compiere.Adempiere;
 import org.compiere.db.AdempiereDatabase;
 import org.compiere.model.MClient;
 import org.compiere.model.MColumn;
@@ -56,6 +68,7 @@ import org.compiere.model.MViewComponent;
 import org.compiere.model.PO;
 import org.compiere.model.X_AD_TablePartition;
 import org.compiere.process.ProcessInfo;
+import org.compiere.util.CacheMgt;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Language;
@@ -69,6 +82,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 
 /**
  * Comprehensive JUnit 5 tests for {@link MTable}.
@@ -1046,5 +1061,96 @@ public class MTableTest extends AbstractTestCase {
 
 	    assertNull(table.getPO((String) null, trxName), "Null whereClause must return null");
 	    assertNull(table.getPO("", trxName), "Empty whereClause must return null");
+	}
+
+	/**
+	 * IDEMPIERE-7243: a table is cached with its columns, so a copy for another context reads no AD_Column rows
+	 */
+	@Test
+	public void testCachedTableCopyHasColumns() throws Exception {
+		CacheMgt.get().reset(MTable.Table_Name);
+		MTable cached = MTable.get(Env.getCtx(), testTableId);
+		Properties otherCtx = new Properties();
+		otherCtx.putAll(Env.getCtx());
+		MTable copy = MTable.get(otherCtx, testTableId);
+		assertNotSame(cached, copy, "Another context must get a copy");
+
+		Field columns = MTable.class.getDeclaredField("m_columns");
+		columns.setAccessible(true);
+		assertNotNull(columns.get(copy), "The copy must get its columns from the cache, not from AD_Column");
+		assertEquals(cached.getColumns(false).length, copy.getColumns(false).length);
+		assertNotNull(copy.getColumn("Description"));
+	}
+
+	/**
+	 * IDEMPIERE-7243: a changed column resets the cached table, so its copies see the change
+	 */
+	@Test
+	public void testColumnChangeResetsCachedTable() {
+		Properties otherCtx = new Properties();
+		otherCtx.putAll(Env.getCtx());
+		MColumn column = new MColumn(Env.getCtx(), MTable.get(Env.getCtx(), testTableId).getColumn("Description").getAD_Column_ID(), null);
+		String original = column.getDescription();
+		String marker = "IDEMPIERE-7243 " + System.currentTimeMillis();
+		MTable.get(otherCtx, testTableId).getColumns(false);	// cached with the original column
+
+		// run the scheduled cache reset in this thread instead of the server thread pool
+		ScheduledThreadPoolExecutor executor = mock(ScheduledThreadPoolExecutor.class);
+		when(executor.submit(any(Callable.class))).thenAnswer(invocation -> {
+			Object result = ((Callable<?>) invocation.getArgument(0)).call();
+			return CompletableFuture.completedFuture(result);
+		});
+		when(executor.submit(any(Runnable.class))).thenAnswer(invocation -> {
+			((Runnable) invocation.getArgument(0)).run();
+			return CompletableFuture.completedFuture(null);
+		});
+		try (MockedStatic<Adempiere> adempiere = mockStatic(Adempiere.class, Mockito.CALLS_REAL_METHODS)) {
+			adempiere.when(Adempiere::getThreadPoolExecutor).thenReturn(executor);
+			column.setDescription(marker);
+			column.saveEx();
+			assertEquals(marker, MTable.get(otherCtx, testTableId).getColumn("Description").getDescription(),
+					"A copy of the cached table must see the changed column");
+		} finally {
+			column.setDescription(original);
+			column.saveEx();
+		}
+	}
+
+	/**
+	 * IDEMPIERE-7243: a copy in a transaction reads its columns in that transaction, not from the cached table
+	 */
+	@Test
+	public void testCopyInTrxSeesUncommittedColumnChange() {
+		MTable.get(Env.getCtx(), testTableId).getColumns(false);	// cached with the committed columns
+		MColumn column = new MColumn(Env.getCtx(), MTable.get(Env.getCtx(), testTableId).getColumn("Description").getAD_Column_ID(), getTrxName());
+		String marker = "IDEMPIERE-7243 " + System.currentTimeMillis();
+		column.setDescription(marker);
+		column.saveEx();	// not committed, rolled back after the test
+
+		MTable copy = MTable.getCopy(Env.getCtx(), testTableId, getTrxName());
+		assertEquals(marker, copy.getColumn("Description").getDescription(),
+				"A copy in a transaction must see the transaction's own column change");
+		assertFalse(marker.equals(MTable.get(Env.getCtx(), testTableId).getColumn("Description").getDescription()),
+				"The cached table must not see the uncommitted column change");
+	}
+
+	/**
+	 * IDEMPIERE-7243: a table whose columns could not be read is not cached
+	 */
+	@Test
+	public void testFailedColumnReadIsNotCached() {
+		CacheMgt.get().reset(MTable.Table_Name);
+		try (MockedStatic<DB> db = mockStatic(DB.class, Mockito.CALLS_REAL_METHODS)) {
+			db.when(() -> DB.prepareStatement(startsWith("SELECT * FROM AD_Column WHERE AD_Table_ID=?"), nullable(String.class)))
+				.thenThrow(new DBException("IDEMPIERE-7243 test"));
+			MTable table = MTable.get(Env.getCtx(), testTableId);
+			assertNotNull(table);
+			assertEquals(0, table.getColumns(false).length, "The column read must fail in this test");
+		}
+
+		Properties otherCtx = new Properties();
+		otherCtx.putAll(Env.getCtx());
+		assertTrue(MTable.get(otherCtx, testTableId).getColumns(false).length > 0,
+				"A failed column read must not be cached");
 	}
 }

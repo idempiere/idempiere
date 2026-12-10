@@ -113,8 +113,11 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 		if (retValue.get_ID () == AD_Table_ID) 
 		{
 			if (retValue.getTableName() != null) {
-				s_cache.put (key, retValue, e -> new MTable(Env.getCtx(), e));
-				s_cacheByName.put (retValue.getTableName().toUpperCase(), retValue, e -> new MTable(Env.getCtx(), e));
+				MTable cached = withCommittedColumns(retValue);
+				if (cached != null) {
+					s_cache.put (key, cached, e -> new MTable(Env.getCtx(), e));
+					s_cacheByName.put (retValue.getTableName().toUpperCase(), cached, e -> new MTable(Env.getCtx(), e));
+				}
 			}
 			//maintain backward compatibility that MTable.get(0) should return a new instance of MTable
 			return retValue;
@@ -188,11 +191,31 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 		if (retValue != null)
 		{
 			Integer key = Integer.valueOf(retValue.getAD_Table_ID());
-			s_cache.put (key, retValue, e -> new MTable(Env.getCtx(), e));
-			s_cacheByName.put (tableName.toUpperCase(), retValue, e -> new MTable(Env.getCtx(), e));
+			MTable cached = withCommittedColumns(retValue);
+			if (cached != null)
+			{
+				s_cache.put (key, cached, e -> new MTable(Env.getCtx(), e));
+				s_cacheByName.put (tableName.toUpperCase(), cached, e -> new MTable(Env.getCtx(), e));
+			}
 		}
 		return retValue;
 	}	//	get
+
+	/**
+	 * Get the instance to put into the cache, with its columns loaded, so copies handed out by the cache get the
+	 * columns from memory. Columns are read outside the table's transaction, so uncommitted columns never reach the
+	 * shared cache; a table loaded in a transaction or another context is cached as a copy and keeps lazy loading.
+	 * @param table table just loaded
+	 * @return table itself or a copy, with columns loaded; null if the columns could not be read, so that a failed
+	 * read is not cached
+	 */
+	private static MTable withCommittedColumns(MTable table)
+	{
+		MTable cached = Util.isEmpty(table.get_TrxName(), true) && table.getCtx() == Env.getCtx()
+				? table : new MTable(Env.getCtx(), table, (String) null);
+		cached.getColumns(false);
+		return cached.m_columnsLoadFailed ? null : cached;
+	}
 
 	/**
 	 * 	Get Table Name
@@ -354,9 +377,13 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 		//-1 to avoid infinite loop
 		this(ctx, -1, trxName);
 		copyPO(copy);
-		this.m_columns = copy.m_columns != null ? Arrays.stream(copy.m_columns).map(e -> {return new MColumn(ctx, e, trxName);}).toArray(MColumn[]::new): null;
-		this.m_columnNameMap = copy.m_columnNameMap != null ? new ConcurrentHashMap<String, Integer>(copy.m_columnNameMap) : null;
-		this.m_columnIdMap = copy.m_columnIdMap != null ? new ConcurrentHashMap<Integer, Integer>(copy.m_columnIdMap) : null;
+		// a copy in a transaction reads its columns in that transaction, so it sees the transaction's own changes
+		if (Util.isEmpty(trxName, true))
+		{
+			this.m_columns = copy.m_columns != null ? Arrays.stream(copy.m_columns).map(e -> {return new MColumn(ctx, e, trxName);}).toArray(MColumn[]::new): null;
+			this.m_columnNameMap = copy.m_columnNameMap != null ? new ConcurrentHashMap<String, Integer>(copy.m_columnNameMap) : null;
+			this.m_columnIdMap = copy.m_columnIdMap != null ? new ConcurrentHashMap<Integer, Integer>(copy.m_columnIdMap) : null;
+		}
 		this.m_viewComponents = copy.m_viewComponents != null ? Arrays.stream(copy.m_viewComponents).map(e -> {return new MViewComponent(ctx, e, trxName);}).toArray(MViewComponent[]::new) : null;
 		if (Util.isEmpty(trxName, true))
 			this.hasCustomTree = copy.hasCustomTree;
@@ -370,6 +397,8 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 	private ConcurrentMap<String, Integer> m_columnNameMap;
 	/** ad_column_id to column index map **/
 	private ConcurrentMap<Integer, Integer> m_columnIdMap;
+	/** true when the last read of the columns failed */
+	private volatile boolean m_columnsLoadFailed = false;
 	/** View Components		*/
 	private MViewComponent[]	m_viewComponents = null;
 
@@ -384,6 +413,7 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 			return m_columns;
 		m_columnNameMap = new ConcurrentHashMap<String, Integer>();
 		m_columnIdMap = new ConcurrentHashMap<Integer, Integer>();
+		m_columnsLoadFailed = false;
 		String sql = "SELECT * FROM AD_Column WHERE AD_Table_ID=? AND IsActive='Y' ORDER BY ColumnName";
 		ArrayList<MColumn> list = new ArrayList<MColumn>();
 		PreparedStatement pstmt = null;
@@ -404,6 +434,7 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 		}
 		catch (Exception e)
 		{
+			m_columnsLoadFailed = true;
 			log.log(Level.SEVERE, sql, e);
 		}
 		finally
