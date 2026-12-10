@@ -51,15 +51,14 @@ import org.idempiere.expression.logic.LogicEvaluator;
  */
 public class MColumn extends X_AD_Column implements ImmutablePOSupport
 {
-
 	public static final String VIRTUAL_SEARCH_COLUMN_PREFIX = "@SQLFIND=";
 
 	public static final String VIRTUAL_UI_COLUMN_PREFIX = "@SQL=";
 
 	/**
-	 * 
+	 * generated serial id 
 	 */
-	private static final long serialVersionUID = 1735578337525257493L;
+	private static final long serialVersionUID = -528009647661217241L;
 
 	/**
 	 * 	Get MColumn from Cache (immutable)
@@ -292,21 +291,6 @@ public class MColumn extends X_AD_Column implements ImmutablePOSupport
 	}	//	isStandardColumn
 	
 	/**
-	 * 	Is Forbid Copy Column
-	 *	@return true if this column must not be copied, it must always be treated as not copy-able.<br/>
-	 *  - Reversal_ID, ReversalLine_ID
-	 */
-	public boolean isForbidCopyColumn()
-	{
-		String columnName = getColumnName();
-		if (columnName.equals("Reversal_ID")
-			|| columnName.equals("ReversalLine_ID") )
-			return true;
-		
-		return false;
-	}	//	isForbidCopyColumn
-	
-	/**
 	 * 	Is UUID Column
 	 *	@return true for UUID column
 	 */
@@ -508,7 +492,6 @@ public class MColumn extends X_AD_Column implements ImmutablePOSupport
 				|| isVirtualColumn()
 				|| isUUIDColumn()
 				|| isStandardColumn()
-				|| isForbidCopyColumn()
 			)
 				setIsAllowCopy(false);
 		}

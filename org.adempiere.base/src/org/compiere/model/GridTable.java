@@ -2109,7 +2109,6 @@ public class GridTable extends AbstractTableModel
 				else if (   field.isKey()		//	KeyColumn
 						  || (column != null && column.isUUIDColumn()) // IDEMPIERE-67
 						  || (column != null && column.isStandardColumn() && !column.getColumnName().equals("AD_Org_ID")) // AD_Org_ID can be copied
-						  || (column != null && column.isForbidCopyColumn())
 						  // Bug [ 1807947 ]
 						  || (hasDocTypeTargetField && field.getColumnName().equals("C_DocType_ID"))
 						  || ! field.isAllowCopy())

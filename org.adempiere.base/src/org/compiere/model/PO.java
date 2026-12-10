@@ -1695,7 +1695,6 @@ public abstract class PO
 					|| column.isKey()		//	KeyColumn
 					|| column.isUUIDColumn() // IDEMPIERE-67
 					|| column.isStandardColumn()
-					|| column.isForbidCopyColumn()
 					|| ! column.isAllowCopy())
 					continue;
 				for (int i2 = 0; i2 < to.m_oldValues.length; i2++)
@@ -1718,7 +1717,6 @@ public abstract class PO
 					|| column.isKey()		//	KeyColumn
 					|| column.isUUIDColumn()
 					|| column.isStandardColumn()
-					|| column.isForbidCopyColumn()
 					|| ! column.isAllowCopy())
 					continue;
 				to.m_newValues[i] = from.m_oldValues[i];
