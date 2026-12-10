@@ -346,7 +346,7 @@ public class AdempiereWebUI extends Window implements EventListener<Event>, IWeb
 		keyListener = new Keylistener();
 		keyListener.setPage(this.getPage());
 		// do not listen for Q because Alt+Q is used by Mac for other purposes
-		keyListener.setCtrlKeys("@a@c@d@e@f@g@h@l@m@n@o@p@r@s@t@w@x@z@#left@#right@#up@#down@#home@#end#enter^u@u@#pgdn@#pgup$#f2^#f2");
+		keyListener.setCtrlKeys("@a@c@d@e@f@g@h@j@l@m@n@o@p@r@s@t@w@x@z@#left@#right@#up@#down@#home@#end#enter^u@u@#pgdn@#pgup$#f2^#f2");
 		keyListener.setAutoBlur(false);
 		
 		//create IDesktop instance

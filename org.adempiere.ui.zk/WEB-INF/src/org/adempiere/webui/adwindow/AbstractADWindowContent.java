@@ -1169,6 +1169,68 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
     	saveAndNavigate(callback);
     }
 
+    /**
+     * Save pending changes if needed and navigate to target row index.
+     * @param gt target GridTab
+     * @param rowIndex 0-based target row index
+     * @param afterNavigate optional callback invoked after saveAndNavigate completes
+     */
+    public void onRecordNavigate(final GridTab gt, final int rowIndex, final Callback<Boolean> afterNavigate)
+    {
+    	final int selectedKeyId = gt.getKeyID(rowIndex);
+    	final String selectedKeyUU = (selectedKeyId <= 0 && gt.getTableModel() != null)
+    			? gt.getTableModel().getKeyUUID(rowIndex) : null;
+    	final boolean wasNew = gt.isNew();
+    	final int oldCurrentRow = gt.getCurrentRow();
+    	final int oldRowCount = gt.getRowCount();
+
+    	saveAndNavigate(result -> {
+    		if (result != null && result.booleanValue()) {
+    			int targetRow = resolveTargetRow(gt, rowIndex, selectedKeyId, selectedKeyUU, wasNew, oldCurrentRow, oldRowCount);
+    			if (targetRow >= 0) {
+    				gt.navigate(targetRow);
+    			}
+    		}
+    		if (afterNavigate != null) {
+    			afterNavigate.onCallback(result);
+    		}
+    	});
+    }
+
+    private int resolveTargetRow(GridTab gt, int rowIndex, int selectedKeyId, String selectedKeyUU,
+    		boolean wasNew, int oldCurrentRow, int oldRowCount)
+    {
+    	int rowCount = gt.getRowCount();
+    	if (rowCount <= 0)
+    		return -1;
+
+    	if (selectedKeyId > 0) {
+    		if (rowIndex >= 0 && rowIndex < rowCount && gt.getKeyID(rowIndex) == selectedKeyId)
+    			return rowIndex;
+    		if (rowIndex - 1 >= 0 && rowIndex - 1 < rowCount && gt.getKeyID(rowIndex - 1) == selectedKeyId)
+    			return rowIndex - 1;
+    		for (int i = 0; i < rowCount; i++) {
+    			if (gt.getKeyID(i) == selectedKeyId)
+    				return i;
+    		}
+    	} else if (!Util.isEmpty(selectedKeyUU, true) && gt.getTableModel() != null) {
+    		if (rowIndex >= 0 && rowIndex < rowCount && selectedKeyUU.equals(gt.getTableModel().getKeyUUID(rowIndex)))
+    			return rowIndex;
+    		if (rowIndex - 1 >= 0 && rowIndex - 1 < rowCount && selectedKeyUU.equals(gt.getTableModel().getKeyUUID(rowIndex - 1)))
+    			return rowIndex - 1;
+    		for (int i = 0; i < rowCount; i++) {
+    			if (selectedKeyUU.equals(gt.getTableModel().getKeyUUID(i)))
+    				return i;
+    		}
+    	}
+
+    	int targetRow = rowIndex;
+    	if (wasNew && oldCurrentRow >= 0 && rowIndex > oldCurrentRow && rowCount == oldRowCount - 1) {
+    		targetRow = rowIndex - 1;
+    	}
+    	return Math.max(0, Math.min(targetRow, rowCount - 1));
+    }
+
 	private Menupopup 	m_popup = null;
 	private Menuitem 	m_lock = null;
 	private Menuitem 	m_access = null;

@@ -81,7 +81,10 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 	private Hlayout layout;
 
 	/** record navigation buttons **/
-	private ToolBarButton btnFirst, btnPrevious, btnNext, btnLast, btnRecordInfo;
+	private ToolBarButton btnFirst, btnPrevious, btnNext, btnLast, btnRecordInfo, btnRecordSwitcher;
+
+	/** searchable record switcher popup **/
+	private RecordSwitcherPopup recordSwitcherPopup;
 	
 	/** Label:TabIndex. Link to other tabs at same level (i.e other child tabs of the same parent tab). **/
 	private LinkedHashMap<String, String> links;
@@ -146,6 +149,18 @@ public class BreadCrumb extends Div implements EventListener<Event> {
         btnRecordInfo.setSclass("breadcrumb-record-info link");
         btnRecordInfo.setId("recordInfo");
         toolbar.appendChild(btnRecordInfo);
+        btnRecordSwitcher = new ToolBarButton();
+        btnRecordSwitcher.setId("BtnRecordSwitcher");
+        btnRecordSwitcher.setIconSclass("z-icon-caret-down");
+        btnRecordSwitcher.setSclass("breadcrumb-toolbar-button breadcrumb-switcher-btn");
+        String switcherLabel = Msg.getMsg(Env.getCtx(), "JumpToRecord");
+        if (Util.isEmpty(switcherLabel, true) || "JumpToRecord".equals(switcherLabel))
+        	switcherLabel = "Jump to Record";
+        btnRecordSwitcher.setTooltiptext(Util.cleanAmp(switcherLabel) + "    Alt+J");
+        btnRecordSwitcher.setTabindex(0);
+        btnRecordSwitcher.setDisabled(true);
+        btnRecordSwitcher.addEventListener(Events.ON_CLICK, this);
+        toolbar.appendChild(btnRecordSwitcher);
         btnNext = createButton("Next", "Next", "Next");
         btnNext.setTooltiptext(btnNext.getTooltiptext()+"    Alt+Right");
         toolbar.appendChild(btnNext);
@@ -333,6 +348,8 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 				if (adwindow != null)
 					adwindow.getADWindowContent().focusToLastFocusEditor();
 			});
+		} else if (event.getTarget() == btnRecordSwitcher) {
+			openRecordSwitcher();
 		} else if (event.getTarget() == btnFirst) {
 			if (toolbarListener != null)
 				toolbarListener.onFirst();
@@ -378,6 +395,11 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 				} else if (keyEvent.getKeyCode() == KeyEvent.END) {
 					if (toolbarListener != null) {
 						toolbarListener.onLast();
+					}
+				} else if (!keyEvent.isCtrlKey() && !keyEvent.isShiftKey() && keyEvent.getKeyCode() == ADWindowToolbar.VK_J) {
+					if (toolbarContainer.isVisible() && btnRecordSwitcher != null && !btnRecordSwitcher.isDisabled()) {
+						keyEvent.stopPropagation();
+						openRecordSwitcher();
 					}
 				}
 			}
@@ -485,13 +507,32 @@ public class BreadCrumb extends Div implements EventListener<Event> {
         	enableLastNavigation(m_dse.getTotalRows() > m_dse.getCurrentRow()+1);
         }
         m_gridTab = gridTab;
+        if (btnRecordSwitcher != null) {
+        	boolean enableSwitcher = m_gridTab != null && !m_gridTab.isSortTab() && m_gridTab.getRowCount() > 1;
+        	btnRecordSwitcher.setDisabled(!enableSwitcher);
+        }
     }
+
+	/**
+	 * Open searchable record switcher popup anchored to breadcrumb
+	 */
+	public void openRecordSwitcher() {
+		if (m_gridTab == null || m_gridTab.isSortTab() || m_gridTab.getRowCount() <= 1 || windowContent == null)
+			return;
+		if (recordSwitcherPopup == null)
+			recordSwitcherPopup = new RecordSwitcherPopup();
+		recordSwitcherPopup.openFor(btnRecordSwitcher, m_gridTab,
+				rowIdx -> windowContent.onRecordNavigate(m_gridTab, rowIdx, null),
+				() -> windowContent.focusToLastFocusEditor());
+	}
         
 	@Override
 	public void onPageDetached(Page page) {
 		super.onPageDetached(page);
 		if (linkPopup != null)
 			linkPopup.detach();
+		if (recordSwitcherPopup != null)
+			recordSwitcherPopup.detach();
 		
 		try {
 			SessionManager.getSessionApplication().getKeylistener().removeEventListener(Events.ON_CTRL_KEY, this);
