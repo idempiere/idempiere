@@ -125,6 +125,7 @@ public class MCostElementTest extends AbstractTestCase {
 	public void testCommittedChangeResetsCache() {
 		MProduct product = new MProduct(Env.getCtx(), DictionaryIDs.M_Product.STANDARD.id, null);
 		assertTrue(contains(MCostElement.getCostingMethods(product), FIFO));
+		assertTrue(MCostElement.get(Env.getCtx(), FIFO).isActive());
 
 		Trx trx = Trx.get(Trx.createTrxName("MCostElementTest"), true);
 		try {
@@ -134,6 +135,9 @@ public class MCostElementTest extends AbstractTestCase {
 			trx.commit(true);
 			assertFalse(contains(MCostElement.getCostingMethods(product), FIFO),
 					"A committed change must be seen right after commit");
+			// the PO cache reset of the cost element cache runs later on a thread pool
+			assertFalse(MCostElement.get(Env.getCtx(), FIFO).isActive(),
+					"The cost element cache must be reset right after commit");
 		} catch (Exception e) {
 			throw new RuntimeException(e);
 		} finally {

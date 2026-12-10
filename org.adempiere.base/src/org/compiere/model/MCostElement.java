@@ -441,7 +441,7 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 		Trx trx = Util.isEmpty(trxName, true) ? null : Trx.get(trxName, false);
 		if (trx == null || !trx.isActive())
 		{
-			s_costingMethods.reset();
+			resetCaches();
 			return;
 		}
 		if (!s_changedInTrx.add(trxName))
@@ -449,7 +449,7 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 		trx.addTrxEventListener(new TrxEventListener() {
 			@Override
 			public void afterCommit(Trx trx, boolean success) {
-				s_costingMethods.reset();
+				resetCaches();
 				done(trx);
 			}
 			@Override
@@ -466,6 +466,17 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 			}
 		});
 	}	//	costingMethodsChanged
+
+	/**
+	 * 	Reset the costing methods cache and the cost element cache now. The PO cache reset of the cost element
+	 * 	cache runs later on a thread pool; getInTrx stops reading the changing transaction on commit and must not
+	 * 	find the element from before the change in the cache meanwhile.
+	 */
+	private static void resetCaches ()
+	{
+		s_cache.reset();
+		s_costingMethods.reset();
+	}	//	resetCaches
 
 	@Override
 	protected boolean beforeSave (boolean newRecord)
