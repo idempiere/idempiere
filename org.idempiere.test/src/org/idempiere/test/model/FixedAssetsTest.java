@@ -33,12 +33,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
 
 import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.util.ProcessUtil;
 import org.compiere.model.MAcctSchema;
+import org.compiere.model.MAcctSchemaGL;
 import org.compiere.model.MAsset;
 import org.compiere.model.MAssetAcct;
 import org.compiere.model.MAssetAddition;
@@ -46,10 +48,12 @@ import org.compiere.model.MAssetGroupAcct;
 import org.compiere.model.MDepreciationEntry;
 import org.compiere.model.MDepreciationExp;
 import org.compiere.model.MDepreciationWorkfile;
+import org.compiere.model.MFactAcct;
 import org.compiere.model.MProcess;
 import org.compiere.model.PO;
 import org.compiere.model.Query;
 import org.compiere.process.DocAction;
+import org.compiere.process.DocumentEngine;
 import org.compiere.process.ProcessInfo;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
@@ -248,6 +252,7 @@ public class FixedAssetsTest extends AbstractTestCase {
 		addition.setA_CapvsExp(MAssetAddition.A_CAPVSEXP_Capital);
 		addition.setAssetAmtEntered(new BigDecimal("120"));
 		addition.setAssetSourceAmt(addition.getAssetAmtEntered());
+		addition.set_Attribute(DocumentEngine.DOCUMENT_POST_IMMEDIATE_AFTER_COMPLETE, false);
 		// The original addition lookup and currency cache use a connection outside this test transaction.
 		try (MockedStatic<DB> db = Mockito.mockStatic(DB.class, invocation -> {
 			if ("getSQLValueEx".equals(invocation.getMethod().getName())
@@ -287,14 +292,7 @@ public class FixedAssetsTest extends AbstractTestCase {
 		MDepreciationEntry depreciation = createDepreciationEntry(secondary, expenseDate);
 		assertTrue(pending.load(trxName));
 		assertEquals(depreciation.get_ID(), pending.getA_Depreciation_Entry_ID());
-		AdempiereException completion = assertThrows(AdempiereException.class, depreciation::completeIt);
-		assertTrue(completion.getMessage().contains(Msg.getMsg(ctx, "NotActive")), completion.getMessage());
-		depreciation.load(trxName);
-		assertFalse(depreciation.isProcessed());
-		assertFalse(depreciation.isPosted());
-		assertEquals(0, DB.getSQLValueEx(trxName,
-				"SELECT COUNT(*) FROM Fact_Acct WHERE AD_Table_ID=? AND Record_ID=?",
-				MDepreciationEntry.Table_ID, depreciation.get_ID()));
+		assertDepreciationCompletionRejected(depreciation, "NotActive");
 		pending.load(trxName);
 		assertFalse(pending.isProcessed());
 		secondary.load(trxName);
@@ -313,22 +311,13 @@ public class FixedAssetsTest extends AbstractTestCase {
 		assertEquals(0, new BigDecimal("1320").compareTo(rebuilt.getA_Asset_Cost()));
 		assertNotEquals(0, pending.getExpense().compareTo(rebuilt.getExpense()));
 
-		assertEquals(DocAction.STATUS_Invalid, depreciation.completeIt(), "The same draft must not complete without lines");
-		assertEquals("@NoLines@", depreciation.getProcessMsg());
-		depreciation.load(trxName);
-		assertEquals(DocAction.STATUS_Drafted, depreciation.getDocStatus());
-		assertFalse(depreciation.isProcessed());
-		assertFalse(depreciation.isPosted());
-		assertEquals(0, DB.getSQLValueEx(trxName,
-				"SELECT COUNT(*) FROM Fact_Acct WHERE AD_Table_ID=? AND Record_ID=?",
-				MDepreciationEntry.Table_ID, depreciation.get_ID()));
+		assertDepreciationCompletionRejected(depreciation, "NoLines");
 		assertTrue(rebuilt.load(trxName));
 		assertFalse(rebuilt.isProcessed());
 		assertEquals(0, rebuilt.getA_Depreciation_Entry_ID());
 
 		MDepreciationEntry replacement = createDepreciationEntry(secondary, expenseDate);
-		assertEquals(DocAction.STATUS_Completed, replacement.completeIt());
-		assertTrue(replacement.isProcessed());
+		assertDepreciationCompletedAndPosted(replacement, schema, rebuilt.getExpense());
 		rebuilt.load(trxName);
 		assertEquals(replacement.get_ID(), rebuilt.getA_Depreciation_Entry_ID());
 		secondary.load(trxName);
@@ -351,10 +340,56 @@ public class FixedAssetsTest extends AbstractTestCase {
 		assertEquals(entry.get_ID(), expense.getA_Depreciation_Entry_ID());
 		expense.process();
 
-		assertEquals(DocAction.STATUS_Completed, entry.completeIt());
-		assertTrue(entry.isProcessed());
+		assertDepreciationCompletedAndPosted(entry, schema, expense.getExpense());
 		assertTrue(workfile.load(getTrxName()));
 		assertEquals(0, expense.getExpense().compareTo(workfile.getA_Accumulated_Depr()));
+	}
+
+	private void assertDepreciationCompletionRejected(MDepreciationEntry entry, String messageKey) {
+		ProcessInfo info = completeDepreciationEntry(entry);
+		assertTrue(info.isError(), info.getSummary());
+		assertTrue(Msg.parseTranslation(entry.getCtx(), info.getSummary()).contains(Msg.getMsg(entry.getCtx(), messageKey)), info.getSummary());
+		assertTrue(entry.load(getTrxName()));
+		assertNotEquals(DocAction.STATUS_Completed, entry.getDocStatus());
+		assertFalse(entry.isProcessed());
+		assertFalse(entry.isPosted());
+		assertTrue(getDepreciationFacts(entry).isEmpty());
+	}
+
+	private void assertDepreciationCompletedAndPosted(MDepreciationEntry entry, MAcctSchema schema, BigDecimal amount) {
+		ProcessInfo info;
+		// Register the temporary schema and use the source schema's GL settings for posting.
+		Properties ctx = entry.getCtx();
+		MAcctSchemaGL ledger = MAcctSchemaGL.get(ctx, DictionaryIDs.C_AcctSchema.DOLLAR.id);
+		try (MockedStatic<MAcctSchema> schemas = Mockito.mockStatic(MAcctSchema.class, Mockito.CALLS_REAL_METHODS);
+				MockedStatic<MAcctSchemaGL> ledgers = Mockito.mockStatic(MAcctSchemaGL.class, Mockito.CALLS_REAL_METHODS)) {
+			schemas.when(() -> MAcctSchema.getClientAcctSchema(ctx, entry.getAD_Client_ID()))
+					.thenReturn(new MAcctSchema[] {schema});
+			ledgers.when(() -> MAcctSchemaGL.get(ctx, schema.get_ID())).thenReturn(ledger);
+			info = completeDepreciationEntry(entry);
+		}
+		assertFalse(info.isError(), info.getSummary());
+		assertTrue(entry.load(getTrxName()));
+		assertEquals(DocAction.STATUS_Completed, entry.getDocStatus());
+		assertTrue(entry.isProcessed());
+		assertTrue(entry.isPosted());
+		List<MFactAcct> facts = getDepreciationFacts(entry);
+		assertEquals(2, facts.size());
+		assertTrue(facts.stream().allMatch(fact -> fact.getC_AcctSchema_ID() == schema.get_ID()
+				&& entry.getPostingType().equals(fact.getPostingType())));
+		assertEquals(0, amount.compareTo(facts.stream().map(MFactAcct::getAmtAcctDr).reduce(Env.ZERO, BigDecimal::add)));
+		assertEquals(0, amount.compareTo(facts.stream().map(MFactAcct::getAmtAcctCr).reduce(Env.ZERO, BigDecimal::add)));
+	}
+
+	private ProcessInfo completeDepreciationEntry(MDepreciationEntry entry) {
+		// Model each Complete action as a separate workflow within the rollback-only test.
+		getTrx().setLastWFSavepoint(null);
+		return MWorkflow.runDocumentActionWorkflow(entry, DocAction.ACTION_Complete);
+	}
+
+	private List<MFactAcct> getDepreciationFacts(MDepreciationEntry entry) {
+		return new Query(entry.getCtx(), MFactAcct.Table_Name, "AD_Table_ID=? AND Record_ID=?", getTrxName())
+				.setParameters(MDepreciationEntry.Table_ID, entry.get_ID()).list();
 	}
 
 	private MDepreciationEntry createDepreciationEntry(MDepreciationWorkfile workfile, Timestamp date) {
