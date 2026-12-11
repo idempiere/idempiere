@@ -574,7 +574,13 @@
             rtags: reqInf.rtags, forceAjax: reqInf.forceAjax
           });
           if (exceedsMaxPayload(ajaxMsg, dt._serverpush.maxPayloadSize) || !dt._serverpush.socket.sendAjaxRequest(reqInf, ajaxMsg)) {
-            // Re-queue events and fall back to HTTP AJAX when payload is too large or WS send fails.
+            if (typeof zAu.ajaxReqResend === 'function') {
+              // Send the already-prepared batch over HTTP without firing zWatch 'onSend' a second time.
+              reqInf.forceAjax = true;
+              zAu.ajaxReqResend(reqInf, 0);
+              return true;
+            }
+            // Fallback when ajaxReqResend is unavailable: re-queue events and delegate to originalSendNow.
             for (let k = shifted.length - 1; k >= 0; --k)
               es.unshift(shifted[k]);
             return originalSendNow(dt);

@@ -435,6 +435,145 @@ public class ServerPushEndPointTest {
 	}
 
 	@Test
+	void endpointConfiguratorAcceptsDesktopRecordedPublicOriginBehindReverseProxy() {
+		EndpointConfigurator configurator = new EndpointConfigurator();
+		HttpSession httpSession = mock(HttpSession.class);
+		ServletContext servletContext = mock(ServletContext.class);
+		when(httpSession.getServletContext()).thenReturn(servletContext);
+		when(httpSession.getAttribute("ws-public-origin.dt1"))
+				.thenReturn("https://test-feature.idempiere.org:3243");
+
+		// Reverse proxy forwarded Host/X-Forwarded-Proto on /webui (recorded on desktop)
+		// but omitted them on /webui/serverpush (so Jetty sees ws://localhost:8080).
+		ServerEndpointConfig secMatchingDesktopOrigin = mock(ServerEndpointConfig.class);
+		Map<String, Object> matchingProps = new HashMap<>();
+		when(secMatchingDesktopOrigin.getUserProperties()).thenReturn(matchingProps);
+		HandshakeRequest matchingReq = mock(HandshakeRequest.class);
+		when(matchingReq.getHttpSession()).thenReturn(httpSession);
+		when(matchingReq.getRequestURI()).thenReturn(URI.create("ws://localhost:8080/webui/serverpush/dt1"));
+		when(matchingReq.getHeaders()).thenReturn(Map.of(
+				"Origin", List.of("https://test-feature.idempiere.org:3243"),
+				"Host", List.of("localhost:8080")));
+		configurator.modifyHandshake(secMatchingDesktopOrigin, matchingReq, mock(HandshakeResponse.class));
+		assertEquals(Boolean.TRUE, matchingProps.get("ws-origin-valid"));
+
+		// Cross-site Origin must still be rejected even when desktop public origin is recorded
+		ServerEndpointConfig secCrossSite = mock(ServerEndpointConfig.class);
+		Map<String, Object> crossSiteProps = new HashMap<>();
+		when(secCrossSite.getUserProperties()).thenReturn(crossSiteProps);
+		HandshakeRequest crossSiteReq = mock(HandshakeRequest.class);
+		when(crossSiteReq.getHttpSession()).thenReturn(httpSession);
+		when(crossSiteReq.getRequestURI()).thenReturn(URI.create("ws://localhost:8080/webui/serverpush/dt1"));
+		when(crossSiteReq.getHeaders()).thenReturn(Map.of(
+				"Origin", List.of("https://evil.example.net"),
+				"Host", List.of("localhost:8080")));
+		configurator.modifyHandshake(secCrossSite, crossSiteReq, mock(HandshakeResponse.class));
+		assertEquals(Boolean.FALSE, crossSiteProps.get("ws-origin-valid"));
+
+		// Wrong port against desktop public origin must be rejected
+		ServerEndpointConfig secWrongPort = mock(ServerEndpointConfig.class);
+		Map<String, Object> wrongPortProps = new HashMap<>();
+		when(secWrongPort.getUserProperties()).thenReturn(wrongPortProps);
+		HandshakeRequest wrongPortReq = mock(HandshakeRequest.class);
+		when(wrongPortReq.getHttpSession()).thenReturn(httpSession);
+		when(wrongPortReq.getRequestURI()).thenReturn(URI.create("ws://localhost:8080/webui/serverpush/dt1"));
+		when(wrongPortReq.getHeaders()).thenReturn(Map.of(
+				"Origin", List.of("https://test-feature.idempiere.org:8443"),
+				"Host", List.of("localhost:8080")));
+		configurator.modifyHandshake(secWrongPort, wrongPortReq, mock(HandshakeResponse.class));
+		assertEquals(Boolean.FALSE, wrongPortProps.get("ws-origin-valid"));
+
+		// Wrong scheme against desktop public origin must be rejected
+		ServerEndpointConfig secWrongScheme = mock(ServerEndpointConfig.class);
+		Map<String, Object> wrongSchemeProps = new HashMap<>();
+		when(secWrongScheme.getUserProperties()).thenReturn(wrongSchemeProps);
+		HandshakeRequest wrongSchemeReq = mock(HandshakeRequest.class);
+		when(wrongSchemeReq.getHttpSession()).thenReturn(httpSession);
+		when(wrongSchemeReq.getRequestURI()).thenReturn(URI.create("ws://localhost:8080/webui/serverpush/dt1"));
+		when(wrongSchemeReq.getHeaders()).thenReturn(Map.of(
+				"Origin", List.of("http://test-feature.idempiere.org:3243"),
+				"Host", List.of("localhost:8080")));
+		configurator.modifyHandshake(secWrongScheme, wrongSchemeReq, mock(HandshakeResponse.class));
+		assertEquals(Boolean.FALSE, wrongSchemeProps.get("ws-origin-valid"));
+
+		// Different desktop id must not reuse dt1's recorded public origin
+		ServerEndpointConfig secOtherDesktop = mock(ServerEndpointConfig.class);
+		Map<String, Object> otherDesktopProps = new HashMap<>();
+		when(secOtherDesktop.getUserProperties()).thenReturn(otherDesktopProps);
+		HandshakeRequest otherDesktopReq = mock(HandshakeRequest.class);
+		when(otherDesktopReq.getHttpSession()).thenReturn(httpSession);
+		when(otherDesktopReq.getRequestURI()).thenReturn(URI.create("ws://localhost:8080/webui/serverpush/dt2"));
+		when(otherDesktopReq.getHeaders()).thenReturn(Map.of(
+				"Origin", List.of("https://test-feature.idempiere.org:3243"),
+				"Host", List.of("localhost:8080")));
+		configurator.modifyHandshake(secOtherDesktop, otherDesktopReq, mock(HandshakeResponse.class));
+		assertEquals(Boolean.FALSE, otherDesktopProps.get("ws-origin-valid"));
+	}
+
+	@Test
+	void startRecordsAndStopRemovesDesktopPublicOrigin() {
+		String dtid = "dt-public-origin-lifecycle";
+		Map<String, Object> sessionAttrs = new HashMap<>();
+
+		org.zkoss.zk.ui.Session zkSession = mock(org.zkoss.zk.ui.Session.class);
+		org.mockito.Mockito.doAnswer(inv -> {
+			sessionAttrs.put(inv.getArgument(0), inv.getArgument(1));
+			return null;
+		}).when(zkSession).setAttribute(any(), any());
+		when(zkSession.getAttribute(any())).thenAnswer(inv -> sessionAttrs.get(inv.getArgument(0)));
+		when(zkSession.removeAttribute(any())).thenAnswer(inv -> sessionAttrs.remove(inv.getArgument(0)));
+
+		HttpSession httpSession = mock(HttpSession.class);
+		ServletContext servletContext = mock(ServletContext.class);
+		when(httpSession.getServletContext()).thenReturn(servletContext);
+		when(httpSession.getAttribute(any())).thenAnswer(inv -> sessionAttrs.get(inv.getArgument(0)));
+
+		org.zkoss.zk.ui.Desktop desktop = mock(org.zkoss.zk.ui.Desktop.class);
+		when(desktop.getId()).thenReturn(dtid);
+		when(desktop.getSession()).thenReturn(zkSession);
+
+		javax.servlet.http.HttpServletRequest httpRequest = mock(javax.servlet.http.HttpServletRequest.class);
+		when(httpRequest.getRemoteAddr()).thenReturn("203.0.113.10");
+		when(httpRequest.getLocalAddr()).thenReturn("127.0.0.1");
+		when(httpRequest.getLocalPort()).thenReturn(8080);
+		when(httpRequest.getScheme()).thenReturn("https");
+		when(httpRequest.getServerName()).thenReturn("test-feature.idempiere.org");
+		when(httpRequest.getServerPort()).thenReturn(3243);
+
+		org.zkoss.zk.ui.Execution mockExec = mock(org.zkoss.zk.ui.Execution.class);
+		when(mockExec.getNativeRequest()).thenReturn(httpRequest);
+
+		WebSocketServerPush spush = new WebSocketServerPush();
+		try {
+			try (org.mockito.MockedStatic<org.zkoss.zk.ui.Executions> executions =
+					org.mockito.Mockito.mockStatic(org.zkoss.zk.ui.Executions.class)) {
+				executions.when(org.zkoss.zk.ui.Executions::getCurrent).thenReturn(mockExec);
+				spush.start(desktop);
+			}
+
+			assertEquals("https://test-feature.idempiere.org:3243", sessionAttrs.get("ws-public-origin." + dtid));
+
+			EndpointConfigurator configurator = new EndpointConfigurator();
+			ServerEndpointConfig sec = mock(ServerEndpointConfig.class);
+			Map<String, Object> props = new HashMap<>();
+			when(sec.getUserProperties()).thenReturn(props);
+			HandshakeRequest req = mock(HandshakeRequest.class);
+			when(req.getHttpSession()).thenReturn(httpSession);
+			when(req.getRequestURI()).thenReturn(URI.create("ws://localhost:8080/webui/serverpush/" + dtid));
+			when(req.getHeaders()).thenReturn(Map.of(
+					"Origin", List.of("https://test-feature.idempiere.org:3243"),
+					"Host", List.of("localhost:8080")));
+			configurator.modifyHandshake(sec, req, mock(HandshakeResponse.class));
+			assertEquals(Boolean.TRUE, props.get("ws-origin-valid"));
+		} finally {
+			spush.stop();
+		}
+
+		assertNull(sessionAttrs.get("ws-public-origin." + dtid),
+				"stop() must clean up the desktop public origin attribute");
+	}
+
+	@Test
 	void staleOnCloseDoesNotUnregisterNewerEndpoint() throws Exception {
 		String dtid = "dt-reconnect-race";
 		ServerPushEndPoint oldEndpoint = new ServerPushEndPoint();
@@ -515,7 +654,7 @@ public class ServerPushEndPointTest {
 						if (reqNum == 0) {
 							httpResp.append("Set-Cookie: secret_tok=abc123; Path=/webui; HttpOnly; Secure; Max-Age=3600\r\n")
 									.append("Set-Cookie: existing_tok=v2; Path=/webui; Max-Age=3600\r\n")
-									.append("Set-Cookie: old_cookie=; Path=/webui; Max-Age=0\r\n");
+									.append("SET-COOKIE: old_cookie=; Path=/webui; Max-Age=0\r\n");
 						}
 						httpResp.append("Content-Length: ").append(responseBody.getBytes(StandardCharsets.UTF_8).length).append("\r\n")
 								.append("Connection: close\r\n\r\n")
@@ -640,12 +779,42 @@ public class ServerPushEndPointTest {
 
 				@SuppressWarnings("unchecked")
 				Map<String, String> respHeaders = (Map<String, String>) jsonResponse.get("headers");
-				assertFalse(respHeaders.containsKey("Set-Cookie"), "Set-Cookie must not be exposed to browser JS");
-				assertFalse(respHeaders.containsKey("set-cookie"), "set-cookie must not be exposed to browser JS");
+				assertTrue(respHeaders.keySet().stream().noneMatch(k -> "set-cookie".equalsIgnoreCase(k)),
+						"Set-Cookie must not be exposed to browser JS regardless of header casing: " + respHeaders.keySet());
 
 				Object storedCookies = sessionAttrs.get("websocket.event.cookie.store");
 				assertTrue(storedCookies instanceof List<?> list && list.size() == 3,
 						"All Set-Cookie updates (including Max-Age=0 deletion) should be queued for browser sync");
+
+				// Flush queued cookies to a browser HTTP response and verify old_cookie deletion emits Max-Age=0.
+				org.zkoss.zk.ui.Session flushZkSession = mock(org.zkoss.zk.ui.Session.class);
+				when(flushZkSession.removeAttribute("websocket.event.cookie.store"))
+						.thenAnswer(inv -> sessionAttrs.remove("websocket.event.cookie.store"));
+				org.zkoss.zk.ui.Desktop flushDesktop = mock(org.zkoss.zk.ui.Desktop.class);
+				when(flushDesktop.getSession()).thenReturn(flushZkSession);
+				javax.servlet.http.HttpServletRequest browserReq = mock(javax.servlet.http.HttpServletRequest.class);
+				when(browserReq.isSecure()).thenReturn(true);
+				javax.servlet.http.HttpServletResponse browserResp = mock(javax.servlet.http.HttpServletResponse.class);
+				org.zkoss.zk.ui.Execution flushExec = mock(org.zkoss.zk.ui.Execution.class);
+				when(flushExec.getNativeRequest()).thenReturn(browserReq);
+				when(flushExec.getNativeResponse()).thenReturn(browserResp);
+
+				java.lang.reflect.Method flushMethod = WebSocketServerPush.class.getDeclaredMethod(
+						"flushPendingBrowserCookies", org.zkoss.zk.ui.Desktop.class, org.zkoss.zk.ui.Execution.class);
+				flushMethod.setAccessible(true);
+				flushMethod.invoke(null, flushDesktop, flushExec);
+
+				ArgumentCaptor<javax.servlet.http.Cookie> flushedCookies = ArgumentCaptor.forClass(javax.servlet.http.Cookie.class);
+				verify(browserResp, org.mockito.Mockito.times(3)).addCookie(flushedCookies.capture());
+				Map<String, javax.servlet.http.Cookie> flushedByName = new HashMap<>();
+				for (javax.servlet.http.Cookie c : flushedCookies.getAllValues()) {
+					flushedByName.put(c.getName(), c);
+				}
+				assertEquals("abc123", flushedByName.get("secret_tok").getValue());
+				assertEquals("v2", flushedByName.get("existing_tok").getValue());
+				assertNotNull(flushedByName.get("old_cookie"), "Deleted old_cookie must be flushed to browser");
+				assertEquals(0, flushedByName.get("old_cookie").getMaxAge(),
+						"Deleted old_cookie must flush with Max-Age=0");
 			} finally {
 				WebSocketServerPush.unregisterEndPoint(dtid);
 			}
@@ -875,8 +1044,14 @@ public class ServerPushEndPointTest {
 				JSONObject jsonResponse = (JSONObject) new JSONParser().parse(sentPayload.get());
 				assertEquals(200, jsonResponse.get("status"));
 				assertEquals("77", jsonResponse.get("sid"));
-				assertTrue(String.valueOf(jsonResponse.get("responseText")).contains("index.zul"),
-						"Expected redirect to index.zul in responseText, got: " + jsonResponse.get("responseText"));
+				JSONObject auBody = (JSONObject) new JSONParser().parse(String.valueOf(jsonResponse.get("responseText")));
+				List<?> rs = (List<?>) auBody.get("rs");
+				assertNotNull(rs, "Expected rs command list in logout responseText");
+				assertEquals(1, rs.size(), "Expected single redirect command in rs");
+				List<?> redirectCmd = (List<?>) rs.get(0);
+				assertEquals("redirect", redirectCmd.get(0), "Expected redirect command in rs");
+				List<?> redirectArgs = (List<?>) redirectCmd.get(1);
+				assertEquals("index.zul", redirectArgs.get(0), "Expected redirect target index.zul");
 			} finally {
 				WebSocketServerPush.unregisterEndPoint(dtid);
 			}
@@ -913,6 +1088,7 @@ public class ServerPushEndPointTest {
 				while (!serverSocket.isClosed() && releaseServer.getCount() > 0) {
 					try {
 						Socket client = serverSocket.accept();
+						requestCount.incrementAndGet();
 						acceptedSockets.add(client);
 						Thread handler = new Thread(() -> {
 							try (Socket s = client) {
@@ -920,7 +1096,6 @@ public class ServerPushEndPointTest {
 										new InputStreamReader(s.getInputStream(), StandardCharsets.UTF_8));
 								String reqLine = reader.readLine();
 								if (reqLine != null) {
-									requestCount.incrementAndGet();
 									int contentLength = 0;
 									String line;
 									while ((line = reader.readLine()) != null && !line.isEmpty()) {
@@ -1472,6 +1647,84 @@ public class ServerPushEndPointTest {
 				piggyback.join(2000);
 			}
 		}
+
+		// Part 3: Lock wait (~110ms) + handoff grant delay (~110ms) each fit within 180ms individually,
+		// but exceed the shared 180ms deadline combined; late grant must be rejected rather than accepted.
+		org.zkoss.zk.ui.Desktop desktop3 = mock(org.zkoss.zk.ui.Desktop.class,
+				org.mockito.Mockito.withSettings().extraInterfaces(org.zkoss.zk.ui.sys.DesktopCtrl.class));
+		when(desktop3.getId()).thenReturn("dt-activate-shared-deadline-exceeded");
+		when(desktop3.isAlive()).thenReturn(true);
+		when(desktop3.getSession()).thenReturn(null);
+
+		org.zkoss.zk.ui.Execution mockExec3 = mock(org.zkoss.zk.ui.Execution.class,
+				org.mockito.Mockito.withSettings().extraInterfaces(org.zkoss.zk.ui.sys.ExecutionCtrl.class));
+		when(mockExec3.getDesktop()).thenReturn(desktop3);
+
+		CountDownLatch sharedHandoffScheduled = new CountDownLatch(1);
+		CountDownLatch lateGrantCallbackDone = new CountDownLatch(1);
+		org.mockito.Mockito.doAnswer(inv -> {
+			org.zkoss.zk.ui.event.EventListener<org.zkoss.zk.ui.event.Event> listener = inv.getArgument(0);
+			org.zkoss.zk.ui.event.Event evt = inv.getArgument(1);
+			sharedHandoffScheduled.countDown();
+			Thread latePiggyback = new Thread(() -> {
+				org.zkoss.zk.ui.sys.ExecutionsCtrl.setCurrent(mockExec3);
+				try {
+					// Delay past the original 180ms shared deadline (~220ms total) but well before a reset 180ms handoff timeout (~290ms).
+					Thread.sleep(110);
+					listener.onEvent(evt);
+				} catch (Exception ignored) {
+				} finally {
+					org.zkoss.zk.ui.sys.ExecutionsCtrl.setCurrent(null);
+					lateGrantCallbackDone.countDown();
+				}
+			}, "ws-test-activate-late-piggyback");
+			latePiggyback.setDaemon(true);
+			latePiggyback.start();
+			return null;
+		}).when((org.zkoss.zk.ui.sys.DesktopCtrl) desktop3).scheduleServerPush(any(), any());
+
+		WebSocketServerPush spush3 = new WebSocketServerPush();
+		@SuppressWarnings("unchecked")
+		java.util.concurrent.atomic.AtomicReference<org.zkoss.zk.ui.Desktop> dtRef3 =
+				(java.util.concurrent.atomic.AtomicReference<org.zkoss.zk.ui.Desktop>) desktopField.get(spush3);
+		dtRef3.set(desktop3);
+
+		java.util.concurrent.locks.ReentrantLock activateLock3 =
+				(java.util.concurrent.locks.ReentrantLock) lockField.get(spush3);
+		CountDownLatch lock3Held = new CountDownLatch(1);
+		Thread sharedHolder = new Thread(() -> {
+			activateLock3.lock();
+			try {
+				lock3Held.countDown();
+				long waitDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+				while (!activateLock3.hasQueuedThreads() && System.nanoTime() < waitDeadline) {
+					Thread.sleep(5);
+				}
+				Thread.sleep(110);
+			} catch (InterruptedException e) {
+				Thread.currentThread().interrupt();
+			} finally {
+				activateLock3.unlock();
+			}
+		}, "ws-test-activate-shared-holder");
+		sharedHolder.setDaemon(true);
+		sharedHolder.start();
+
+		try {
+			assertTrue(lock3Held.await(2, TimeUnit.SECONDS));
+			boolean activated = spush3.activate(180L);
+
+			assertFalse(activated, "Late grant after shared 180ms deadline must be rejected (not accepted via a reset timeout)");
+			assertTrue(sharedHandoffScheduled.await(1, TimeUnit.SECONDS),
+					"Worker must acquire lock and enter handoff phase before timing out");
+			assertFalse(spush3.isActive(), "Timed-out activation must not leave server push active");
+			assertTrue(lateGrantCallbackDone.await(2, TimeUnit.SECONDS),
+					"Late grant callback must exit cleanly without blocking");
+			verify((org.zkoss.zk.ui.sys.ExecutionCtrl) mockExec3, never()).onActivate();
+		} finally {
+			spush3.stop();
+			sharedHolder.join(2000);
+		}
 	}
 
 	@Test
@@ -2002,8 +2255,6 @@ public class ServerPushEndPointTest {
 			CountDownLatch stopCompleted = new CountDownLatch(1);
 			org.zkoss.zk.ui.Execution mockExec1 = mock(org.zkoss.zk.ui.Execution.class,
 					org.mockito.Mockito.withSettings().extraInterfaces(org.zkoss.zk.ui.sys.ExecutionCtrl.class));
-			Field cancelledField = info1.getClass().getDeclaredField("cancelled");
-			cancelledField.setAccessible(true);
 
 			CountDownLatch callback1Done = new CountDownLatch(1);
 			Thread piggyback1 = new Thread(() -> {
@@ -2029,15 +2280,13 @@ public class ServerPushEndPointTest {
 					}, "ws-test-post-grant-stopper");
 					stopper.setDaemon(true);
 					stopper.start();
-					// Wait briefly until stopper has cleared desktop and is waiting on synchronized(info1),
-					// guaranteeing stopper sets info1.cancelled = true before worker1 re-enters synchronized(info1).
+					// Wait until stopper has cleared desktop and is blocked on synchronized(info1)
+					// (or has completed), letting stop() itself cancel the handoff.
 					long waitUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
-					while (dtRef1.get() != null && System.nanoTime() < waitUntil) {
+					while ((dtRef1.get() != null || stopper.getState() == Thread.State.RUNNABLE)
+							&& System.nanoTime() < waitUntil) {
 						Thread.yield();
 					}
-					// Also set cancelled directly on info1 in case stopper wakes after worker1 re-acquires info1,
-					// deterministically reproducing the post-grant stop() cancellation state.
-					cancelledField.setBoolean(info1, true);
 				}
 				return desktop1;
 			});
@@ -2343,11 +2592,13 @@ public class ServerPushEndPointTest {
 				EndpointConfig config = mock(EndpointConfig.class);
 				when(config.getUserProperties()).thenReturn(userProps);
 
+				AtomicReference<String> sentPayload = new AtomicReference<>();
 				RemoteEndpoint.Basic basic1 = mock(RemoteEndpoint.Basic.class);
 				org.mockito.Mockito.doAnswer(inv -> {
 					if (oldSessionClosed.getCount() == 0) {
 						closedBeforeResponse.set(Boolean.TRUE);
 					}
+					sentPayload.set(inv.getArgument(0));
 					responseDelivered.countDown();
 					return null;
 				}).when(basic1).sendText(any());
@@ -2381,6 +2632,12 @@ public class ServerPushEndPointTest {
 				assertTrue(oldSessionClosed.await(3, TimeUnit.SECONDS), "Superseded endpoint must close once AU finishes");
 				assertFalse(closedBeforeResponse.get(), "Superseded endpoint must not close before delivering response");
 				assertSame(ep2, WebSocketServerPush.getEndPoint(dtid), "Closing superseded ep1 must keep ep2 registered");
+
+				assertNotNull(sentPayload.get(), "Superseded endpoint must send AU response payload");
+				JSONObject jsonResponse = (JSONObject) new JSONParser().parse(sentPayload.get());
+				assertEquals(200, jsonResponse.get("status"));
+				assertEquals("55", jsonResponse.get("sid"));
+				assertEquals("{\"rs\":[],\"rid\":1}", jsonResponse.get("responseText"));
 			} finally {
 				releaseServer.countDown();
 				spush.stop();
@@ -2470,6 +2727,210 @@ public class ServerPushEndPointTest {
 			assertTrue(script.contains("org.idempiere.websocket.startServerPush(\"" + dtid + "\", " + expectedMaxSize + ");"),
 					"Start script must pass endpoint MAX_TEXT_MESSAGE_SIZE to browser, got: " + script);
 		} finally {
+			spush.stop();
+		}
+	}
+
+	@Test
+	void activateWithNonPositiveTimeoutWaitsUnboundedUntilCancelledOrInterrupted() throws Exception {
+		// 1. timeout == 0 waits unbounded in WAITING (not TIMED_WAITING) and unblocks with DesktopUnavailableException on stop()
+		org.zkoss.zk.ui.Desktop desktop = mock(org.zkoss.zk.ui.Desktop.class,
+				org.mockito.Mockito.withSettings().extraInterfaces(org.zkoss.zk.ui.sys.DesktopCtrl.class));
+		when(desktop.getId()).thenReturn("dt-unbounded-activate");
+		when(desktop.isAlive()).thenReturn(true);
+		when(desktop.isServerPushEnabled()).thenReturn(true);
+		when(desktop.getSession()).thenReturn(null);
+
+		WebSocketServerPush spush = new WebSocketServerPush();
+		CountDownLatch scheduled = new CountDownLatch(1);
+		org.mockito.Mockito.doAnswer(inv -> {
+			scheduled.countDown();
+			return null;
+		}).when((org.zkoss.zk.ui.sys.DesktopCtrl) desktop).scheduleServerPush(any(), any());
+
+		Field desktopField = WebSocketServerPush.class.getDeclaredField("desktop");
+		desktopField.setAccessible(true);
+		@SuppressWarnings("unchecked")
+		AtomicReference<org.zkoss.zk.ui.Desktop> dtRef =
+				(AtomicReference<org.zkoss.zk.ui.Desktop>) desktopField.get(spush);
+		dtRef.set(desktop);
+
+		AtomicReference<Throwable> stopError = new AtomicReference<>();
+		Thread stopWaiter = new Thread(() -> {
+			try {
+				spush.activate(0L);
+			} catch (Throwable t) {
+				stopError.set(t);
+			}
+		}, "ws-unbounded-stop-waiter");
+
+		stopWaiter.start();
+		try {
+			assertTrue(scheduled.await(2, TimeUnit.SECONDS), "activate(0) should schedule activation event");
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+			while (stopWaiter.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+				Thread.sleep(5);
+			}
+			assertEquals(Thread.State.WAITING, stopWaiter.getState(),
+					"activate(0) must wait unbounded (WAITING), not with a timed cap (TIMED_WAITING)");
+
+			spush.stop();
+			stopWaiter.join(2000);
+			assertFalse(stopWaiter.isAlive(), "stop() must wake unbounded activate(0) waiter");
+			assertTrue(stopError.get() instanceof org.zkoss.zk.ui.DesktopUnavailableException,
+					"Expected DesktopUnavailableException on stop(), got: " + stopError.get());
+		} finally {
+			spush.stop();
+			stopWaiter.interrupt();
+			stopWaiter.join(1000);
+		}
+
+		// 2. timeout < 0 waits unbounded on _activateLock (WAITING) and respects interruption
+		WebSocketServerPush spush2 = new WebSocketServerPush();
+		Field lockField = WebSocketServerPush.class.getDeclaredField("_activateLock");
+		lockField.setAccessible(true);
+		java.util.concurrent.locks.ReentrantLock activateLock =
+				(java.util.concurrent.locks.ReentrantLock) lockField.get(spush2);
+
+		AtomicReference<Throwable> interruptError = new AtomicReference<>();
+		Thread lockWaiter = new Thread(() -> {
+			try {
+				spush2.activate(-1L);
+			} catch (Throwable t) {
+				interruptError.set(t);
+			}
+		}, "ws-unbounded-lock-waiter");
+
+		activateLock.lock();
+		try {
+			lockWaiter.start();
+			long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+			while (lockWaiter.getState() != Thread.State.WAITING && System.nanoTime() < deadline) {
+				Thread.sleep(5);
+			}
+			assertEquals(Thread.State.WAITING, lockWaiter.getState(),
+					"activate(-1) must wait unbounded on _activateLock (WAITING)");
+
+			lockWaiter.interrupt();
+			lockWaiter.join(2000);
+			assertFalse(lockWaiter.isAlive(), "interrupt() must wake unbounded activate(-1) lock waiter");
+			assertTrue(interruptError.get() instanceof InterruptedException,
+					"Expected InterruptedException on interrupt(), got: " + interruptError.get());
+		} finally {
+			activateLock.unlock();
+			lockWaiter.interrupt();
+			lockWaiter.join(1000);
+		}
+	}
+
+	@Test
+	void replacementEndpointGetsOwnRetryCycleWhileOldRetryFinishes() throws Exception {
+		String dtid = "dt-retry-generation-handoff";
+		Map<String, Object> sessionAttrs = new HashMap<>();
+
+		org.zkoss.zk.ui.Session zkSession = mock(org.zkoss.zk.ui.Session.class);
+		org.mockito.Mockito.doAnswer(inv -> {
+			sessionAttrs.put(inv.getArgument(0), inv.getArgument(1));
+			return null;
+		}).when(zkSession).setAttribute(any(), any());
+		when(zkSession.getAttribute(any())).thenAnswer(inv -> sessionAttrs.get(inv.getArgument(0)));
+		when(zkSession.removeAttribute(any())).thenAnswer(inv -> sessionAttrs.remove(inv.getArgument(0)));
+
+		HttpSession httpSession = mock(HttpSession.class);
+		when(httpSession.getAttribute(any())).thenAnswer(inv -> sessionAttrs.get(inv.getArgument(0)));
+
+		org.zkoss.zk.ui.Desktop desktop = mock(org.zkoss.zk.ui.Desktop.class);
+		when(desktop.getId()).thenReturn(dtid);
+		when(desktop.isAlive()).thenReturn(true);
+		when(desktop.isServerPushEnabled()).thenReturn(true);
+		when(desktop.getSession()).thenReturn(zkSession);
+
+		CountDownLatch releaseEpAFinalRetry = new CountDownLatch(1);
+		WebSocketServerPush spush = new WebSocketServerPush();
+		try {
+			org.zkoss.zk.ui.Execution mockExec = mock(org.zkoss.zk.ui.Execution.class);
+			try (org.mockito.MockedStatic<org.zkoss.zk.ui.Executions> executions =
+					org.mockito.Mockito.mockStatic(org.zkoss.zk.ui.Executions.class)) {
+				executions.when(org.zkoss.zk.ui.Executions::getCurrent).thenReturn(mockExec);
+				spush.start(desktop);
+			}
+
+			Map<String, Object> userProps = new HashMap<>();
+			userProps.put(HttpSession.class.getName(), httpSession);
+			userProps.put("ws-origin-valid", Boolean.TRUE);
+			EndpointConfig config = mock(EndpointConfig.class);
+			when(config.getUserProperties()).thenReturn(userProps);
+
+			// Endpoint A fails initial echo and pauses inside its final retry attempt (attempt 1).
+			CountDownLatch epAFinalRetryEntered = new CountDownLatch(1);
+			AtomicInteger epACalls = new AtomicInteger(0);
+			RemoteEndpoint.Basic basicA = mock(RemoteEndpoint.Basic.class);
+			org.mockito.Mockito.doAnswer(inv -> {
+				int call = epACalls.incrementAndGet();
+				if (call == 3) {
+					epAFinalRetryEntered.countDown();
+					releaseEpAFinalRetry.await(5, TimeUnit.SECONDS);
+				}
+				throw new java.io.IOException("epA send failed");
+			}).when(basicA).sendText("echo");
+			Session sessionA = mock(Session.class);
+			when(sessionA.getBasicRemote()).thenReturn(basicA);
+			when(sessionA.isOpen()).thenReturn(true);
+			ServerPushEndPoint epA = new ServerPushEndPoint();
+			epA.onOpen(sessionA, config, dtid);
+			assertSame(epA, WebSocketServerPush.getEndPoint(dtid));
+
+			// Simulate an in-flight AU on epA so epB's superseding epA.close() defers closeNow()
+			// instead of blocking on epA's sendLock while epA's final retry is paused.
+			Field pendingField = ServerPushEndPoint.class.getDeclaredField("pendingRequests");
+			pendingField.setAccessible(true);
+			((AtomicInteger) pendingField.get(epA)).incrementAndGet();
+
+			// Queue a server-push task; initial echo on epA fails and schedules retries.
+			spush.schedule(evt -> {}, new org.zkoss.zk.ui.event.Event("onTest"), null);
+			assertTrue(epAFinalRetryEntered.await(3, TimeUnit.SECONDS),
+					"Endpoint A must reach its final retry attempt");
+
+			// While epA's final retry gate is still closed, open epB on a separate worker;
+			// require epB to register and fail its first echo BEFORE releasing epA's gate.
+			AtomicInteger epBCalls = new AtomicInteger(0);
+			CountDownLatch epBFirstEchoAttempted = new CountDownLatch(1);
+			CountDownLatch epBRetryDelivered = new CountDownLatch(1);
+			RemoteEndpoint.Basic basicB = mock(RemoteEndpoint.Basic.class);
+			org.mockito.Mockito.doAnswer(inv -> {
+				if (epBCalls.incrementAndGet() == 1) {
+					epBFirstEchoAttempted.countDown();
+					throw new java.io.IOException("epB transient initial failure");
+				}
+				epBRetryDelivered.countDown();
+				return null;
+			}).when(basicB).sendText("echo");
+			Session sessionB = mock(Session.class);
+			when(sessionB.getBasicRemote()).thenReturn(basicB);
+			when(sessionB.isOpen()).thenReturn(true);
+			ServerPushEndPoint epB = new ServerPushEndPoint();
+			AtomicReference<Throwable> epBOpenError = new AtomicReference<>();
+			Thread epBStarter = new Thread(() -> {
+				try {
+					epB.onOpen(sessionB, config, dtid);
+				} catch (Throwable t) {
+					epBOpenError.set(t);
+				}
+			}, "ws-test-epB-open");
+			epBStarter.start();
+
+			assertTrue(epBFirstEchoAttempted.await(2, TimeUnit.SECONDS),
+					"Endpoint B must attempt its initial echo while endpoint A's final retry is still paused");
+			epBStarter.join(2000);
+			assertNull(epBOpenError.get(), "Endpoint B onOpen must succeed");
+			assertSame(epB, WebSocketServerPush.getEndPoint(dtid));
+
+			// Release epA's final retry; it must NOT clear epB's newly scheduled retry.
+			releaseEpAFinalRetry.countDown();
+			assertTrue(epBRetryDelivered.await(3, TimeUnit.SECONDS),
+					"Replacement endpoint B must receive its own retry even when A's final retry finishes concurrently");
+		} finally {
+			releaseEpAFinalRetry.countDown();
 			spush.stop();
 		}
 	}

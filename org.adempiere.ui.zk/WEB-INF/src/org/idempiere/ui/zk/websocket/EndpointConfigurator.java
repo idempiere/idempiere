@@ -93,6 +93,20 @@ public class EndpointConfigurator extends ServerEndpointConfig.Configurator {
 	 * @return {@code true} if the origin is absent or matches the public request origin
 	 */
 	static boolean isValidOrigin(HandshakeRequest request) {
+		return isValidOrigin(null, request);
+	}
+
+	/**
+	 * Validate the WebSocket handshake {@code Origin} header against the handshake
+	 * request origin or, when a reverse proxy forwards {@code Host}/{@code X-Forwarded-Proto}
+	 * for {@code /webui} but not for {@code /webui/serverpush}, against the desktop's
+	 * recorded public origin stored in {@code httpSession} when the desktop started.
+	 *
+	 * @param httpSession HTTP session associated with the handshake, or {@code null}
+	 * @param request WebSocket handshake request
+	 * @return {@code true} if the origin is absent or matches a trusted target origin
+	 */
+	static boolean isValidOrigin(HttpSession httpSession, HandshakeRequest request) {
 		if (request == null)
 			return false;
 		Map<String, List<String>> headers = request.getHeaders();
@@ -122,6 +136,26 @@ public class EndpointConfigurator extends ServerEndpointConfig.Configurator {
 		int originPort = effectivePort(originScheme, rawOriginPort);
 
 		URI requestUri = request.getRequestURI();
+		if (matchesRequestOrigin(originScheme, originHost, originPort, requestUri, headers)) {
+			return true;
+		}
+
+		URI desktopOrigin = getDesktopPublicOrigin(httpSession, requestUri);
+		if (desktopOrigin != null) {
+			String desktopScheme = normalizeHttpScheme(desktopOrigin.getScheme());
+			String desktopHost = desktopOrigin.getHost();
+			int desktopPort = desktopOrigin.getPort();
+			if (desktopScheme != null && desktopHost != null && !desktopHost.isBlank() && isValidPort(desktopPort)) {
+				return originScheme.equals(desktopScheme)
+						&& originHost.equalsIgnoreCase(desktopHost)
+						&& originPort == effectivePort(desktopScheme, desktopPort);
+			}
+		}
+		return false;
+	}
+
+	private static boolean matchesRequestOrigin(String originScheme, String originHost, int originPort,
+			URI requestUri, Map<String, List<String>> headers) {
 		String targetScheme = normalizeRequestScheme(requestUri != null ? requestUri.getScheme() : null);
 		if (targetScheme == null)
 			return false;
@@ -142,6 +176,42 @@ public class EndpointConfigurator extends ServerEndpointConfig.Configurator {
 		return originScheme.equals(targetScheme)
 				&& originHost.equalsIgnoreCase(targetHost)
 				&& originPort == effectivePort(targetScheme, rawTargetPort);
+	}
+
+	private static String extractDesktopId(URI requestUri) {
+		if (requestUri == null)
+			return null;
+		String path = requestUri.getPath();
+		int separator = path != null ? path.lastIndexOf('/') : -1;
+		if (separator >= 0 && separator + 1 < path.length()) {
+			return path.substring(separator + 1);
+		}
+		return null;
+	}
+
+	private static URI getDesktopPublicOrigin(HttpSession httpSession, URI requestUri) {
+		String desktopId = extractDesktopId(requestUri);
+		if (httpSession == null || desktopId == null)
+			return null;
+		try {
+			Object value = httpSession.getAttribute(WebSocketServerPush.getPublicOriginAttribute(desktopId));
+			if (value instanceof String publicOrigin) {
+				URI uri = URI.create(publicOrigin);
+				String scheme = normalizeHttpScheme(uri.getScheme());
+				if (scheme != null
+						&& uri.getHost() != null && !uri.getHost().isBlank()
+						&& isValidPort(uri.getPort())
+						&& uri.getUserInfo() == null
+						&& (uri.getRawPath() == null || uri.getRawPath().isEmpty())
+						&& uri.getRawQuery() == null
+						&& uri.getRawFragment() == null) {
+					return uri;
+				}
+			}
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			// Ignore invalid or expired session data.
+		}
+		return null;
 	}
 
 	private static String normalizeHttpScheme(String scheme) {
@@ -198,23 +268,19 @@ public class EndpointConfigurator extends ServerEndpointConfig.Configurator {
 	 */
 	static URI getInternalBaseUri(HttpSession httpSession, HandshakeRequest request) {
 		URI requestUri = request != null ? request.getRequestURI() : null;
-		if (httpSession != null && requestUri != null) {
-			String path = requestUri.getPath();
-			int separator = path != null ? path.lastIndexOf('/') : -1;
-			if (separator >= 0 && separator + 1 < path.length()) {
-				String desktopId = path.substring(separator + 1);
-				try {
-					Object value = httpSession.getAttribute(WebSocketServerPush.getLocalBaseUrlAttribute(desktopId));
-					if (value instanceof String localBaseUrl) {
-						URI uri = URI.create(localBaseUrl);
-						int port = uri.getPort();
-						if (("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))
-								&& uri.getHost() != null && (port == -1 || port > 0))
-							return uri;
-					}
-				} catch (IllegalArgumentException | IllegalStateException e) {
-					// Ignore invalid or expired session data and use the compatibility fallback below.
+		String desktopId = extractDesktopId(requestUri);
+		if (httpSession != null && desktopId != null) {
+			try {
+				Object value = httpSession.getAttribute(WebSocketServerPush.getLocalBaseUrlAttribute(desktopId));
+				if (value instanceof String localBaseUrl) {
+					URI uri = URI.create(localBaseUrl);
+					int port = uri.getPort();
+					if (("http".equals(uri.getScheme()) || "https".equals(uri.getScheme()))
+							&& uri.getHost() != null && (port == -1 || port > 0))
+						return uri;
 				}
+			} catch (IllegalArgumentException | IllegalStateException e) {
+				// Ignore invalid or expired session data and use the compatibility fallback below.
 			}
 		}
 
@@ -232,10 +298,9 @@ public class EndpointConfigurator extends ServerEndpointConfig.Configurator {
 	/** {@inheritDoc} */
 	@Override
     public void modifyHandshake(ServerEndpointConfig sec, HandshakeRequest request, HandshakeResponse response) {
-        sec.getUserProperties().put(WS_ORIGIN_VALID, Boolean.valueOf(isValidOrigin(request)));
-
         // Store the ServletContext, HttpSession and remote address in user properties for the ServerPushEndPoint to access
         HttpSession httpSession = (HttpSession) request.getHttpSession();
+        sec.getUserProperties().put(WS_ORIGIN_VALID, Boolean.valueOf(isValidOrigin(httpSession, request)));
         if (httpSession != null) {
         	try {
 	        	Object ipAttr = httpSession.getAttribute(WebSocketServerPush.WS_CLIENT_IP);

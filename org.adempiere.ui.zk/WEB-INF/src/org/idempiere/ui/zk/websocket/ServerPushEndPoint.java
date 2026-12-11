@@ -502,7 +502,10 @@ public class ServerPushEndPoint {
 		if (Util.isEmpty(dtid, true)
 				|| !Boolean.TRUE.equals(originValid)
 				|| !WebSocketServerPush.isValidDesktopId(dtid, handshakeHttpSession)) {
-			log.warning("Rejecting unauthorized WebSocket server push connection");
+			String reason = Util.isEmpty(dtid, true) ? "missing desktop id"
+					: !Boolean.TRUE.equals(originValid) ? "origin mismatch"
+					: "invalid desktop or session";
+			log.warning("Rejecting unauthorized WebSocket server push connection (" + reason + ")");
 			if (sess != null) {
 				try {
 					sess.close(new CloseReason(CloseReason.CloseCodes.VIOLATED_POLICY, "Unauthorized WebSocket connection"));

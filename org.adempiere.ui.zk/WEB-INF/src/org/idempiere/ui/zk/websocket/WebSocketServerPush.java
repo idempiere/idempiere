@@ -108,9 +108,12 @@ public class WebSocketServerPush implements ServerPush {
 
     private final List<Schedule<Event>> schedules = new ArrayList<>();
     private final AtomicReference<ServerPushEndPoint> echoPendingEndPoint = new AtomicReference<>();
-    private final AtomicBoolean echoRetryScheduled = new AtomicBoolean(false);
-    private final AtomicReference<ScheduledFuture<?>> pendingEchoRetryFuture = new AtomicReference<>();
-    private volatile ServerPushEndPoint.TimedOutAu unresolvedTimedOutAu;
+    private final Object echoRetryLock = new Object();
+    private long echoRetryGeneration = 0L;
+    private boolean echoRetryActive = false;
+    private ServerPushEndPoint echoRetryEndpoint = null;
+    private ScheduledFuture<?> pendingEchoRetryFuture = null;
+    private final AtomicReference<ServerPushEndPoint.TimedOutAu> unresolvedTimedOutAu = new AtomicReference<>();
     private final AtomicBoolean cookieHandlerRegistered = new AtomicBoolean(false);
 
     private AbstractComponent dummyTarget;
@@ -118,6 +121,8 @@ public class WebSocketServerPush implements ServerPush {
     protected static final String WS_CLIENT_IP = "ws-client-ip";
 
     protected static final String WS_LOCAL_BASE_URL = "ws-local-base-url";
+
+    protected static final String WS_PUBLIC_ORIGIN = "ws-public-origin";
 
     protected static final String WS_DESKTOP_OWNER = "ws-desktop-owner";
 
@@ -200,12 +205,18 @@ public class WebSocketServerPush implements ServerPush {
 			return true;
 		}
 
-    	long waitMs = timeout <= 0 ? 10L * 60L * 1000L : timeout;
-    	long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(waitMs);
+    	final boolean hasTimeout = timeout > 0L;
+    	final long deadlineNanos = hasTimeout
+    			? System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeout)
+    			: 0L;
 
-    	long lockWaitNanos = deadlineNanos - System.nanoTime();
-    	if (lockWaitNanos <= 0L || !_activateLock.tryLock(lockWaitNanos, TimeUnit.NANOSECONDS)) {
-    		return false;
+    	if (hasTimeout) {
+    		long lockWaitNanos = deadlineNanos - System.nanoTime();
+    		if (lockWaitNanos <= 0L || !_activateLock.tryLock(lockWaitNanos, TimeUnit.NANOSECONDS)) {
+    			return false;
+    		}
+    	} else {
+    		_activateLock.lockInterruptibly();
     	}
     	try {
 	    	Desktop dt = desktop.get();
@@ -213,7 +224,7 @@ public class WebSocketServerPush implements ServerPush {
 	    		throw new DesktopUnavailableException("Desktop is not available");
 	    	}
 
-	    	if (deadlineNanos - System.nanoTime() <= 0L) {
+	    	if (hasTimeout && deadlineNanos - System.nanoTime() <= 0L) {
 	    		return false;
 	    	}
 
@@ -227,7 +238,12 @@ public class WebSocketServerPush implements ServerPush {
 							ExecutionCarryOver granted;
 							synchronized (info) {
 								Desktop currentDesktop = desktop.get();
-								if (info.timedOut || info.cancelled || currentDesktop == null || !currentDesktop.isAlive()) {
+								if (info.timedOut || info.cancelled || currentDesktop == null || !currentDesktop.isAlive()
+										|| (hasTimeout && deadlineNanos - System.nanoTime() <= 0L)) {
+									if (hasTimeout && deadlineNanos - System.nanoTime() <= 0L) {
+										info.timedOut = true;
+										info.notifyAll();
+									}
 									return;
 								}
 								granted = new ExecutionCarryOver(currentDesktop);
@@ -259,15 +275,19 @@ public class WebSocketServerPush implements ServerPush {
 					}
 					Executions.schedule(dt, task, new Event(ON_ACTIVATE_DESKTOP));
 					while (info.nActive == 0 && !info.cancelled) {
-						long remainingNanos = deadlineNanos - System.nanoTime();
-						if (remainingNanos <= 0L) {
-							info.timedOut = true;
-							return false;
-						}
-						long remainingMs = remainingNanos / 1_000_000L;
-						int remainingNs = (int) (remainingNanos % 1_000_000L);
 						try {
-							info.wait(remainingMs, remainingNs);
+							if (hasTimeout) {
+								long remainingNanos = deadlineNanos - System.nanoTime();
+								if (remainingNanos <= 0L) {
+									info.timedOut = true;
+									return false;
+								}
+								long remainingMs = remainingNanos / 1_000_000L;
+								int remainingNs = (int) (remainingNanos % 1_000_000L);
+								info.wait(remainingMs, remainingNs);
+							} else {
+								info.wait();
+							}
 						} catch (InterruptedException e) {
 							info.cancelled = true;
 							if (info.nActive == 0) {
@@ -319,7 +339,15 @@ public class WebSocketServerPush implements ServerPush {
 				}
 				throw e;
 			}
-			if (info.cancelled || desktop.get() == null) {
+			boolean stopped = false;
+			synchronized (_mutex) {
+				if (info.cancelled || desktop.get() == null || _carryOver != carryOver) {
+					stopped = true;
+				} else {
+					_active = info;
+				}
+			}
+			if (stopped) {
 				try {
 					carryOver.cleanup();
 				} catch (RuntimeException | Error cleanupEx) {
@@ -331,7 +359,6 @@ public class WebSocketServerPush implements ServerPush {
 				}
 				throw new DesktopUnavailableException("Server push stopped while activating desktop");
 			}
-	    	_active = info;
 	    	return true;
     	} finally {
     		_activateLock.unlock();
@@ -429,11 +456,34 @@ public class WebSocketServerPush implements ServerPush {
     }
 
     private void cancelPendingEchoRetry() {
-    	ScheduledFuture<?> future = pendingEchoRetryFuture.getAndSet(null);
-    	if (future != null) {
-    		future.cancel(false);
+    	synchronized (echoRetryLock) {
+    		echoRetryGeneration++;
+    		echoRetryActive = false;
+    		echoRetryEndpoint = null;
+    		if (pendingEchoRetryFuture != null) {
+    			pendingEchoRetryFuture.cancel(false);
+    			pendingEchoRetryFuture = null;
+    		}
     	}
-    	echoRetryScheduled.set(false);
+    }
+
+    private void cancelPendingEchoRetry(ServerPushEndPoint endpoint) {
+    	Desktop dt = desktop.get();
+    	synchronized (echoRetryLock) {
+    		if (dt == null || endpoint == null || getEndPoint(dt.getId()) != endpoint) {
+    			return;
+    		}
+    		if (echoRetryEndpoint != null && echoRetryEndpoint != endpoint) {
+    			return;
+    		}
+    		echoRetryGeneration++;
+    		echoRetryActive = false;
+    		echoRetryEndpoint = null;
+    		if (pendingEchoRetryFuture != null) {
+    			pendingEchoRetryFuture.cancel(false);
+    			pendingEchoRetryFuture = null;
+    		}
+    	}
     }
 
     private void triggerEcho() {
@@ -454,58 +504,88 @@ public class WebSocketServerPush implements ServerPush {
     	}
 
     	if (dt.isServerPushEnabled() && hasPendingSchedules()) {
-    		scheduleEchoRetry();
+    		scheduleEchoRetry(reconnected != null ? reconnected : endPoint, false);
     	}
     }
 
-    private void scheduleEchoRetry() {
-    	if (echoRetryScheduled.compareAndSet(false, true)) {
-    		scheduleEchoRetryAttempt(0);
+    private void scheduleEchoRetry(ServerPushEndPoint targetEndpoint, boolean forceNewCycle) {
+    	synchronized (echoRetryLock) {
+    		if (!forceNewCycle && echoRetryActive
+    				&& (targetEndpoint == null || targetEndpoint == echoRetryEndpoint)) {
+    			return;
+    		}
+    		if (pendingEchoRetryFuture != null) {
+    			pendingEchoRetryFuture.cancel(false);
+    			pendingEchoRetryFuture = null;
+    		}
+    		long generation = ++echoRetryGeneration;
+    		echoRetryActive = true;
+    		echoRetryEndpoint = targetEndpoint;
+    		scheduleEchoRetryAttemptLocked(generation, 0);
     	}
     }
 
-    private void scheduleEchoRetryAttempt(int attempt) {
+    private void scheduleEchoRetryAttemptLocked(long generation, int attempt) {
+    	if (this.echoRetryGeneration != generation) {
+    		return;
+    	}
     	Desktop dt = desktop.get();
     	if (dt == null || !dt.isServerPushEnabled() || !hasPendingSchedules()) {
-    		pendingEchoRetryFuture.set(null);
-    		echoRetryScheduled.set(false);
+    		pendingEchoRetryFuture = null;
+    		echoRetryActive = false;
+    		echoRetryEndpoint = null;
     		return;
     	}
     	ScheduledExecutorService scheduler = getEchoRetryExecutor();
     	if (scheduler == null) {
-    		pendingEchoRetryFuture.set(null);
-    		echoRetryScheduled.set(false);
+    		pendingEchoRetryFuture = null;
+    		echoRetryActive = false;
+    		echoRetryEndpoint = null;
     		return;
     	}
     	try {
     		ScheduledFuture<?> future = scheduler.schedule(
-    				() -> runEchoRetryAttempt(attempt), ECHO_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
-    		pendingEchoRetryFuture.set(future);
+    				() -> runEchoRetryAttempt(generation, attempt), ECHO_RETRY_DELAY_MS, TimeUnit.MILLISECONDS);
+    		pendingEchoRetryFuture = future;
     		if (desktop.get() == null) {
     			cancelPendingEchoRetry();
     		}
     	} catch (RejectedExecutionException e) {
-    		pendingEchoRetryFuture.set(null);
-    		echoRetryScheduled.set(false);
+    		pendingEchoRetryFuture = null;
+    		echoRetryActive = false;
+    		echoRetryEndpoint = null;
     	}
     }
 
-    private void runEchoRetryAttempt(int attempt) {
-    	pendingEchoRetryFuture.set(null);
+    private void runEchoRetryAttempt(long generation, int attempt) {
+    	synchronized (echoRetryLock) {
+    		if (this.echoRetryGeneration != generation) {
+    			return;
+    		}
+    		pendingEchoRetryFuture = null;
+    	}
     	Desktop dt = desktop.get();
-    	if (dt == null || !dt.isServerPushEnabled() || !hasPendingSchedules()) {
-    		echoRetryScheduled.set(false);
-    		return;
+    	boolean sent = false;
+    	boolean shouldContinue = dt != null && dt.isServerPushEnabled() && hasPendingSchedules();
+    	if (shouldContinue) {
+    		ServerPushEndPoint endPoint = getEndPoint(dt.getId());
+    		sent = endPoint != null && trySendEcho(endPoint);
     	}
-    	ServerPushEndPoint endPoint = getEndPoint(dt.getId());
-    	if (endPoint != null && trySendEcho(endPoint)) {
-    		echoRetryScheduled.set(false);
-    		return;
-    	}
-    	if (attempt + 1 < MAX_ECHO_RETRIES) {
-    		scheduleEchoRetryAttempt(attempt + 1);
-    	} else {
-    		echoRetryScheduled.set(false);
+    	synchronized (echoRetryLock) {
+    		if (this.echoRetryGeneration != generation) {
+    			return;
+    		}
+    		if (!shouldContinue || sent) {
+    			echoRetryActive = false;
+    			echoRetryEndpoint = null;
+    			return;
+    		}
+    		if (attempt + 1 < MAX_ECHO_RETRIES) {
+    			scheduleEchoRetryAttemptLocked(generation, attempt + 1);
+    		} else {
+    			echoRetryActive = false;
+    			echoRetryEndpoint = null;
+    		}
     	}
     }
 
@@ -521,9 +601,9 @@ public class WebSocketServerPush implements ServerPush {
     		return;
     	}
     	if (trySendEcho(endpoint)) {
-    		cancelPendingEchoRetry();
+    		cancelPendingEchoRetry(endpoint);
     	} else if (dt.isServerPushEnabled() && hasPendingSchedules()) {
-    		scheduleEchoRetry();
+    		scheduleEchoRetry(endpoint, true);
     	}
     }
 
@@ -694,6 +774,11 @@ public class WebSocketServerPush implements ServerPush {
 					if (localBaseUrl != null) {
 						session.setAttribute(getLocalBaseUrlAttribute(desktop.getId()), localBaseUrl);
 					}
+
+					String publicOrigin = getPublicOrigin(httpRequest);
+					if (publicOrigin != null) {
+						session.setAttribute(getPublicOriginAttribute(desktop.getId()), publicOrigin);
+					}
 				}
 			}
         }
@@ -798,6 +883,38 @@ public class WebSocketServerPush implements ServerPush {
 	}
 
 	/**
+	 * Build the browser-facing origin ({@code scheme://host[:port]}) of the HTTP request
+	 * that created the desktop, as normalized by the servlet container (including any
+	 * configured reverse-proxy customizer).
+	 *
+	 * @param request current servlet request
+	 * @return public origin string, or {@code null} when request origin data is unavailable
+	 */
+	private String getPublicOrigin(HttpServletRequest request) {
+		String scheme = request.getScheme();
+		if ("http".equalsIgnoreCase(scheme)) {
+			scheme = "http";
+		} else if ("https".equalsIgnoreCase(scheme)) {
+			scheme = "https";
+		} else {
+			return null;
+		}
+		String serverName = request.getServerName();
+		int serverPort = request.getServerPort();
+		if (serverName == null || serverName.isBlank() || serverPort <= 0 || serverPort > 65535)
+			return null;
+
+		int normalizedPort = (("http".equals(scheme) && serverPort == 80)
+				|| ("https".equals(scheme) && serverPort == 443)) ? -1 : serverPort;
+		try {
+			return new URI(scheme, null, serverName, normalizedPort, null, null, null).toASCIIString();
+		} catch (URISyntaxException e) {
+			log.warn("Unable to build the public origin URL for server push", e);
+			return null;
+		}
+	}
+
+	/**
 	 * Build the session attribute name for a desktop's node-local connector URL.
 	 *
 	 * @param desktopId ZK desktop identifier
@@ -805,6 +922,16 @@ public class WebSocketServerPush implements ServerPush {
 	 */
 	protected static String getLocalBaseUrlAttribute(String desktopId) {
 		return WS_LOCAL_BASE_URL + "." + desktopId;
+	}
+
+	/**
+	 * Build the session attribute name for a desktop's browser-facing public origin.
+	 *
+	 * @param desktopId ZK desktop identifier
+	 * @return session attribute name
+	 */
+	protected static String getPublicOriginAttribute(String desktopId) {
+		return WS_PUBLIC_ORIGIN + "." + desktopId;
 	}
 
 	/**
@@ -843,7 +970,7 @@ public class WebSocketServerPush implements ServerPush {
 
         echoPendingEndPoint.set(null);
         cancelPendingEchoRetry();
-        unresolvedTimedOutAu = null;
+        unresolvedTimedOutAu.set(null);
         synchronized (schedules) {
         	schedules.clear();
         }
@@ -878,6 +1005,7 @@ public class WebSocketServerPush implements ServerPush {
 		if (session != null && (!(session instanceof SessionCtrl sessionCtrl) || !sessionCtrl.isInvalidated())) {
 			try {
 				session.removeAttribute(getLocalBaseUrlAttribute(dtid));
+				session.removeAttribute(getPublicOriginAttribute(dtid));
 				session.removeAttribute(getDesktopOwnerAttribute(dtid));
 			} catch (IllegalStateException e) {
 				// Session invalidated concurrently
@@ -931,7 +1059,7 @@ public class WebSocketServerPush implements ServerPush {
 			return null;
 		}
 		WebSocketServerPush active = activeDesktops.get(dtid);
-		return active != null ? active.unresolvedTimedOutAu : null;
+		return active != null ? active.unresolvedTimedOutAu.get() : null;
 	}
 
 	static void setUnresolvedTimedOutAu(String dtid, ServerPushEndPoint.TimedOutAu timedOutAu) {
@@ -940,7 +1068,7 @@ public class WebSocketServerPush implements ServerPush {
 		}
 		WebSocketServerPush active = activeDesktops.get(dtid);
 		if (active != null) {
-			active.unresolvedTimedOutAu = timedOutAu;
+			active.unresolvedTimedOutAu.set(timedOutAu);
 		}
 	}
 
@@ -949,8 +1077,8 @@ public class WebSocketServerPush implements ServerPush {
 			return;
 		}
 		WebSocketServerPush active = activeDesktops.get(dtid);
-		if (active != null && active.unresolvedTimedOutAu == expected) {
-			active.unresolvedTimedOutAu = null;
+		if (active != null) {
+			active.unresolvedTimedOutAu.compareAndSet(expected, null);
 		}
 	}
 
