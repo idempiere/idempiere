@@ -120,7 +120,7 @@ public class GridTab implements DataStatusListener, Evaluatee, Serializable
 	/**
 	 * 
 	 */
-	private static final long serialVersionUID = -3682316929715061899L;
+	private static final long serialVersionUID = 3207582951797512754L;
 
 	public static final String DEFAULT_STATUS_MESSAGE = "NavigateOrUpdate";
 
@@ -908,6 +908,20 @@ public class GridTab implements DataStatusListener, Evaluatee, Serializable
 	 */
 	public void dataRefreshAll (boolean fireEvent, boolean retainedCurrentRow)
 	{
+		dataRefreshAll(fireEvent, retainedCurrentRow, false);
+	}
+
+	/**
+	 * Reload the tab after a successful save, retaining the current record and
+	 * reporting query overflow in the grid status without raising a warning.
+	 */
+	public void dataRefreshAllAfterSave()
+	{
+		dataRefreshAll(true, true, true);
+	}
+
+	private void dataRefreshAll(boolean fireEvent, boolean retainedCurrentRow, boolean suppressFindOverMaxWarning)
+	{
 		if (log.isLoggable(Level.FINE)) log.fine("#" + m_vo.TabNo);
 		selection.clear();
 		int keyNo = m_mTable.getKeyID(m_currentRow);
@@ -915,7 +929,11 @@ public class GridTab implements DataStatusListener, Evaluatee, Serializable
 		if (keyNo == -1) {
 			uuid = m_mTable.getUUID(m_currentRow);
 		}
-		m_mTable.dataRefreshAll(fireEvent, retainedCurrentRow ? m_currentRow : -1);
+		int retainedRow = retainedCurrentRow ? m_currentRow : -1;
+		if (suppressFindOverMaxWarning)
+			m_mTable.dataRefreshAll(fireEvent, retainedRow, true);
+		else
+			m_mTable.dataRefreshAll(fireEvent, retainedRow);
 		if (keyNo != -1 || uuid != null)
 		{
 			if (   ( keyNo != -1 && keyNo != m_mTable.getKeyID(m_currentRow) ) 

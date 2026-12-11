@@ -2804,7 +2804,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 					{
 						statusLine = statusBar.getStatusLine();
 					}
-					adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
+					refreshAfterSave(adTabbox.getSelectedGridTab());
 					adTabbox.getSelectedGridTab().refreshParentTabs();
 					if (getActiveGridTab().isQuickForm)
 					{
@@ -2815,7 +2815,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 						statusBar.setStatusLine(statusLine);
 					}
 					if (adTabbox.getSelectedDetailADTabpanel() != null && adTabbox.getSelectedDetailADTabpanel().getGridTab() != null)
-						adTabbox.getSelectedDetailADTabpanel().getGridTab().dataRefreshAll(true, true);
+						refreshAfterSave(adTabbox.getSelectedDetailADTabpanel().getGridTab());
 				}
 				if (dirtyTabpanel != null) {
 					if (dirtyTabpanel == adTabbox.getSelectedDetailADTabpanel())
@@ -3081,7 +3081,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 			{
 				if(result)
 		    	{
-		    		adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
+					refreshAfterSave(adTabbox.getSelectedGridTab());
 		    		adTabbox.getSelectedGridTab().refreshParentTabs();
 		    		IADTabpanel dirtyTabpanel = (IADTabpanel) Executions.getCurrent().removeAttribute(DETAIL_TABPANEL_SAVED_ATTR);
 		    		if (dirtyTabpanel != null && dirtyTabpanel.getGridTab().isDetail()) {
@@ -3097,6 +3097,14 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 			}
 		});
     }
+
+	private void refreshAfterSave(GridTab gridTab)
+	{
+		if (adTabbox.getSelectedGridTab().isQuickForm() || gridTab.isQuickForm())
+			gridTab.dataRefreshAll(true, true);
+		else
+			gridTab.dataRefreshAllAfterSave();
+	}
 
 	@Override
 	public void onDelete()

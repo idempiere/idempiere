@@ -615,6 +615,11 @@ public class GridTable extends AbstractTableModel
 	 */
 	public boolean open (int maxRows)
 	{
+		return open(maxRows, false);
+	}
+
+	private boolean open(int maxRows, boolean suppressFindOverMaxWarning)
+	{
 		if (log.isLoggable(Level.INFO)) log.info("MaxRows=" + maxRows);
 		m_maxRows = maxRows;
 		if (m_open)
@@ -644,7 +649,7 @@ public class GridTable extends AbstractTableModel
 		}
 
 		//	Start Loading
-		m_loader = new Loader();
+		m_loader = new Loader(suppressFindOverMaxWarning);
 		m_loaderFuture = null;
 		m_rowCount = m_loader.open(maxRows);
 		if (m_virtual)
@@ -2468,6 +2473,11 @@ public class GridTable extends AbstractTableModel
 	 */
 	public void dataRefreshAll(boolean fireStatusEvent, int rowToRetained)
 	{
+		dataRefreshAll(fireStatusEvent, rowToRetained, false);
+	}
+
+	void dataRefreshAll(boolean fireStatusEvent, int rowToRetained, boolean suppressFindOverMaxWarning)
+	{
 		m_inserting = false;	//	should not happen
 		dataIgnore();
 		String retainedWhere = null;
@@ -2486,12 +2496,11 @@ public class GridTable extends AbstractTableModel
 					tempWhere = "((" + tempWhere + orRetainedWhere.toString();
 			}
 			m_whereClause = new SQLFragment(tempWhere, m_whereClause != null ? m_whereClause.parameters() : null);
-			open(m_maxRows);
 		}
+		if (suppressFindOverMaxWarning)
+			open(m_maxRows, true);
 		else
-		{
 			open(m_maxRows);
-		}
 		//	Info
 		m_rowData = null;
 		m_changed = false;
@@ -3030,8 +3039,15 @@ public class GridTable extends AbstractTableModel
 		 */
 		public Loader()
 		{
-			super();
+			this(false);
 		}	//	Loader
+
+		private Loader(boolean suppressFindOverMaxWarning)
+		{
+			this.suppressFindOverMaxWarning = suppressFindOverMaxWarning;
+		}
+
+		private final boolean suppressFindOverMaxWarning;
 
 		private PreparedStatement   m_pstmt = null;
 		private ResultSet 		    m_rs = null;
@@ -3265,7 +3281,7 @@ public class GridTable extends AbstractTableModel
 				DataStatusEvent evt = createDSE();
 				evt.setLoading(m_sort.size());
 				if (isFindOverMax)
-					evt.setInfo(FIND_OVER_MAX_ERROR_MESSAGE, " > " + m_sort.size(), false, true);
+					evt.setInfo(FIND_OVER_MAX_ERROR_MESSAGE, " > " + m_sort.size(), false, !suppressFindOverMaxWarning);
 				else
 					evt.setInfo(BACKGROUND_LOAD_FINISHED_INFO_MESSAGE, null, false, false);
 				fireDataStatusChanged(evt);
@@ -3279,7 +3295,7 @@ public class GridTable extends AbstractTableModel
 			{
 				DataStatusEvent evt = createDSE();
 				evt.setLoading(m_sort.size());
-				evt.setInfo(FIND_OVER_MAX_ERROR_MESSAGE, " > " + m_sort.size(), false, true);
+				evt.setInfo(FIND_OVER_MAX_ERROR_MESSAGE, " > " + m_sort.size(), false, !suppressFindOverMaxWarning);
 				fireDataStatusChanged(evt);
 			}
 
