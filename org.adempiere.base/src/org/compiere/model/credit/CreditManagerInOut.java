@@ -32,7 +32,7 @@ import org.compiere.util.Util;
  */
 public class CreditManagerInOut implements ICreditManager
 {
-	private MInOut mInOut;
+	protected MInOut mInOut;
 
 	/**
 	 * InOut Credit Manager Load Constructor
@@ -73,7 +73,7 @@ public class CreditManagerInOut implements ICreditManager
 				if (!MBPartner.SOCREDITSTATUS_NoCreditCheck.equals(bp.getSOCreditStatus())
 					&& Env.ZERO.compareTo(bp.getSO_CreditLimit()) != 0)
 				{
-					BigDecimal notInvoicedAmt = MBPartner.getNotInvoicedAmt(mInOut.getC_BPartner_ID());
+					BigDecimal notInvoicedAmt = getNotInvoicedAmt(mInOut.getC_BPartner_ID());
 					if (MBPartner.SOCREDITSTATUS_CreditHold.equals(bp.getSOCreditStatus(notInvoicedAmt)))
 					{
 						errorMsg = "@BPartnerOverSCreditHold@ - @TotalOpenBalance@="	+ bp.getTotalOpenBalance()
@@ -86,4 +86,16 @@ public class CreditManagerInOut implements ICreditManager
 		
 		return new CreditStatus(errorMsg, !Util.isEmpty(errorMsg));
 	} // creditCheck
+
+	/**
+	 * Get Not Invoiced Shipment Value for Business Partner.
+	 * Subclasses may override to customize the calculation.
+	 *
+	 * @param C_BPartner_ID business partner ID
+	 * @return not invoiced shipment amount in accounting currency
+	 */
+	protected BigDecimal getNotInvoicedAmt(int C_BPartner_ID)
+	{
+		return MBPartner.getNotInvoicedAmt(C_BPartner_ID);
+	}
 }
