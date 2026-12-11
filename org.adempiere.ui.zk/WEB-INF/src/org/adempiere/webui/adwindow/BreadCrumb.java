@@ -522,7 +522,11 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 		if (recordSwitcherPopup == null)
 			recordSwitcherPopup = new RecordSwitcherPopup();
 		recordSwitcherPopup.openFor(btnRecordSwitcher, m_gridTab,
-				rowIdx -> windowContent.onRecordNavigate(m_gridTab, rowIdx, null),
+				rowIdx -> windowContent.onRecordNavigate(m_gridTab, rowIdx,
+						navigated -> {
+							if (Boolean.TRUE.equals(navigated))
+								windowContent.focusToActivePanel();
+						}),
 				() -> windowContent.focusToLastFocusEditor());
 	}
         
