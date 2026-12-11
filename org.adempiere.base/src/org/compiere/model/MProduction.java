@@ -41,14 +41,15 @@ import org.compiere.util.AdempiereUserError;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
+import org.compiere.util.Msg;
 import org.compiere.util.TimeUtil;
 import org.compiere.util.Util;
 
 public class MProduction extends X_M_Production implements DocAction {
 	/**
-	 * generated serial id
+	 * 
 	 */
-	private static final long serialVersionUID = -1185737281702437745L;
+	private static final long serialVersionUID = 8196384297181365420L;
 
 	/** Log								*/
 	protected static CLogger		m_log = CLogger.getCLogger (MProduction.class);
@@ -608,18 +609,20 @@ public class MProduction extends X_M_Production implements DocAction {
 			return DocAction.STATUS_Invalid; 
 		}
 
-		if (!isUseProductionPlan()) {
-			m_processMsg = validateEndProduct(getM_Product_ID());			
-			if (!Util.isEmpty(m_processMsg)) {
-				return DocAction.STATUS_Invalid;
-			}
-		} else {
-			Query planQuery = new Query(getCtx(), I_M_ProductionPlan.Table_Name, "M_ProductionPlan.M_Production_ID=?", get_TrxName());
-			List<MProductionPlan> plans = planQuery.setParameters(getM_Production_ID()).list();
-			for(MProductionPlan plan : plans) {
-				m_processMsg = validateEndProduct(plan.getM_Product_ID());
+		if (getReversal_ID() == 0) {
+			if (!isUseProductionPlan()) {
+				m_processMsg = validateEndProduct(getM_Product_ID());
 				if (!Util.isEmpty(m_processMsg)) {
 					return DocAction.STATUS_Invalid;
+				}
+			} else {
+				Query planQuery = new Query(getCtx(), I_M_ProductionPlan.Table_Name, "M_ProductionPlan.M_Production_ID=?", get_TrxName());
+				List<MProductionPlan> plans = planQuery.setParameters(getM_Production_ID()).list();
+				for(MProductionPlan plan : plans) {
+					m_processMsg = validateEndProduct(plan.getM_Product_ID());
+					if (!Util.isEmpty(m_processMsg)) {
+						return DocAction.STATUS_Invalid;
+					}
 				}
 			}
 		}
@@ -662,16 +665,16 @@ public class MProduction extends X_M_Production implements DocAction {
 	 */
 	protected String isBom(int M_Product_ID)
 	{
-		String bom = DB.getSQLValueString(get_TrxName(), "SELECT isbom FROM M_Product WHERE M_Product_ID = ?", M_Product_ID);
-		if ("N".compareTo(bom) == 0)
+		MProduct product = new MProduct(getCtx(), M_Product_ID, get_TrxName());
+		if (!product.isBOM() || !product.isVerified())
 		{
-			return "Attempt to create product line for Non Bill Of Materials";
+			return Msg.getMsg(getCtx(), "InvalidEndProductInProductionLine");
 		}
 		int materials = DB.getSQLValue(get_TrxName(), "SELECT count(bl.PP_Product_BOMLine_ID) FROM PP_Product_BOMLine bl JOIN PP_Product_BOM b ON b.PP_Product_BOM_ID = bl.PP_Product_BOM_ID WHERE b.M_Product_ID = ? " +
 				" AND bl.IsActive='Y' AND b.IsActive='Y' AND b.BOMType='A' AND b.BOMUse='A' ", M_Product_ID );
 		if (materials == 0)
 		{
-			return "Attempt to create product line for Bill Of Materials with no BOM Components";
+			return Msg.getMsg(getCtx(), "InvalidEndProductInProductionLine");
 		}
 		return null;
 	}
@@ -1099,4 +1102,11 @@ public class MProduction extends X_M_Production implements DocAction {
 			|| DOCSTATUS_Reversed.equals(ds);
 	}	//	isStatusComplete
 
+	@Override
+	public String toString() {
+		StringBuilder sb = new StringBuilder ("MProduction[")
+				.append(get_ID()).append("-").append(getDocumentNo());
+		sb.append ("]");
+		return sb.toString ();
+	}
 }
