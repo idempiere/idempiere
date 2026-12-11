@@ -1739,8 +1739,13 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
     	}
     	else if (event.getName().equals(ON_FOCUS_DEFER_EVENT) && !ClientInfo.isMobile()) {
     		HtmlBasedComponent comp = (HtmlBasedComponent) event.getData();
-    		if (comp instanceof ADTabpanel)
-    			((ADTabpanel)comp).focusToFirstEditor(false);
+    		if (comp instanceof ADTabpanel) {
+    			ADTabpanel tabPanel = (ADTabpanel) comp;
+    			if (tabPanel.isGridView())
+    				tabPanel.getGridView().focus();
+    			else
+    				tabPanel.focusToFirstEditor(false);
+    		}
     		else
     			comp.focus();
     		// 
