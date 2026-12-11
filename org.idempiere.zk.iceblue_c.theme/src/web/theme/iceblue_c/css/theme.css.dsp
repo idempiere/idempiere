@@ -34,6 +34,11 @@
 	--zk-adwindow-docstatus-error-color: red;
 	--zk-adwindow-breadcrumb-background-color: #ffffff;
 	--zk-adwindow-breadcrumb-border-color: #c5c5c5;
+	--zk-adwindow-breadcrumb-summary-color: #64748b;
+	--zk-adwindow-breadcrumb-popup-background-color: #ffffff;
+	--zk-adwindow-breadcrumb-popup-border-color: #e2e8f0;
+	--zk-adwindow-breadcrumb-popup-header-background-color: #f8fafc;
+	--zk-adwindow-breadcrumb-popup-label-color: #64748b;
 	--zk-adwindow-detailpane-grid-south-background-color: #ffffff;
 	--zk-adwindow-sub-tab-border-color: #696969;
 	--zk-adwindow-activity-card-border-color: #d0cdc8;

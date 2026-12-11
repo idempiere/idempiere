@@ -128,6 +128,97 @@
     margin-left: 3px;
 }
 
+.adwindow-breadcrumb-summary {
+	color: #666666;
+	font-weight: normal;
+	margin-left: 2px;
+	max-width: 240px;
+	display: inline-block;
+	vertical-align: bottom;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.adwindow-breadcrumb-info-btn {
+	margin-left: 3px;
+	margin-right: 2px;
+	cursor: pointer;
+	color: #666666;
+	opacity: 0.7;
+	vertical-align: middle;
+	text-decoration: none;
+}
+.adwindow-breadcrumb-info-btn:hover {
+	opacity: 1;
+	color: #0066cc;
+	text-decoration: none;
+}
+
+.adwindow-breadcrumb-parent-popup.z-popup {
+	padding: 0 !important;
+	border-radius: 6px !important;
+	box-shadow: 0 6px 14px rgba(0, 0, 0, 0.14) !important;
+	border: 1px solid #c5c5c5 !important;
+	background: #ffffff !important;
+	min-width: 220px;
+	max-width: min(380px, 92vw);
+}
+.adwindow-breadcrumb-parent-popup .z-popup-content {
+	padding: 0 !important;
+}
+.adwindow-breadcrumb-parent-popup-header {
+	padding: 8px 12px;
+	background-color: #f5f5f5;
+	border-bottom: 1px solid #d9d9d9;
+	border-top-left-radius: 6px;
+	border-top-right-radius: 6px;
+}
+.adwindow-breadcrumb-parent-popup-title {
+	font-weight: 600;
+	color: #333333;
+}
+.adwindow-breadcrumb-parent-popup-body {
+	padding: 8px 12px;
+	max-height: 300px;
+	overflow-y: auto;
+}
+.adwindow-breadcrumb-parent-popup-grid {
+	display: grid;
+	grid-template-columns: fit-content(45%) minmax(0, 1fr);
+	gap: 4px 12px;
+	align-items: baseline;
+}
+.adwindow-breadcrumb-parent-popup-label {
+	color: #666666;
+	font-weight: 600;
+	min-width: 0;
+	overflow-wrap: break-word;
+}
+.adwindow-breadcrumb-parent-popup-value {
+	color: #222222;
+	min-width: 0;
+	word-break: break-word;
+}
+.adwindow-breadcrumb-parent-popup-empty {
+	color: #666666;
+	font-style: italic;
+}
+.adwindow-breadcrumb-parent-popup-statusline {
+	padding: 6px 12px;
+	border-top: 1px solid #d9d9d9;
+	background-color: #f9f9f9;
+	border-bottom-left-radius: 6px;
+	border-bottom-right-radius: 6px;
+	font-size: 11px;
+}
+
+@media only screen and (max-width: 700px) {
+	.adwindow-breadcrumb-summary {
+		max-width: 140px;
+	}
+}
+
 .adwindow-detailpane {
 	width: 100%; 
 	overflow-y: visible;
