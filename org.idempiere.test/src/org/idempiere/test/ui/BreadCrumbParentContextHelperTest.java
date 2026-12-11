@@ -30,6 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
@@ -47,9 +49,11 @@ import org.adempiere.util.GridRowCtx;
 import org.adempiere.webui.adwindow.BreadCrumbParentContextHelper;
 import org.adempiere.webui.adwindow.BreadCrumbParentContextHelper.FieldEntry;
 import org.compiere.model.GridField;
+import org.compiere.model.GridFieldVO;
 import org.compiere.model.GridTab;
 import org.compiere.model.GridWindow;
 import org.compiere.model.GridWindowVO;
+import org.compiere.model.Lookup;
 import org.compiere.model.MBPartner;
 import org.compiere.model.MBPartnerLocation;
 import org.compiere.model.MOrder;
@@ -60,6 +64,8 @@ import org.compiere.model.Obscure;
 import org.compiere.model.SystemIDs;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
+import org.compiere.util.KeyNamePair;
+import org.compiere.util.ValueNamePair;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
 import org.junit.jupiter.api.AfterEach;
@@ -627,5 +633,69 @@ public class BreadCrumbParentContextHelperTest extends AbstractTestCase {
 			dateOrderedField.getVO().FormatPattern = origPattern;
 			orderTab.dataIgnore();
 		}
+	}
+
+	@Test
+	public void testChosenMultipleSelectionPreservesQuotedKeysAndSplitsOrdinaryList() {
+		GridFieldVO vo = mock(GridFieldVO.class);
+		vo.IsDisplayedGrid = true;
+		vo.IsDisplayed = true;
+		vo.IsSelectionColumn = true;
+		vo.SeqNoSelection = 10;
+
+		Lookup listLookup = mock(Lookup.class);
+		when(listLookup.get("A,B")).thenReturn(new ValueNamePair("A,B", "Combined A/B"));
+		when(listLookup.get("A")).thenReturn(new ValueNamePair("A", "Alpha"));
+		when(listLookup.get("B")).thenReturn(new ValueNamePair("B", "Beta"));
+		when(listLookup.get("C")).thenReturn(new ValueNamePair("C", "Gamma"));
+		when(listLookup.getDisplay(any())).thenThrow(
+				new AssertionError("Should resolve each parsed key via lookup.get(key) without re-splitting in getDisplay"));
+
+		GridField chosenField = mock(GridField.class);
+		when(chosenField.getVO()).thenReturn(vo);
+		when(chosenField.getColumnName()).thenReturn("ChosenList");
+		when(chosenField.getHeader()).thenReturn("Chosen List");
+		when(chosenField.isSelectionColumn()).thenReturn(true);
+		when(chosenField.isDisplayedGrid(any(GridRowCtx.class), eq(true))).thenReturn(true);
+		when(chosenField.getDisplayType()).thenReturn(DisplayType.ChosenMultipleSelectionList);
+		when(chosenField.getLookup()).thenReturn(listLookup);
+
+		GridTab tab = mock(GridTab.class);
+		when(tab.getRowCount()).thenReturn(1);
+		when(tab.getCurrentRow()).thenReturn(0);
+		when(tab.isNew()).thenReturn(false);
+		when(tab.getAD_Table_ID()).thenReturn(0);
+		when(tab.getWindowNo()).thenReturn(1);
+		when(tab.getFields()).thenReturn(new GridField[] { chosenField });
+		when(tab.getField("ChosenList")).thenReturn(chosenField);
+
+		// Single quoted key containing a comma
+		when(tab.getValue(0, "ChosenList")).thenReturn("\"A,B\"");
+		List<FieldEntry> quotedOnly = BreadCrumbParentContextHelper.getPopoverFields(tab, 10);
+		assertEquals(1, quotedOnly.size());
+		assertEquals("Combined A/B", quotedOnly.get(0).value());
+
+		// Quoted key mixed with another key (and surrounding whitespace)
+		when(tab.getValue(0, "ChosenList")).thenReturn(" \"A,B\" , C ");
+		List<FieldEntry> quotedAndUnquoted = BreadCrumbParentContextHelper.getPopoverFields(tab, 10);
+		assertEquals(1, quotedAndUnquoted.size());
+		assertEquals("Combined A/B, Gamma", quotedAndUnquoted.get(0).value());
+
+		// Ordinary unquoted comma-separated list of two keys
+		when(tab.getValue(0, "ChosenList")).thenReturn("A,B");
+		List<FieldEntry> ordinaryList = BreadCrumbParentContextHelper.getPopoverFields(tab, 10);
+		assertEquals(1, ordinaryList.size());
+		assertEquals("Alpha, Beta", ordinaryList.get(0).value());
+
+		// Integer-keyed ChosenMultipleSelectionTable
+		Lookup tableLookup = mock(Lookup.class);
+		when(tableLookup.get(100)).thenReturn(new KeyNamePair(100, "First Record"));
+		when(tableLookup.get(101)).thenReturn(new KeyNamePair(101, "Second Record"));
+		when(chosenField.getDisplayType()).thenReturn(DisplayType.ChosenMultipleSelectionTable);
+		when(chosenField.getLookup()).thenReturn(tableLookup);
+		when(tab.getValue(0, "ChosenList")).thenReturn("100,101");
+		List<FieldEntry> tableList = BreadCrumbParentContextHelper.getPopoverFields(tab, 10);
+		assertEquals(1, tableList.size());
+		assertEquals("First Record, Second Record", tableList.get(0).value());
 	}
 }

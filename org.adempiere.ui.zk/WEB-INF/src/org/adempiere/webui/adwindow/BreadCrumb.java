@@ -260,7 +260,7 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 				infoBtn.addEventListener(Events.ON_CLICK, e -> {
 					parentHoverSeq++;
 					parentCloseSeq++;
-					if (isParentPopupOpenFor(entry)) {
+					if (isParentPopupOpenFor(entry) && isParentPopupPinned()) {
 						closeParentContextPopup();
 					} else {
 						showParentContextPopup(entry, infoBtn, true);

@@ -51,6 +51,7 @@ import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.Language;
 import org.compiere.util.Msg;
+import org.compiere.util.NamePair;
 import org.compiere.util.Util;
 
 /**
@@ -419,28 +420,75 @@ public final class BreadCrumbParentContextHelper {
 		if (lookup == null) {
 			return raw;
 		}
-		String[] tokens = raw.split(",");
+		List<String> tokens = parseChosenSelectionTokens(raw);
 		List<String> resolved = new ArrayList<>();
 		int dt = field.getDisplayType();
 		for (String token : tokens) {
-			String trimmed = token.trim();
-			if (trimmed.isEmpty()) {
-				continue;
-			}
-			Object key = trimmed;
+			Object key = token;
 			if (dt != DisplayType.ChosenMultipleSelectionList) {
 				try {
-					key = Integer.valueOf(trimmed);
+					key = Integer.valueOf(token);
 				} catch (NumberFormatException ignored) {
-					key = trimmed;
+					key = token;
 				}
 			}
-			String disp = lookup.getDisplay(key);
+			NamePair pair = lookup.get(key);
+			String disp = pair != null ? pair.toString() : "<" + key + ">";
 			if (!Util.isEmpty(disp, true) && !"<0>".equals(disp)) {
 				resolved.add(disp);
 			}
 		}
 		return String.join(", ", resolved);
+	}
+
+	/**
+	 * Parse a comma-separated chosen multiple-selection value, preserving keys enclosed in double quotes
+	 * (as written by {@code WChosenboxListEditor} when a key contains a comma).
+	 */
+	static List<String> parseChosenSelectionTokens(String raw) {
+		List<String> tokens = new ArrayList<>();
+		if (Util.isEmpty(raw, true)) {
+			return tokens;
+		}
+		StringBuilder current = new StringBuilder();
+		boolean inQuotes = false;
+		boolean wasQuoted = false;
+		int len = raw.length();
+		for (int i = 0; i < len; i++) {
+			char c = raw.charAt(i);
+			if (inQuotes) {
+				if (c == '"') {
+					if (i + 1 < len && raw.charAt(i + 1) == '"') {
+						current.append('"');
+						i++;
+					} else {
+						inQuotes = false;
+					}
+				} else {
+					current.append(c);
+				}
+			} else if (c == ',') {
+				String token = wasQuoted ? current.toString() : current.toString().trim();
+				if (!token.isEmpty()) {
+					tokens.add(token);
+				}
+				current.setLength(0);
+				wasQuoted = false;
+			} else if (c == '"' && !wasQuoted && current.toString().trim().isEmpty()) {
+				current.setLength(0);
+				inQuotes = true;
+				wasQuoted = true;
+			} else if (wasQuoted && Character.isWhitespace(c)) {
+				// ignore trailing whitespace after closing quote
+			} else {
+				current.append(c);
+			}
+		}
+		String token = wasQuoted ? current.toString() : current.toString().trim();
+		if (!token.isEmpty()) {
+			tokens.add(token);
+		}
+		return tokens;
 	}
 
 	private static String normalizeWhitespace(String text) {
