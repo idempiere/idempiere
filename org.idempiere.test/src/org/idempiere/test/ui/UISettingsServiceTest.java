@@ -1,0 +1,241 @@
+/***********************************************************************
+ * This file is part of iDempiere ERP Open Source                      *
+ * http://www.idempiere.org                                            *
+ *                                                                     *
+ * Copyright (C) Contributors                                          *
+ *                                                                     *
+ * This program is free software; you can redistribute it and/or       *
+ * modify it under the terms of the GNU General Public License         *
+ * as published by the Free Software Foundation; either version 2      *
+ * of the License, or (at your option) any later version.              *
+ *                                                                     *
+ * This program is distributed in the hope that it will be useful,     *
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of      *
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the        *
+ * GNU General Public License for more details.                        *
+ *                                                                     *
+ * You should have received a copy of the GNU General Public License   *
+ * along with this program; if not, write to the Free Software         *
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston,          *
+ * MA 02110-1301, USA.                                                 *
+ **********************************************************************/
+package org.idempiere.test.ui;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Properties;
+import java.util.Set;
+
+import org.adempiere.exceptions.AdempiereException;
+import org.adempiere.model.MTabCustomization;
+import org.adempiere.model.MWlistboxCustomization;
+import org.adempiere.webui.settings.SysConfigSettingService;
+import org.adempiere.webui.settings.SysConfigSettingService.SysConfigResolution;
+import org.adempiere.webui.settings.SysConfigSettingService.ValueSource;
+import org.adempiere.webui.settings.UISettingCategory;
+import org.adempiere.webui.settings.UISettingDescriptor;
+import org.adempiere.webui.settings.UISettingDescriptor.ValueType;
+import org.adempiere.webui.settings.UISettingRegistry;
+import org.adempiere.webui.settings.UserCustomizationService;
+import org.adempiere.webui.settings.UserCustomizationService.AdminHubItem;
+import org.adempiere.webui.settings.UserCustomizationService.ListboxCustomizationItem;
+import org.adempiere.webui.settings.UserCustomizationService.TabCustomizationItem;
+import org.adempiere.webui.settings.UserCustomizationService.ValuePreferenceItem;
+import org.compiere.model.MPreference;
+import org.compiere.model.MSysConfig;
+import org.compiere.model.MUserPreference;
+import org.compiere.model.SystemIDs;
+import org.compiere.util.Env;
+import org.compiere.util.KeyNamePair;
+import org.idempiere.test.AbstractTestCase;
+import org.junit.jupiter.api.Test;
+
+/**
+ * Tests for {@link UISettingRegistry}, {@link SysConfigSettingService}, and
+ * {@link UserCustomizationService}.
+ */
+public class UISettingsServiceTest extends AbstractTestCase {
+
+	@Test
+	public void testRegistryLoadsCoreCategoriesAndDescriptors() {
+		List<UISettingCategory> categories = UISettingRegistry.getCategories();
+		assertFalse(categories.isEmpty(), "Expected core UI setting categories");
+
+		Set<String> categoryIds = new HashSet<>();
+		for (UISettingCategory cat : categories) {
+			assertTrue(categoryIds.add(cat.getId()), "Duplicate category id: " + cat.getId());
+		}
+
+		List<UISettingDescriptor> descriptors = UISettingRegistry.getAllSysConfigSettings();
+		assertFalse(descriptors.isEmpty(), "Expected curated UI SysConfig descriptors");
+
+		Set<String> keys = new HashSet<>();
+		for (UISettingDescriptor desc : descriptors) {
+			assertTrue(keys.add(desc.getKey()), "Duplicate SysConfig key: " + desc.getKey());
+			assertTrue(categoryIds.contains(desc.getCategoryId()),
+					"Descriptor " + desc.getKey() + " references unknown category " + desc.getCategoryId());
+		}
+
+		List<UISettingDescriptor> pagingMatches = UISettingRegistry.search("ZK_PAGING_SIZE");
+		assertFalse(pagingMatches.isEmpty(), "Search by raw key ZK_PAGING_SIZE should match");
+		assertEquals(MSysConfig.ZK_PAGING_SIZE, pagingMatches.get(0).getKey());
+
+		List<UISettingDescriptor> themeMatches = UISettingRegistry.search("theme");
+		assertFalse(themeMatches.isEmpty(), "Search by label 'theme' should match");
+	}
+
+	@Test
+	public void testSysConfigScopeResolutionSaveAndReset() {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		int clientId = getAD_Client_ID();
+		int orgId = getAD_Org_ID();
+
+		SysConfigSettingService service = new SysConfigSettingService();
+		assertTrue(service.canManageSysConfig(ctx), "GardenWorld Admin should have SysConfig write access");
+
+		List<KeyNamePair> orgs = service.getAccessibleOrganizations(ctx);
+		assertFalse(orgs.isEmpty(), "Expected at least Tenant Level scope entry");
+		assertEquals(0, orgs.get(0).getKey(), "First scope entry should be AD_Org_ID=0 (Tenant Level)");
+
+		String syntheticKey = "TEST_UI_SETTING_" + System.nanoTime();
+		UISettingDescriptor desc = UISettingDescriptor.builder(
+				syntheticKey, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
+				.label("Synthetic Test Setting")
+				.description("Synthetic setting for unit test")
+				.defaultValue("42")
+				.range(1, 500)
+				.build();
+
+		// 1. Default resolution (no DB rows yet)
+		SysConfigResolution resDefault = service.resolve(ctx, desc, clientId, 0, trxName);
+		assertEquals("42", resDefault.getEffectiveValue());
+		assertEquals(ValueSource.DEFAULT, resDefault.getValueSource());
+		assertTrue(resDefault.isEditableAtScope());
+		assertFalse(resDefault.isHasDirectOverride());
+
+		// 2. Out-of-range integer validation
+		assertThrows(AdempiereException.class,
+				() -> service.saveValue(ctx, desc, clientId, 0, "999", trxName),
+				"Value above maxInt should be rejected");
+
+		// 3. Save at Tenant level (defaults to ConfigurationLevel = 'C')
+		service.saveValue(ctx, desc, clientId, 0, "100", trxName);
+		SysConfigResolution resTenant = service.resolve(ctx, desc, clientId, 0, trxName);
+		assertEquals("100", resTenant.getEffectiveValue());
+		assertEquals(ValueSource.TENANT, resTenant.getValueSource());
+		assertTrue(resTenant.isHasDirectOverride());
+		assertTrue(resTenant.isCanResetToInherited());
+
+		// 4. ConfigurationLevel 'C' should block saving at Org level
+		SysConfigResolution resOrgBlocked = service.resolve(ctx, desc, clientId, orgId, trxName);
+		assertEquals("100", resOrgBlocked.getEffectiveValue(), "Org should inherit Tenant value");
+		assertEquals(ValueSource.TENANT, resOrgBlocked.getValueSource());
+		assertFalse(resOrgBlocked.isEditableAtScope(), "C-level parameter should not be editable at Org scope");
+		assertThrows(AdempiereException.class,
+				() -> service.saveValue(ctx, desc, clientId, orgId, "150", trxName),
+				"Saving C-level parameter at Org scope should throw");
+
+		// 5. Promote synthetic tenant row to ConfigurationLevel 'O' and save an Org override
+		MSysConfig tenantRow = new org.compiere.model.Query(ctx, MSysConfig.Table_Name,
+				"Name=? AND AD_Client_ID=? AND AD_Org_ID=0", trxName)
+				.setParameters(syntheticKey, clientId)
+				.firstOnly();
+		assertNotNull(tenantRow);
+		tenantRow.setConfigurationLevel(MSysConfig.CONFIGURATIONLEVEL_Organization);
+		tenantRow.saveEx(trxName);
+
+		service.saveValue(ctx, desc, clientId, orgId, "200", trxName);
+		SysConfigResolution resOrg = service.resolve(ctx, desc, clientId, orgId, trxName);
+		assertEquals("200", resOrg.getEffectiveValue());
+		assertEquals(ValueSource.ORG, resOrg.getValueSource());
+		assertTrue(resOrg.isEditableAtScope());
+		assertTrue(resOrg.isCanResetToInherited());
+
+		// 6. Reset Org override -> falls back to Tenant value
+		assertTrue(service.resetOverride(ctx, desc, clientId, orgId, trxName));
+		SysConfigResolution resAfterOrgReset = service.resolve(ctx, desc, clientId, orgId, trxName);
+		assertEquals("100", resAfterOrgReset.getEffectiveValue());
+		assertEquals(ValueSource.TENANT, resAfterOrgReset.getValueSource());
+		assertFalse(resAfterOrgReset.isHasDirectOverride());
+
+		// 7. Reset Tenant override -> falls back to code Default
+		assertTrue(service.resetOverride(ctx, desc, clientId, 0, trxName));
+		SysConfigResolution resAfterTenantReset = service.resolve(ctx, desc, clientId, 0, trxName);
+		assertEquals("42", resAfterTenantReset.getEffectiveValue());
+		assertEquals(ValueSource.DEFAULT, resAfterTenantReset.getValueSource());
+	}
+
+	@Test
+	public void testUserCustomizationServicePersonalAndHub() {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		int userId = Env.getAD_User_ID(ctx);
+
+		UserCustomizationService service = new UserCustomizationService();
+		assertTrue(service.canEditUserPreferences(ctx), "GardenWorld Admin should have access to User Preference");
+
+		// UserPreference: verify MigrationScriptComment is untouched when updating another preference
+		MUserPreference pref = service.getUserPreference(ctx, trxName);
+		String originalComment = pref.getMigrationScriptComment();
+		boolean origToggle = pref.isToggleOnDoubleClick();
+		pref.setToggleOnDoubleClick(!origToggle);
+		pref.saveEx(trxName);
+		assertEquals(originalComment, pref.getMigrationScriptComment());
+
+		// Tab Customization list & delete
+		MTabCustomization tabCust = new MTabCustomization(ctx, 0, trxName);
+		tabCust.setAD_User_ID(userId);
+		tabCust.setAD_Tab_ID(186); // Order tab in Sales Order window
+		tabCust.setCustom("100,101");
+		tabCust.saveEx(trxName);
+
+		List<TabCustomizationItem> tabItems = service.listTabCustomizations(ctx, trxName);
+		assertTrue(tabItems.stream().anyMatch(i -> i.getTabCustomizationId() == tabCust.get_ID()),
+				"Created tab customization should appear in list");
+		assertTrue(service.deleteTabCustomization(ctx, tabCust.get_ID(), trxName));
+		assertFalse(service.listTabCustomizations(ctx, trxName).stream()
+				.anyMatch(i -> i.getTabCustomizationId() == tabCust.get_ID()),
+				"Deleted tab customization should no longer appear");
+
+		// Listbox Customization list & delete
+		String lbName = "TestListbox_" + System.nanoTime();
+		MWlistboxCustomization lbCust = new MWlistboxCustomization(ctx, 0, trxName);
+		lbCust.set_ValueNoCheck(MWlistboxCustomization.COLUMNNAME_AD_User_ID, userId);
+		lbCust.setWlistboxName(lbName);
+		lbCust.setCustom("Col1=120px");
+		lbCust.saveEx(trxName);
+
+		List<ListboxCustomizationItem> lbItems = service.listListboxCustomizations(ctx, trxName);
+		assertTrue(lbItems.stream().anyMatch(i -> i.getListboxCustomizationId() == lbCust.get_ID()));
+		assertTrue(service.deleteListboxCustomization(ctx, lbCust.get_ID(), trxName));
+
+		// Value Preference list (should include normal preferences and exclude RecentMenuItems)
+		String attrName = "TestAttr_" + System.nanoTime();
+		MPreference valPref = new MPreference(ctx, attrName, "TestVal", trxName);
+		valPref.setAD_User_ID(userId);
+		valPref.setAD_Window_ID(SystemIDs.WINDOW_SALES_ORDER);
+		valPref.setPreferenceFor("W");
+		valPref.saveEx(trxName);
+
+		List<ValuePreferenceItem> prefItems = service.listValuePreferences(ctx, trxName);
+		assertTrue(prefItems.stream().anyMatch(i -> i.getPreferenceId() == valPref.get_ID()));
+		assertTrue(prefItems.stream().noneMatch(i -> i.getAttribute() != null && i.getAttribute().endsWith("|RecentMenuItems")),
+				"Internal RecentMenuItems entries should be excluded");
+		assertTrue(service.deleteValuePreference(ctx, valPref.get_ID(), trxName));
+
+		// Admin Hub targets
+		List<AdminHubItem> hubItems = service.listAdminHubTargets(ctx);
+		assertFalse(hubItems.isEmpty(), "GardenWorld Admin should see Admin Customization Hub targets");
+		for (AdminHubItem item : hubItems) {
+			assertTrue(item.getWindowId() > 0, "Hub item should have valid window ID: " + item.getTableName());
+			assertTrue(item.getRecordCount() >= 0, "Hub item count should be non-negative: " + item.getTableName());
+		}
+	}
+}

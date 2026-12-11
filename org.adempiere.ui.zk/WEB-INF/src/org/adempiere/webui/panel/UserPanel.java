@@ -24,6 +24,7 @@ import java.util.logging.Level;
 import org.adempiere.util.Callback;
 import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.LayoutUtils;
+import org.adempiere.webui.adwindow.ADWindow;
 import org.adempiere.webui.apps.AEnv;
 import org.adempiere.webui.apps.DesktopRunnable;
 import org.adempiere.webui.component.Label;
@@ -34,6 +35,8 @@ import org.adempiere.webui.component.ToolBarButton;
 import org.adempiere.webui.component.Window;
 import org.adempiere.webui.desktop.IDesktop;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.settings.WUISettingsWindow;
+import org.adempiere.webui.settings.WUISettingsWindow.ActiveWindowContext;
 import org.adempiere.webui.theme.ThemeManager;
 import org.adempiere.webui.util.FeedbackManager;
 import org.adempiere.webui.util.Icon;
@@ -444,6 +447,12 @@ public class UserPanel implements EventListener<Event>, Composer<Component>, Ser
 		btnPreference.addEventListener(Events.ON_CLICK, evt -> { userPopup.close(); onPreference(); });
 		layout.appendChild(btnPreference);
 
+		ToolBarButton btnUISettings = new ToolBarButton();
+		btnUISettings.setLabel(WUISettingsWindow.getText(ctx, "UISettings", "UI Settings"));
+		btnUISettings.setSclass("user-menu-item");
+		btnUISettings.addEventListener(Events.ON_CLICK, evt -> { userPopup.close(); onUISettings(); });
+		layout.appendChild(btnUISettings);
+
 		ToolBarButton btnFeedback = new ToolBarButton();
 		btnFeedback.setLabel(Msg.getMsg(ctx, "Feedback"));
 		btnFeedback.setSclass("user-menu-item");
@@ -619,6 +628,21 @@ public class UserPanel implements EventListener<Event>, Composer<Component>, Ser
 		preferencePopup.setPage(component.getPage());
 		Component anchor = userProfileChip != null ? userProfileChip : lblUserNameValue;
 		LayoutUtils.openPopupWindow(anchor, preferencePopup, "after_start");
+	}
+
+	/**
+	 * Handle UI Settings action - opens or focuses the unified UI Settings tab
+	 */
+	private void onUISettings() {
+		ActiveWindowContext activeCtx = null;
+		try {
+			Component activeComp = SessionManager.getAppDesktop().getActiveWindow();
+			ADWindow adWin = ADWindow.findADWindow(activeComp);
+			activeCtx = ActiveWindowContext.from(adWin);
+		} catch (Exception ignored) {
+			// Home tab or non-ADWindow active
+		}
+		WUISettingsWindow.openOrFocus(activeCtx);
 	}
 
 	/**
