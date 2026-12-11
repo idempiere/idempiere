@@ -216,20 +216,58 @@ public class MAsset extends X_A_Asset {
 	}
 	
 	/**
-	 * Create asset from material receipt line
-	 * @param mInOut
-	 * @param sLine
-	 * @param deliveryCount
+	 * Create asset from customer shipment line
+	 * @param mInOut customer shipment
+	 * @param sLine shipment line
+	 * @param deliveryCount sequence of the asset when one asset per UOM is created, 0 otherwise
 	 */
 	public MAsset(MInOut mInOut, MInOutLine sLine, int deliveryCount) {
 		this(mInOut.getCtx(), 0, mInOut.get_TrxName());
+		setClientOrg(sLine);
 		setIsOwned(false);
 		setIsInPosession(false);
 		setA_Asset_CreateDate(new Timestamp(System.currentTimeMillis()));
-		setHelp(Msg.getMsg(MClient.get(getCtx()).getAD_Language(), "CreatedFromShipment: ", new Object[] { mInOut.getDocumentNo()}));
+		setHelp(Msg.getMsg(MClient.get(getCtx()).getAD_Language(), "CreatedFromShipment", new Object[] { mInOut.getDocumentNo()}));
 		setDateAcct(new Timestamp(System.currentTimeMillis()));
 		setDescription(sLine.getDescription());
-		
+
+		// Fill in product, business partner, name and asset group from the shipment,
+		// otherwise saving fails because Name is mandatory
+		String name = "";
+		if (sLine.getM_Product_ID() > 0)
+		{
+			MProduct product = MProduct.get(getCtx(), sLine.getM_Product_ID());
+			name += product.getName() + "-";
+			setM_Product_ID(product.getM_Product_ID());
+			setVersionNo(product.getVersionNo());
+			if (sLine.getM_AttributeSetInstance_ID() > 0)
+			{
+				MAttributeSetInstance asi = new MAttributeSetInstance(getCtx(), sLine.getM_AttributeSetInstance_ID(), get_TrxName());
+				setASI(asi);
+			}
+			// Asset Group from product category (same used in MInOut.completeIt)
+			int A_Asset_Group_ID = product.getA_Asset_Group_ID();
+			if (A_Asset_Group_ID > 0)
+				setA_Asset_Group_ID(A_Asset_Group_ID);
+		}
+		setC_BPartner_ID(mInOut.getC_BPartner_ID());
+		setC_BPartner_Location_ID(mInOut.getC_BPartner_Location_ID());
+		if (mInOut.getAD_User_ID() > 0)
+			setAD_User_ID(mInOut.getAD_User_ID());
+		MBPartner bp = MBPartner.get(getCtx(), mInOut.getC_BPartner_ID());
+		name += bp.getName() + "-" + mInOut.getDocumentNo();
+		if (deliveryCount > 0)
+		{
+			name += "_" + deliveryCount;
+			setQty(Env.ONE);
+		}
+		else
+		{
+			setQty(sLine.getMovementQty());
+		}
+		if (log.isLoggable(Level.FINE)) log.fine("name=" + name);
+		setValue(name);
+		setName(name);
 	}
 
 	/**
