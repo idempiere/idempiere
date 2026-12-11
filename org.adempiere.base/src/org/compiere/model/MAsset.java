@@ -265,7 +265,6 @@ public class MAsset extends X_A_Asset {
 		{
 			setQty(sLine.getMovementQty());
 		}
-		if (log.isLoggable(Level.FINE)) log.fine("name=" + name);
 		setValue(name);
 		setName(name);
 	}
