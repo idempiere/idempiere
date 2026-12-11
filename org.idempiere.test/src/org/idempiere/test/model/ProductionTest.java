@@ -313,7 +313,7 @@ public class ProductionTest extends AbstractTestCase {
 			production.setPP_Product_BOM_ID(bom.getPP_Product_BOM_ID());
 			production.saveEx();
 	
-			int productionCreate = 53226;
+			int productionCreate = DictionaryIDs.AD_Process.CREATE_UPDATE_PRODUCTION_LINES.id;
 			MProcess process = MProcess.get(Env.getCtx(), productionCreate);
 			ProcessInfo pi = new ProcessInfo(process.getName(), process.get_ID());
 			pi.setAD_Client_ID(getAD_Client_ID());
@@ -424,7 +424,7 @@ public class ProductionTest extends AbstractTestCase {
 			production.setPP_Product_BOM_ID(bom.getPP_Product_BOM_ID());
 			production.saveEx();
 	
-			int productionCreate = 53226;
+			int productionCreate = DictionaryIDs.AD_Process.CREATE_UPDATE_PRODUCTION_LINES.id;
 			MProcess process = MProcess.get(Env.getCtx(), productionCreate);
 			ProcessInfo pi = new ProcessInfo(process.getName(), process.get_ID());
 			pi.setAD_Client_ID(getAD_Client_ID());
@@ -536,7 +536,7 @@ public class ProductionTest extends AbstractTestCase {
 			production1.setPP_Product_BOM_ID(bom.getPP_Product_BOM_ID());
 			production1.saveEx();
 	
-			int productionCreate = 53226;
+			int productionCreate = DictionaryIDs.AD_Process.CREATE_UPDATE_PRODUCTION_LINES.id;
 			MProcess process = MProcess.get(Env.getCtx(), productionCreate);
 			ProcessInfo pi = new ProcessInfo(process.getName(), process.get_ID());
 			pi.setAD_Client_ID(getAD_Client_ID());
