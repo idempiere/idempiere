@@ -49,6 +49,8 @@ import org.adempiere.webui.window.FindWindow;
 import org.compiere.db.AdempiereDatabase;
 import org.compiere.model.GridField;
 import org.compiere.model.GridTab;
+import org.compiere.model.GridTabVO;
+import org.compiere.model.MColumn;
 import org.compiere.model.MTable;
 import org.compiere.model.MQuery;
 import org.compiere.util.DB;
@@ -231,6 +233,7 @@ public class FindWindowRelatedSearchTest
         {
             this.sourceTable = sourceTable;
             when(relatedTab.getTableName()).thenReturn(relatedTable);
+            when(relatedTab.getVO()).thenReturn(mock(GridTabVO.class));
             when(relatedTab.getLinkColumnName()).thenReturn(linkColumn);
             when(relatedTab.getKeyColumnName()).thenReturn(relatedTable + "_ID");
             MTable source = mock(MTable.class);
@@ -322,6 +325,67 @@ public class FindWindowRelatedSearchTest
                 + "find_related.RelatedInvoice_ID = C_Invoice.C_Invoice_ID AND find_related.GrandTotal > ?))",
                 List.of(BigDecimal.ZERO), filter);
             assertFalse(filter.sqlClause().contains("C_Invoice.RelatedInvoice_ID = C_Invoice.C_Invoice_ID"));
+        }
+    }
+
+    @Test
+    public void advancedSearchUsesTheConfiguredParentColumn()
+    {
+        for (boolean uuidKey : new boolean[] {false, true})
+        {
+            try (SearchFixture fixture = new SearchFixture("C_SalesDashboard", "AD_User", "SalesRep_ID", uuidKey);
+                 MockedStatic<MColumn> columns = mockStatic(MColumn.class))
+            {
+                // The ID is a mock lookup token; no dictionary record is created.
+                fixture.relatedTab.getVO().Parent_Column_ID = 1;
+                columns.when(() -> MColumn.getColumnName(Env.getCtx(), 1)).thenReturn("AD_User_ID");
+                fixture.criterion("Name", "=", "SuperUser", null, "AND", "", "", true);
+                for (int i = 0; i < 2; i++)
+                    assertFilter("(EXISTS(SELECT 1 FROM AD_User find_related WHERE "
+                        + "find_related.SalesRep_ID = C_SalesDashboard.AD_User_ID AND find_related.Name = ?))",
+                        List.of("SuperUser"), fixture.build());
+            }
+        }
+    }
+
+    @Test
+    public void configuredParentColumnIsRetainedInGroupedCriteria()
+    {
+        for (String conjunction : List.of("AND", "OR"))
+        {
+            try (SearchFixture fixture = new SearchFixture("C_SalesDashboard", "AD_User", "SalesRep_ID", false);
+                 MockedStatic<MColumn> columns = mockStatic(MColumn.class))
+            {
+                fixture.relatedTab.getVO().Parent_Column_ID = 1;
+                columns.when(() -> MColumn.getColumnName(Env.getCtx(), 1)).thenReturn("AD_User_ID");
+                fixture.criterion("Name", "=", "O'Reilly ?", null, "AND", "(", "", true);
+                fixture.criterion("EMail", "=", "one", null, conjunction, "", ")", true);
+                for (int i = 0; i < 2; i++)
+                    assertFilter("(EXISTS(SELECT 1 FROM AD_User find_related WHERE "
+                        + "find_related.SalesRep_ID = C_SalesDashboard.AD_User_ID AND (find_related.Name = ? "
+                        + conjunction + " find_related.EMail = ?)))",
+                        List.of("O'Reilly ?", "one"), fixture.build());
+            }
+        }
+    }
+
+    @Test
+    public void sameTableVirtualCriteriaKeepTheirOwnKeyWithAnExplicitParentColumn()
+    {
+        try (SearchFixture fixture = new SearchFixture("C_Invoice", "C_Invoice", "RelatedInvoice_ID", false);
+             MockedStatic<MColumn> columns = mockStatic(MColumn.class))
+        {
+            fixture.relatedTab.getVO().Parent_Column_ID = 1;
+            columns.when(() -> MColumn.getColumnName(Env.getCtx(), 1)).thenReturn("Ref_Invoice_ID");
+            fixture.criterion("VirtualTotal", ">", BigDecimal.ZERO, null, "AND", "", "", true);
+            GridField virtual = fixture.fields.get("VirtualTotal");
+            when(virtual.isVirtualColumn()).thenReturn(true);
+            when(virtual.getSearchColumnSQL()).thenReturn("C_Invoice.GrandTotal");
+            assertFilter("(EXISTS(SELECT 1 FROM C_Invoice find_related WHERE "
+                + "find_related.RelatedInvoice_ID = C_Invoice.Ref_Invoice_ID AND "
+                + "(SELECT C_Invoice.GrandTotal FROM C_Invoice WHERE "
+                + "C_Invoice.C_Invoice_ID = find_related.C_Invoice_ID) > ?))",
+                List.of(BigDecimal.ZERO), fixture.build());
         }
     }
 
