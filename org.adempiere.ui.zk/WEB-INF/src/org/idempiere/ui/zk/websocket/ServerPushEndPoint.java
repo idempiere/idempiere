@@ -24,10 +24,12 @@
  **********************************************************************/
 package org.idempiere.ui.zk.websocket;
 
+import java.io.EOFException;
 import java.io.IOException;
 import java.net.SocketTimeoutException;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.channels.ClosedChannelException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -48,6 +50,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Level;
@@ -440,7 +443,9 @@ public class ServerPushEndPoint {
 					current.close(new CloseReason(CloseReason.CloseCodes.NORMAL_CLOSURE, "Server push stopped"));
 				}
 			} catch (IOException | IllegalStateException e) {
-				log.log(Level.FINE, "Error closing WebSocket session", e);
+				if (log.isLoggable(Level.FINE)) {
+					log.log(Level.FINE, "Error closing WebSocket session", e);
+				}
 			}
 		}
 	}
@@ -460,7 +465,9 @@ public class ServerPushEndPoint {
 					current.close(new CloseReason(code, reason));
 				}
 			} catch (IOException | IllegalStateException e) {
-				log.log(Level.FINE, "Error closing WebSocket session", e);
+				if (log.isLoggable(Level.FINE)) {
+					log.log(Level.FINE, "Error closing WebSocket session", e);
+				}
 			}
 		}
 	}
@@ -510,7 +517,9 @@ public class ServerPushEndPoint {
 				try {
 					sess.close(new CloseReason(CloseReason.CloseCodes.VIOLATED_POLICY, "Unauthorized WebSocket connection"));
 				} catch (IOException | IllegalStateException e) {
-					log.log(Level.FINE, "Error closing rejected WebSocket session", e);
+					if (log.isLoggable(Level.FINE)) {
+						log.log(Level.FINE, "Error closing rejected WebSocket session", e);
+					}
 				}
 			}
 			return;
@@ -585,7 +594,9 @@ public class ServerPushEndPoint {
 			try {
 				sess.close(new CloseReason(CloseReason.CloseCodes.VIOLATED_POLICY, "Unauthorized WebSocket connection"));
 			} catch (IOException | IllegalStateException e) {
-				log.log(Level.FINE, "Error closing rejected WebSocket session", e);
+				if (log.isLoggable(Level.FINE)) {
+					log.log(Level.FINE, "Error closing rejected WebSocket session", e);
+				}
 			}
 		}
 	}
@@ -688,7 +699,32 @@ public class ServerPushEndPoint {
 	 */
 	@OnError
 	public void onError(Session sess, Throwable throwable) {
-		log.log(Level.WARNING, throwable.getMessage(), throwable);	
+		if (throwable == null) {
+			return;
+		}
+		if (isExpectedDisconnect(sess, throwable)) {
+			if (log.isLoggable(Level.FINE)) {
+				log.log(Level.FINE, "WebSocket server push connection closed/disconnected", throwable);
+			}
+		} else {
+			log.log(Level.WARNING, throwable.getMessage(), throwable);
+		}
+	}
+
+	private boolean isExpectedDisconnect(Session sess, Throwable throwable) {
+		boolean sessionClosed = closeRequested || sess == null || !sess.isOpen();
+		Throwable current = throwable;
+		for (int depth = 0; current != null && depth < 8; depth++) {
+			if (current instanceof ClosedChannelException
+					|| current instanceof EOFException
+					|| current instanceof SocketTimeoutException
+					|| current instanceof TimeoutException
+					|| (sessionClosed && current instanceof IOException)) {
+				return true;
+			}
+			current = current.getCause();
+		}
+		return false;
 	}
 
 	// Track the "tail" of the execution chain. Start with a completed future.
@@ -906,7 +942,9 @@ public class ServerPushEndPoint {
 				        		}
 				        	} catch (Throwable e) {
 				        		if (resourcesShutdown) {
-				        			log.log(Level.FINE, "Aborted /zkau request during shutdown", e);
+				        			if (log.isLoggable(Level.FINE)) {
+				        				log.log(Level.FINE, "Aborted /zkau request during shutdown", e);
+				        			}
 				        			sendText(session, errorResponse(503, "Error: Server shutting down", sid));
 				        		} else {
 				        			log.log(Level.WARNING, "Error processing /zkau request", e);
@@ -1076,7 +1114,9 @@ public class ServerPushEndPoint {
 				target.addAll(newCookies);
 			}
 		} catch (IllegalStateException e) {
-			log.log(Level.FINE, "HTTP session invalidated while storing response cookies", e);
+			if (log.isLoggable(Level.FINE)) {
+				log.log(Level.FINE, "HTTP session invalidated while storing response cookies", e);
+			}
 		}
 	}
 
