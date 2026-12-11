@@ -24,6 +24,7 @@ import static org.compiere.model.SystemIDs.REFERENCE_DATATYPE_BUTTON;
 import static org.compiere.model.SystemIDs.REFERENCE_DATATYPE_CHART;
 import static org.compiere.model.SystemIDs.REFERENCE_DATATYPE_CHOSEN_MULTIPLE_SELECTION_LIST;
 import static org.compiere.model.SystemIDs.REFERENCE_DATATYPE_CHOSEN_MULTIPLE_SELECTION_SEARCH;
+import static org.compiere.model.SystemIDs.REFERENCE_DATATYPE_CHOSEN_MULTIPLE_SELECTION_SEARCH_EDITABLE;
 import static org.compiere.model.SystemIDs.REFERENCE_DATATYPE_CHOSEN_MULTIPLE_SELECTION_TABLE;
 import static org.compiere.model.SystemIDs.REFERENCE_DATATYPE_COLOR;
 import static org.compiere.model.SystemIDs.REFERENCE_DATATYPE_COSTPRICE;
@@ -194,6 +195,8 @@ public final class DisplayType
 	public static final int ChosenMultipleSelectionTable = REFERENCE_DATATYPE_CHOSEN_MULTIPLE_SELECTION_TABLE;
 	
 	public static final int ChosenMultipleSelectionSearch = REFERENCE_DATATYPE_CHOSEN_MULTIPLE_SELECTION_SEARCH;
+	
+	public static final int ChosenMultipleSelectionSearchEditable = REFERENCE_DATATYPE_CHOSEN_MULTIPLE_SELECTION_SEARCH_EDITABLE;
 	
 	public static final int SchedulerState = REFERENCE_DATATYPE_SCHEDULER_STATE;
 
@@ -424,6 +427,7 @@ public final class DisplayType
 			|| displayType == ChosenMultipleSelectionList
 			|| displayType == ChosenMultipleSelectionTable
 			|| displayType == ChosenMultipleSelectionSearch
+			|| displayType == ChosenMultipleSelectionSearchEditable
 			|| displayType == TimeZoneId
 			|| displayType == UUID || displayType == RecordUU
 			|| displayType == TableDirUU || displayType == TableUU || displayType == SearchUU
@@ -556,6 +560,7 @@ public final class DisplayType
 			|| displayType == RadiogroupList
 			|| displayType == ChosenMultipleSelectionTable
 			|| displayType == ChosenMultipleSelectionSearch
+			|| displayType == ChosenMultipleSelectionSearchEditable
 			|| displayType == ChosenMultipleSelectionList)
 			return true;
 		
@@ -650,6 +655,18 @@ public final class DisplayType
 		return (   displayType == ChosenMultipleSelectionList
 				|| displayType == ChosenMultipleSelectionSearch
 				|| displayType == ChosenMultipleSelectionTable);
+	}
+	
+	/**
+	 * Is chosen multiple selection with editable columns type.<br/>
+	 * It is not included in {@link #isChosenMultipleSelection(int)} nor in {@link #isMultiID(int)}
+	 * because its value is not a comma separated list of IDs (see {@link EditableMultiSelection}).
+	 * @param displayType
+	 * @return true if displayType is ChosenMultipleSelectionSearchEditable
+	 */
+	public static boolean isEditableChosenMultipleSelection(int displayType)
+	{
+		return displayType == ChosenMultipleSelectionSearchEditable;
 	}
 	
 	/**
@@ -1124,6 +1141,8 @@ public final class DisplayType
 			return "ChosenMultipleSelectionList";
 		case ChosenMultipleSelectionSearch:
 			return "ChosenMultipleSelectionSearch";
+		case ChosenMultipleSelectionSearchEditable:
+			return "ChosenMultipleSelectionSearchEditable";
 		case ChosenMultipleSelectionTable:
 			return "ChosenMultipleSelectionTable";
 		case Color:

@@ -35,6 +35,7 @@ import org.compiere.util.CCache;
 import org.compiere.util.CLogMgt;
 import org.compiere.util.DB;
 import org.compiere.util.DisplayType;
+import org.compiere.util.EditableMultiSelection;
 import org.compiere.util.Env;
 import org.compiere.util.KeyNamePair;
 import org.compiere.util.NamePair;
@@ -237,6 +238,37 @@ public final class MLookup extends Lookup implements Serializable
 	}
 
 	/**
+	 * Get display text of a {@link DisplayType#ChosenMultipleSelectionSearchEditable} value:
+	 * the names of the selected records, separated by comma.
+	 * @param value value in the format of {@link EditableMultiSelection}
+	 * @return display text
+	 */
+	private String getEditableMultiSelectionDisplay(String value)
+	{
+		List<Integer> ids;
+		try
+		{
+			ids = EditableMultiSelection.parse(value).getIDs();
+		}
+		catch (IllegalArgumentException e)
+		{
+			return "<" + value + ">";
+		}
+		StringBuilder builder = new StringBuilder();
+		for (Integer id : ids)
+		{
+			if (builder.length() > 0)
+				builder.append(", ");
+			NamePair display = get(id);
+			if (display == null)
+				builder.append("<").append(id).append(">");
+			else
+				builder.append(display.toString());
+		}
+		return builder.toString();
+	}
+
+	/**
 	 *	Get Display Text.<br/>
 	 *  If not found, return key embedded in "&lt;&gt;".
 	 *  @param key key value
@@ -247,6 +279,8 @@ public final class MLookup extends Lookup implements Serializable
 		if (key == null)
 			return "";		
 		//		
+		if (DisplayType.isEditableChosenMultipleSelection(m_info.DisplayType))
+			return getEditableMultiSelectionDisplay(key.toString());
 		if (m_info.DisplayType==DisplayType.ChosenMultipleSelectionList || m_info.DisplayType==DisplayType.ChosenMultipleSelectionSearch
 			|| m_info.DisplayType==DisplayType.ChosenMultipleSelectionTable)
 		{
