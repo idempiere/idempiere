@@ -36,6 +36,7 @@ import org.adempiere.webui.LayoutUtils;
 import org.adempiere.webui.adwindow.ADWindow;
 import org.adempiere.webui.adwindow.ADWindowContent;
 import org.adempiere.webui.apps.AEnv;
+import org.adempiere.webui.apps.AbstractProcessDialog;
 import org.adempiere.webui.component.Button;
 import org.adempiere.webui.component.Checkbox;
 import org.adempiere.webui.component.Combobox;
@@ -44,6 +45,8 @@ import org.adempiere.webui.component.Tab.DecorateInfo;
 import org.adempiere.webui.component.Textbox;
 import org.adempiere.webui.component.ToolBarButton;
 import org.adempiere.webui.component.Window;
+import org.adempiere.webui.panel.ADForm;
+import org.adempiere.webui.panel.InfoPanel;
 import org.adempiere.webui.session.SessionManager;
 import org.adempiere.webui.settings.SysConfigSettingService.SysConfigResolution;
 import org.adempiere.webui.settings.SysConfigSettingService.ValueSource;
@@ -58,16 +61,28 @@ import org.adempiere.webui.util.Icon;
 import org.adempiere.webui.util.ZKUpdateUtil;
 import org.adempiere.webui.window.Dialog;
 import org.adempiere.webui.window.WGadgets;
+import org.compiere.model.GridField;
 import org.compiere.model.GridTab;
+import org.compiere.model.MForm;
+import org.compiere.model.MInfoWindow;
 import org.compiere.model.MMenu;
+import org.compiere.model.MProcess;
 import org.compiere.model.MQuery;
 import org.compiere.model.MRole;
 import org.compiere.model.MSysConfig;
+import org.compiere.model.MTab;
+import org.compiere.model.MTable;
 import org.compiere.model.MToolBarButtonRestrict;
+import org.compiere.model.MUserDefForm;
+import org.compiere.model.MUserDefInfo;
+import org.compiere.model.MUserDefProc;
 import org.compiere.model.MUserDefWin;
 import org.compiere.model.MUserPreference;
+import org.compiere.model.MWindow;
+import org.compiere.model.Query;
 import org.compiere.model.SystemIDs;
 import org.compiere.model.X_AD_UserPreference;
+import org.idempiere.db.util.SQLFragment;
 import org.compiere.util.CLogger;
 import org.compiere.util.Env;
 import org.compiere.util.KeyNamePair;
@@ -96,23 +111,63 @@ public class WUISettingsWindow extends Window {
 	private static final String DESKTOP_ATTR_KEY = "org.adempiere.webui.settings.WUISettingsWindow";
 
 	/**
-	 * Snapshot of the {@link ADWindow} that was active when the user opened UI Settings.
+	 * Type of active UI component captured when the user opens UI Settings.
+	 */
+	public enum ActiveTargetType {
+		WINDOW,
+		INFO_WINDOW,
+		PROCESS,
+		FORM
+	}
+
+	/**
+	 * Snapshot of the active window, info window, process/report dialog, or form
+	 * when the user opened UI Settings.
 	 */
 	public static final class ActiveWindowContext {
-		private final int adWindowId;
+		private final ActiveTargetType targetType;
+		private final int targetId;
 		private final String windowTitle;
 		private final int activeTabId;
 		private final String activeTabName;
+		private final boolean report;
 
 		public ActiveWindowContext(int adWindowId, String windowTitle, int activeTabId, String activeTabName) {
-			this.adWindowId = adWindowId;
-			this.windowTitle = windowTitle;
+			this(ActiveTargetType.WINDOW, adWindowId, windowTitle, activeTabId, activeTabName, false);
+		}
+
+		public ActiveWindowContext(ActiveTargetType targetType, int targetId, String title,
+				int activeTabId, String activeTabName, boolean report) {
+			this.targetType = targetType != null ? targetType : ActiveTargetType.WINDOW;
+			this.targetId = targetId;
+			this.windowTitle = title;
 			this.activeTabId = activeTabId;
 			this.activeTabName = activeTabName;
+			this.report = report;
+		}
+
+		public ActiveTargetType getTargetType() {
+			return targetType;
+		}
+
+		public int getTargetId() {
+			return targetId;
 		}
 
 		public int getAD_Window_ID() {
-			return adWindowId;
+			return targetType == ActiveTargetType.WINDOW ? targetId : 0;
+		}
+
+		public int getAD_InfoWindow_ID() {
+			return targetType == ActiveTargetType.INFO_WINDOW ? targetId : 0;
+		}
+
+		public int getAD_Process_ID() {
+			return targetType == ActiveTargetType.PROCESS ? targetId : 0;
+		}
+
+		public int getAD_Form_ID() {
+			return targetType == ActiveTargetType.FORM ? targetId : 0;
 		}
 
 		public String getWindowTitle() {
@@ -125,6 +180,71 @@ public class WUISettingsWindow extends Window {
 
 		public String getActiveTabName() {
 			return activeTabName;
+		}
+
+		public boolean isReport() {
+			return report;
+		}
+
+		/**
+		 * Capture context from an active desktop component (Window, Info Window,
+		 * Process/Report Dialog, or Form), or return null if unsupported.
+		 * @param activeComp active component from {@code IDesktop.getActiveWindow()}
+		 * @return snapshot or null
+		 */
+		public static ActiveWindowContext from(Component activeComp) {
+			if (activeComp == null || activeComp instanceof WUISettingsWindow)
+				return null;
+
+			ADWindow adWin = ADWindow.findADWindow(activeComp);
+			if (adWin != null)
+				return from(adWin);
+
+			if (activeComp instanceof InfoPanel infoPanel) {
+				int infoWindowId = infoPanel.getAD_InfoWindow_ID();
+				if (infoWindowId > 0) {
+					MInfoWindow infoWin = MInfoWindow.get(infoWindowId, null);
+					String title = infoWin != null ? infoWin.get_Translation(MInfoWindow.COLUMNNAME_Name) : null;
+					if (Util.isEmpty(title, true))
+						title = infoWin != null ? infoWin.getName() : infoPanel.getTitle();
+					if (Util.isEmpty(title, true))
+						title = "Info Window #" + infoWindowId;
+					return new ActiveWindowContext(ActiveTargetType.INFO_WINDOW, infoWindowId, title, 0, null, false);
+				}
+				return null;
+			}
+
+			if (activeComp instanceof AbstractProcessDialog procDialog) {
+				int processId = procDialog.getAD_Process_ID();
+				if (processId > 0) {
+					MProcess proc = MProcess.get(Env.getCtx(), processId);
+					boolean isReport = proc != null && proc.isReport();
+					String title = proc != null ? proc.get_Translation(MProcess.COLUMNNAME_Name) : null;
+					if (Util.isEmpty(title, true))
+						title = procDialog.getName();
+					if (Util.isEmpty(title, true))
+						title = (isReport ? "Report #" : "Process #") + processId;
+					return new ActiveWindowContext(ActiveTargetType.PROCESS, processId, title, 0, null, isReport);
+				}
+				return null;
+			}
+
+			if (activeComp instanceof ADForm form) {
+				int formId = form.getAD_Form_ID();
+				if (formId > 0) {
+					String title = form.getFormName();
+					if (Util.isEmpty(title, true)) {
+						MForm mForm = MForm.get(Env.getCtx(), formId);
+						title = mForm != null ? mForm.get_Translation(MForm.COLUMNNAME_Name) : null;
+					}
+					if (Util.isEmpty(title, true))
+						title = "Form #" + formId;
+					return new ActiveWindowContext(ActiveTargetType.FORM, formId, title, 0, null, false);
+				}
+				return null;
+			}
+
+			return null;
 		}
 
 		/**
@@ -1417,19 +1537,36 @@ public class WUISettingsWindow extends Window {
 				getText(ctx, "WindowAndUICustomizations", "Window & UI Customizations"),
 				"Central hub for window, tab, field, info window, process, form, theme, toolbar, style, status line, and context help customizations.");
 
-		// Contextual Active Window Card
-		if (activeWindowContext != null) {
+		// Contextual Active Window / Info / Process / Form Card
+		if (activeWindowContext != null && activeWindowContext.getTargetId() > 0) {
 			Div ctxCard = new Div();
 			ctxCard.setSclass("ui-settings-context-card");
 
 			Div ctxInfo = new Div();
 			ctxInfo.setSclass("ui-settings-context-info");
-			Label badge = new Label("ACTIVE WINDOW");
+			String badgeText;
+			switch (activeWindowContext.getTargetType()) {
+			case INFO_WINDOW:
+				badgeText = "ACTIVE INFO WINDOW";
+				break;
+			case PROCESS:
+				badgeText = activeWindowContext.isReport() ? "ACTIVE REPORT" : "ACTIVE PROCESS";
+				break;
+			case FORM:
+				badgeText = "ACTIVE FORM";
+				break;
+			case WINDOW:
+			default:
+				badgeText = "ACTIVE WINDOW";
+				break;
+			}
+			Label badge = new Label(badgeText);
 			badge.setSclass("ui-settings-context-badge");
 			ctxInfo.appendChild(badge);
 
 			String winLabel = activeWindowContext.getWindowTitle();
-			if (!Util.isEmpty(activeWindowContext.getActiveTabName(), true)) {
+			if (activeWindowContext.getTargetType() == ActiveTargetType.WINDOW
+					&& !Util.isEmpty(activeWindowContext.getActiveTabName(), true)) {
 				winLabel += " \u2022 " + activeWindowContext.getActiveTabName();
 			}
 			Label title = new Label(winLabel);
@@ -1440,43 +1577,201 @@ public class WUISettingsWindow extends Window {
 			Div ctxActions = new Div();
 			ctxActions.setSclass("ui-settings-context-actions");
 
-			int userDefWinId = Env.getZoomWindowID(MUserDefWin.Table_ID, 0);
-			if (userDefWinId > 0 && MRole.getDefault(ctx, false).getWindowAccess(userDefWinId) != null) {
-				Button custWinBtn = new Button("Customize Window");
-				custWinBtn.setSclass("ui-settings-btn-primary");
-				custWinBtn.addEventListener(Events.ON_CLICK, evt -> {
-					MQuery q = new MQuery(MUserDefWin.Table_Name);
-					q.addRestriction(MUserDefWin.COLUMNNAME_AD_Window_ID, MQuery.EQUAL, activeWindowContext.getAD_Window_ID());
-					AEnv.zoom(userDefWinId, q);
-				});
-				ctxActions.appendChild(custWinBtn);
+			MRole role = MRole.getDefault(ctx, false);
+			switch (activeWindowContext.getTargetType()) {
+			case WINDOW: {
+				int userDefWinId = Env.getZoomWindowID(MUserDefWin.Table_ID, 0);
+				if (userDefWinId > 0 && role.getWindowAccess(userDefWinId) != null) {
+					Button custWinBtn = new Button("Customize Window");
+					custWinBtn.setSclass("ui-settings-btn-primary");
+					custWinBtn.addEventListener(Events.ON_CLICK, evt ->
+							openOrCreateCustomizationRecord(userDefWinId, MUserDefWin.Table_Name,
+									MUserDefWin.COLUMNNAME_AD_Window_ID, activeWindowContext.getAD_Window_ID()));
+					ctxActions.appendChild(custWinBtn);
+				}
+
+				int toolbarRestrictWinId = Env.getZoomWindowID(MToolBarButtonRestrict.Table_ID, 0);
+				if (toolbarRestrictWinId > 0 && role.getWindowAccess(toolbarRestrictWinId) != null) {
+					Button restrictBtn = new Button("Toolbar Restrictions");
+					restrictBtn.setSclass("ui-settings-btn-secondary");
+					restrictBtn.addEventListener(Events.ON_CLICK, evt ->
+							openOrCreateCustomizationRecord(toolbarRestrictWinId, MToolBarButtonRestrict.Table_Name,
+									MToolBarButtonRestrict.COLUMNNAME_AD_Window_ID, activeWindowContext.getAD_Window_ID()));
+					ctxActions.appendChild(restrictBtn);
+				}
+
+				Button myCustBtn = new Button("My Grid Layouts");
+				myCustBtn.setSclass("ui-settings-btn-secondary");
+				myCustBtn.addEventListener(Events.ON_CLICK, evt -> selectCategory(UISettingCategory.ID_MY_CUSTOMIZATIONS));
+				ctxActions.appendChild(myCustBtn);
+				break;
+			}
+			case INFO_WINDOW: {
+				int userDefInfoWinId = Env.getZoomWindowID(MUserDefInfo.Table_ID, 0);
+				if (userDefInfoWinId > 0 && role.getWindowAccess(userDefInfoWinId) != null) {
+					Button custInfoBtn = new Button("Customize Info Window");
+					custInfoBtn.setSclass("ui-settings-btn-primary");
+					custInfoBtn.addEventListener(Events.ON_CLICK, evt ->
+							openOrCreateCustomizationRecord(userDefInfoWinId, MUserDefInfo.Table_Name,
+									MUserDefInfo.COLUMNNAME_AD_InfoWindow_ID, activeWindowContext.getAD_InfoWindow_ID()));
+					ctxActions.appendChild(custInfoBtn);
+				}
+
+				Button myCustBtn = new Button("My Grid Layouts");
+				myCustBtn.setSclass("ui-settings-btn-secondary");
+				myCustBtn.addEventListener(Events.ON_CLICK, evt -> selectCategory(UISettingCategory.ID_MY_CUSTOMIZATIONS));
+				ctxActions.appendChild(myCustBtn);
+				break;
+			}
+			case PROCESS: {
+				int userDefProcWinId = Env.getZoomWindowID(MUserDefProc.Table_ID, 0);
+				if (userDefProcWinId > 0 && role.getWindowAccess(userDefProcWinId) != null) {
+					Button custProcBtn = new Button(activeWindowContext.isReport() ? "Customize Report" : "Customize Process");
+					custProcBtn.setSclass("ui-settings-btn-primary");
+					custProcBtn.addEventListener(Events.ON_CLICK, evt ->
+							openOrCreateCustomizationRecord(userDefProcWinId, MUserDefProc.Table_Name,
+									MUserDefProc.COLUMNNAME_AD_Process_ID, activeWindowContext.getAD_Process_ID()));
+					ctxActions.appendChild(custProcBtn);
+				}
+
+				int toolbarRestrictWinId = Env.getZoomWindowID(MToolBarButtonRestrict.Table_ID, 0);
+				if (toolbarRestrictWinId > 0 && role.getWindowAccess(toolbarRestrictWinId) != null) {
+					Button restrictBtn = new Button("Toolbar Restrictions");
+					restrictBtn.setSclass("ui-settings-btn-secondary");
+					restrictBtn.addEventListener(Events.ON_CLICK, evt ->
+							openOrCreateCustomizationRecord(toolbarRestrictWinId, MToolBarButtonRestrict.Table_Name,
+									MToolBarButtonRestrict.COLUMNNAME_AD_Process_ID, activeWindowContext.getAD_Process_ID()));
+					ctxActions.appendChild(restrictBtn);
+				}
+				break;
+			}
+			case FORM: {
+				int userDefFormWinId = Env.getZoomWindowID(MUserDefForm.Table_ID, 0);
+				if (userDefFormWinId > 0 && role.getWindowAccess(userDefFormWinId) != null) {
+					Button custFormBtn = new Button("Customize Form");
+					custFormBtn.setSclass("ui-settings-btn-primary");
+					custFormBtn.addEventListener(Events.ON_CLICK, evt ->
+							openOrCreateCustomizationRecord(userDefFormWinId, MUserDefForm.Table_Name,
+									MUserDefForm.COLUMNNAME_AD_Form_ID, activeWindowContext.getAD_Form_ID()));
+					ctxActions.appendChild(custFormBtn);
+				}
+				break;
+			}
 			}
 
-			int toolbarRestrictWinId = Env.getZoomWindowID(MToolBarButtonRestrict.Table_ID, 0);
-			if (toolbarRestrictWinId > 0 && MRole.getDefault(ctx, false).getWindowAccess(toolbarRestrictWinId) != null) {
-				Button restrictBtn = new Button("Toolbar Restrictions");
-				restrictBtn.setSclass("ui-settings-btn-secondary");
-				restrictBtn.addEventListener(Events.ON_CLICK, evt -> {
-					MQuery q = new MQuery(MToolBarButtonRestrict.Table_Name);
-					q.addRestriction(MToolBarButtonRestrict.COLUMNNAME_AD_Window_ID, MQuery.EQUAL, activeWindowContext.getAD_Window_ID());
-					AEnv.zoom(toolbarRestrictWinId, q);
-				});
-				ctxActions.appendChild(restrictBtn);
+			if (!ctxActions.getChildren().isEmpty()) {
+				ctxCard.appendChild(ctxActions);
+				contentBody.appendChild(ctxCard);
 			}
-
-			Button myCustBtn = new Button("My Grid Layouts");
-			myCustBtn.setSclass("ui-settings-btn-secondary");
-			myCustBtn.addEventListener(Events.ON_CLICK, evt -> selectCategory(UISettingCategory.ID_MY_CUSTOMIZATIONS));
-			ctxActions.appendChild(myCustBtn);
-
-			ctxCard.appendChild(ctxActions);
-			contentBody.appendChild(ctxCard);
 		}
 
 		// Hub Grid
 		Div gridWrap = new Div();
 		renderAdminHubGrid(gridWrap, adminHubItems);
 		contentBody.appendChild(gridWrap);
+	}
+
+	/**
+	 * Open the customization window filtered to existing active records for the target ID,
+	 * or open it in new-record mode pre-populated with {@code columnName = targetId} when none exist.
+	 * Handles both header-tab windows (e.g. {@code AD_UserDef_Win}) and detail-tab windows
+	 * (e.g. {@code AD_ToolBarButtonRestrict} under {@code AD_Role}).
+	 */
+	private void openOrCreateCustomizationRecord(int targetWindowId, String tableName, String columnName, int targetId) {
+		int existingCount = new Query(ctx, tableName, columnName + "=?", null)
+				.setParameters(targetId)
+				.setOnlyActiveRecords(true)
+				.setApplyAccessFilter(true, false)
+				.count();
+
+		MWindow targetWindow = MWindow.get(ctx, targetWindowId);
+		MTab[] tabs = targetWindow != null ? targetWindow.getTabs(false, null) : null;
+		boolean isHeaderTab = false;
+		int detailTabIndex = -1;
+		if (tabs != null) {
+			for (int i = 0; i < tabs.length; i++) {
+				MTable tabTable = MTable.get(ctx, tabs[i].getAD_Table_ID());
+				if (tabTable != null && tableName.equalsIgnoreCase(tabTable.getTableName())) {
+					if (i == 0) {
+						isHeaderTab = true;
+					} else if (detailTabIndex < 0) {
+						detailTabIndex = i;
+					}
+					break;
+				}
+			}
+		}
+
+		if (existingCount > 0) {
+			MQuery q = new MQuery(tableName);
+			q.addRestriction(columnName, MQuery.EQUAL, targetId);
+			if (!isHeaderTab) {
+				q.setZoomTableName(tableName);
+				q.setZoomColumnName(columnName);
+				q.setZoomValue(Integer.valueOf(targetId));
+			}
+			q.setRecordCount(existingCount);
+			SessionManager.getAppDesktop().openWindow(targetWindowId, q, null);
+			return;
+		}
+
+		if (isHeaderTab) {
+			MQuery q = new MQuery(tableName);
+			q.addRestriction(new SQLFragment("1=2"));
+			q.setRecordCount(0);
+			SessionManager.getAppDesktop().openWindow(targetWindowId, q, result -> {
+				if (result == null)
+					return;
+				ADWindowContent content = result.getADWindowContent();
+				if (content == null)
+					return;
+				GridTab gridTab = content.getActiveGridTab();
+				if (gridTab != null && tableName.equalsIgnoreCase(gridTab.getTableName())) {
+					if (!gridTab.isNew()) {
+						content.onNew();
+					}
+					setTabFieldValue(gridTab, columnName, Integer.valueOf(targetId));
+				}
+			});
+		} else if (detailTabIndex > 0) {
+			MQuery q = null;
+			MTable headerTable = MTable.get(ctx, tabs[0].getAD_Table_ID());
+			if (headerTable != null && MRole.Table_Name.equalsIgnoreCase(headerTable.getTableName())) {
+				q = new MQuery(MRole.Table_Name);
+				q.addRestriction(MRole.COLUMNNAME_AD_Role_ID, MQuery.EQUAL, Env.getAD_Role_ID(ctx));
+				q.setRecordCount(1);
+			}
+			final int targetDetailIdx = detailTabIndex;
+			SessionManager.getAppDesktop().openWindow(targetWindowId, q, result -> {
+				if (result == null)
+					return;
+				ADWindowContent content = result.getADWindowContent();
+				if (content == null)
+					return;
+				if (content.getADTab().getTabCount() > targetDetailIdx) {
+					content.getADTab().updateSelectedIndex(0, targetDetailIdx);
+					GridTab detailTab = content.getActiveGridTab();
+					if (detailTab != null && tableName.equalsIgnoreCase(detailTab.getTableName())) {
+						if (!detailTab.isNew()) {
+							content.onNew();
+						}
+						setTabFieldValue(detailTab, columnName, Integer.valueOf(targetId));
+					}
+				}
+			});
+		} else {
+			AEnv.zoom(targetWindowId, null);
+		}
+	}
+
+	private void setTabFieldValue(GridTab gridTab, String columnName, Object value) {
+		GridField field = gridTab.getField(columnName);
+		if (field != null) {
+			gridTab.setValue(field, value);
+			gridTab.processFieldChange(field);
+		} else {
+			gridTab.setValue(columnName, value);
+		}
 	}
 
 	private void renderAdminHubGrid(Div parent, List<AdminHubItem> items) {

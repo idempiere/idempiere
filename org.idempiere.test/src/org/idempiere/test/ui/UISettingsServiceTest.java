@@ -24,6 +24,7 @@ package org.idempiere.test.ui;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -47,6 +48,8 @@ import org.adempiere.webui.settings.UserCustomizationService.AdminHubItem;
 import org.adempiere.webui.settings.UserCustomizationService.ListboxCustomizationItem;
 import org.adempiere.webui.settings.UserCustomizationService.TabCustomizationItem;
 import org.adempiere.webui.settings.UserCustomizationService.ValuePreferenceItem;
+import org.adempiere.webui.settings.WUISettingsWindow.ActiveTargetType;
+import org.adempiere.webui.settings.WUISettingsWindow.ActiveWindowContext;
 import org.compiere.model.MPreference;
 import org.compiere.model.MSysConfig;
 import org.compiere.model.MUserPreference;
@@ -237,5 +240,37 @@ public class UISettingsServiceTest extends AbstractTestCase {
 			assertTrue(item.getWindowId() > 0, "Hub item should have valid window ID: " + item.getTableName());
 			assertTrue(item.getRecordCount() >= 0, "Hub item count should be non-negative: " + item.getTableName());
 		}
+	}
+
+	@Test
+	public void testActiveWindowContextTargetTypes() {
+		ActiveWindowContext winCtx = new ActiveWindowContext(SystemIDs.WINDOW_SALES_ORDER, "Sales Order", 186, "Order");
+		assertEquals(ActiveTargetType.WINDOW, winCtx.getTargetType());
+		assertEquals(SystemIDs.WINDOW_SALES_ORDER, winCtx.getAD_Window_ID());
+		assertEquals(0, winCtx.getAD_InfoWindow_ID());
+		assertEquals(0, winCtx.getAD_Process_ID());
+		assertEquals(0, winCtx.getAD_Form_ID());
+
+		ActiveWindowContext infoCtx = new ActiveWindowContext(ActiveTargetType.INFO_WINDOW, 200001, "Product Info", 0, null, false);
+		assertEquals(ActiveTargetType.INFO_WINDOW, infoCtx.getTargetType());
+		assertEquals(200001, infoCtx.getAD_InfoWindow_ID());
+		assertEquals(0, infoCtx.getAD_Window_ID());
+
+		ActiveWindowContext procCtx = new ActiveWindowContext(ActiveTargetType.PROCESS, 100, "Verify Document Types", 0, null, false);
+		assertEquals(ActiveTargetType.PROCESS, procCtx.getTargetType());
+		assertEquals(100, procCtx.getAD_Process_ID());
+		assertFalse(procCtx.isReport());
+
+		ActiveWindowContext reportCtx = new ActiveWindowContext(ActiveTargetType.PROCESS, 101, "Order Detail Report", 0, null, true);
+		assertEquals(ActiveTargetType.PROCESS, reportCtx.getTargetType());
+		assertEquals(101, reportCtx.getAD_Process_ID());
+		assertTrue(reportCtx.isReport());
+
+		ActiveWindowContext formCtx = new ActiveWindowContext(ActiveTargetType.FORM, 100, "Generate Invoices", 0, null, false);
+		assertEquals(ActiveTargetType.FORM, formCtx.getTargetType());
+		assertEquals(100, formCtx.getAD_Form_ID());
+		assertEquals(0, formCtx.getAD_Window_ID());
+
+		assertNull(ActiveWindowContext.from((org.zkoss.zk.ui.Component) null));
 	}
 }

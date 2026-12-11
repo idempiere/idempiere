@@ -24,7 +24,6 @@ import java.util.logging.Level;
 import org.adempiere.util.Callback;
 import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.LayoutUtils;
-import org.adempiere.webui.adwindow.ADWindow;
 import org.adempiere.webui.apps.AEnv;
 import org.adempiere.webui.apps.DesktopRunnable;
 import org.adempiere.webui.component.Label;
@@ -637,10 +636,9 @@ public class UserPanel implements EventListener<Event>, Composer<Component>, Ser
 		ActiveWindowContext activeCtx = null;
 		try {
 			Component activeComp = SessionManager.getAppDesktop().getActiveWindow();
-			ADWindow adWin = ADWindow.findADWindow(activeComp);
-			activeCtx = ActiveWindowContext.from(adWin);
+			activeCtx = ActiveWindowContext.from(activeComp);
 		} catch (Exception ignored) {
-			// Home tab or non-ADWindow active
+			// Home tab or unsupported active tab
 		}
 		WUISettingsWindow.openOrFocus(activeCtx);
 	}
