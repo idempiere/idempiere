@@ -110,6 +110,15 @@ public abstract class ADForm extends Window implements EventListener<Event>, IHe
     }
 
     /**
+     * Get AD_Form_ID
+     * @return AD_Form_ID
+     */
+    public int getAD_Form_ID()
+    {
+    	return m_adFormId;
+    }
+
+    /**
      * Initialise the form
      *
      * @param adFormId	AD_Form_ID

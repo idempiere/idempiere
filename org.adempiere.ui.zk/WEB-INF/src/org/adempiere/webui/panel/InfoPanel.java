@@ -3776,4 +3776,12 @@ public abstract class InfoPanel extends Window implements EventListener<Event>, 
         	m_lastSelectedIndex = 0;
         }
 	}
+
+	/**
+	 * Get AD_InfoWindow_ID associated with this info panel
+	 * @return AD_InfoWindow_ID or 0 if not defined
+	 */
+	public int getAD_InfoWindow_ID() {
+		return infoWindow != null ? infoWindow.getAD_InfoWindow_ID() : m_infoWindowID;
+	}
 }	//	Info
