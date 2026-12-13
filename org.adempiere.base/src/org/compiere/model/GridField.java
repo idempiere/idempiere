@@ -89,7 +89,7 @@ public class GridField
 	/**
 	 * 
 	 */
-	private static final long serialVersionUID = -1301956809914059765L;
+	private static final long serialVersionUID = 2026121301L;
 
 	private static final Character SPECIAL_CASE_DEFAULT = '1';
 	private static final Character SQL_DEFAULT = '2';
@@ -1928,6 +1928,15 @@ public class GridField
 	{
 		return m_vo.FieldGroupType;
 	}
+
+	/**
+	 * 	Get Field Group UUID
+	 *	@return AD_FieldGroup_UU
+	 */
+	public String getFieldGroupUU()
+	{
+		return m_vo.FieldGroupUU;
+	}
 	
 	/**
 	 * 	Key
@@ -2747,6 +2756,22 @@ public class GridField
 	public int getNumLines()
 	{
 		return m_vo.NumLines;
+	}
+
+	/**
+	 * @return vertical row span (for CSS Grid form layout)
+	 */
+	public int getRowSpan()
+	{
+		return m_vo.RowSpan > 0 ? m_vo.RowSpan : 1;
+	}
+
+	/**
+	 * @return optional label placement override (L, A, N, or null)
+	 */
+	public String getLabelPlacement()
+	{
+		return m_vo.LabelPlacement;
 	}
 	
 	/**

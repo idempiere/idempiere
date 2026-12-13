@@ -22,7 +22,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Interface for AD_Tab
  *  @author iDempiere (generated) 
- *  @version Release 13
+ *  @version Release 14
  */
 public interface I_AD_Tab 
 {
@@ -300,6 +300,19 @@ public interface I_AD_Tab
 	  */
 	public String getEntityType();
 
+    /** Column name FormLayoutType */
+    public static final String COLUMNNAME_FormLayoutType = "FormLayoutType";
+
+	/** Set Form Layout Type.
+	  * Form layout engine for tab panel (Grid, CSS Grid, or custom OSGi layout)
+	  */
+	public void setFormLayoutType (String FormLayoutType);
+
+	/** Get Form Layout Type.
+	  * Form layout engine for tab panel (Grid, CSS Grid, or custom OSGi layout)
+	  */
+	public String getFormLayoutType();
+
     /** Column name HasTree */
     public static final String COLUMNNAME_HasTree = "HasTree";
 
@@ -493,6 +506,19 @@ public interface I_AD_Tab
 	  * This Tab contains translation information
 	  */
 	public boolean isTranslationTab();
+
+    /** Column name LayoutConfig */
+    public static final String COLUMNNAME_LayoutConfig = "LayoutConfig";
+
+	/** Set Layout Configuration.
+	  * Optional structured JSON layout definition for CSS Grid / custom tab layouts
+	  */
+	public void setLayoutConfig (String LayoutConfig);
+
+	/** Get Layout Configuration.
+	  * Optional structured JSON layout definition for CSS Grid / custom tab layouts
+	  */
+	public String getLayoutConfig();
 
     /** Column name MaxQueryRecords */
     public static final String COLUMNNAME_MaxQueryRecords = "MaxQueryRecords";

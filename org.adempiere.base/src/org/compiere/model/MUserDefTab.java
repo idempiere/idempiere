@@ -23,6 +23,8 @@ import java.util.logging.Level;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
+import org.compiere.util.Msg;
+import org.compiere.util.Util;
 import org.idempiere.cache.ImmutablePOCache;
 import org.idempiere.cache.ImmutablePOSupport;
 
@@ -36,7 +38,7 @@ public class MUserDefTab extends X_AD_UserDef_Tab implements ImmutablePOSupport
 	/**
 	 * generated serial id 
 	 */
-	private static final long serialVersionUID = 20120403111900L;
+	private static final long serialVersionUID = 2026121301L;
 
 	/**	Cache of selected MUserDefTab entries 					*/
 	private static ImmutablePOCache<String,MUserDefTab> s_cache = new ImmutablePOCache<String,MUserDefTab>(Table_Name, 10);
@@ -172,6 +174,18 @@ public class MUserDefTab extends X_AD_UserDef_Tab implements ImmutablePOSupport
 			return null;
 		
 		return getMatch(ctx, AD_Tab_ID, userdefWin.getAD_UserDef_Win_ID());		
+	}
+
+	@Override
+	protected boolean beforeSave(boolean newRecord) {
+		if (!Util.isEmpty(getLayoutConfig(), true) && (newRecord || is_ValueChanged(COLUMNNAME_LayoutConfig))) {
+			TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(getLayoutConfig());
+			if (!result.isValid()) {
+				log.saveError("Error", Msg.getMsg(getCtx(), "InvalidLayoutConfig", new Object[] { result.getErrorMessage() }));
+				return false;
+			}
+		}
+		return super.beforeSave(newRecord);
 	}
 
 	@Override

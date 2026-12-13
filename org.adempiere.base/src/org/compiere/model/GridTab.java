@@ -120,7 +120,7 @@ public class GridTab implements DataStatusListener, Evaluatee, Serializable
 	/**
 	 * 
 	 */
-	private static final long serialVersionUID = -3682316929715061899L;
+	private static final long serialVersionUID = 2026121301L;
 
 	public static final String DEFAULT_STATUS_MESSAGE = "NavigateOrUpdate";
 
@@ -3539,6 +3539,20 @@ public class GridTab implements DataStatusListener, Evaluatee, Serializable
 	 */
 	public String getAD_Tab_UU() {
 		return m_vo.AD_Tab_UU;
+	}
+
+	/**
+	 * @return form layout engine type (e.g. G, C, or plugin key)
+	 */
+	public String getFormLayoutType() {
+		return m_vo.FormLayoutType;
+	}
+
+	/**
+	 * @return optional structured JSON layout configuration
+	 */
+	public String getLayoutConfig() {
+		return m_vo.LayoutConfig;
 	}
 
 	/**

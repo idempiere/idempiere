@@ -28,6 +28,7 @@ import org.adempiere.exceptions.FillMandatoryException;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
+import org.compiere.util.Msg;
 import org.compiere.util.Util;
 import org.idempiere.cache.ImmutableIntPOCache;
 import org.idempiere.cache.ImmutablePOSupport;
@@ -244,6 +245,13 @@ public class MTab extends X_AD_Tab implements ImmutablePOSupport
 			{
 				throw new FillMandatoryException("AD_ColumnSortOrder_ID");	
 			}			
+		}
+		if (!Util.isEmpty(getLayoutConfig(), true) && (newRecord || is_ValueChanged(COLUMNNAME_LayoutConfig))) {
+			TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(getLayoutConfig());
+			if (!result.isValid()) {
+				log.saveError("Error", Msg.getMsg(getCtx(), "InvalidLayoutConfig", new Object[] { result.getErrorMessage() }));
+				return false;
+			}
 		}
 		return true;
 	}

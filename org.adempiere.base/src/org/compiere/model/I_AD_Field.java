@@ -22,7 +22,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Interface for AD_Field
  *  @author iDempiere (generated) 
- *  @version Release 13
+ *  @version Release 14
  */
 public interface I_AD_Field 
 {
@@ -639,6 +639,19 @@ s active status or processed status. This logic Applicable only if Always Updata
 	  */
 	public String getIsUpdateable();
 
+    /** Column name LabelPlacement */
+    public static final String COLUMNNAME_LabelPlacement = "LabelPlacement";
+
+	/** Set Label Placement.
+	  * Override label placement for this field (Left, Above, None)
+	  */
+	public void setLabelPlacement (String LabelPlacement);
+
+	/** Get Label Placement.
+	  * Override label placement for this field (Left, Above, None)
+	  */
+	public String getLabelPlacement();
+
     /** Column name MandatoryLogic */
     public static final String COLUMNNAME_MandatoryLogic = "MandatoryLogic";
 
@@ -708,6 +721,19 @@ s active status or processed status. This logic Applicable only if Always Updata
 	  * Logic to determine if field is read only (applies only when field is read-write)
 	  */
 	public String getReadOnlyLogic();
+
+    /** Column name RowSpan */
+    public static final String COLUMNNAME_RowSpan = "RowSpan";
+
+	/** Set Row Span.
+	  * Number of vertical grid rows this field spans in CSS Grid layout
+	  */
+	public void setRowSpan (int RowSpan);
+
+	/** Get Row Span.
+	  * Number of vertical grid rows this field spans in CSS Grid layout
+	  */
+	public int getRowSpan();
 
     /** Column name SeqNo */
     public static final String COLUMNNAME_SeqNo = "SeqNo";

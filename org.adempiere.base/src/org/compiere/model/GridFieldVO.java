@@ -46,7 +46,7 @@ public class GridFieldVO implements Serializable, Cloneable
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = -4069340866487289281L;
+	private static final long serialVersionUID = 2026121301L;
 
 	/**
 	 *  Get the SQL statement used for {@link #create(Properties, int, int, int, int, boolean, ResultSet)} or
@@ -163,6 +163,10 @@ public class GridFieldVO implements Serializable, Cloneable
 				vo.ColumnSpan=userDef.getColumnSpan();
 			if (userDef.getNumLines() > 0)
 				vo.NumLines=userDef.getNumLines();
+			if (userDef.getRowSpan() > 0)
+				vo.RowSpan = userDef.getRowSpan();
+			if (userDef.getLabelPlacement() != null)
+				vo.LabelPlacement = userDef.getLabelPlacement();
 			if (userDef.getIsToolbarButton() != null)
 				vo.IsToolbarButton  = userDef.getIsToolbarButton();
 			if (userDef.getVFormat() != null)
@@ -195,6 +199,7 @@ public class GridFieldVO implements Serializable, Cloneable
 				MFieldGroup fg = new MFieldGroup(userDef.getCtx(), userDef.getAD_FieldGroup_ID(), userDef.get_TrxName());
 				vo.FieldGroup = fg.get_Translation(I_AD_FieldGroup.COLUMNNAME_Name);
 				vo.FieldGroupType = fg.getFieldGroupType();
+				vo.FieldGroupUU = fg.getAD_FieldGroup_UU();
 			}
 
 			if (userDef.getIsAutocomplete() != null)
@@ -296,6 +301,10 @@ public class GridFieldVO implements Serializable, Cloneable
 			vo.XPosition=rs.getInt("XPosition");
 			vo.ColumnSpan=rs.getInt("ColumnSpan");
 			vo.NumLines=rs.getInt("NumLines");
+			int rowSpan = rs.getInt("RowSpan");
+			vo.RowSpan = rowSpan > 0 ? rowSpan : 1;
+			vo.LabelPlacement = rs.getString("LabelPlacement");
+			vo.FieldGroupUU = rs.getString("AD_FieldGroup_UU");
 			vo.IsToolbarButton  = rs.getString("IsToolbarButton");
 			vo.AD_Chart_ID = rs.getInt ("AD_Chart_ID");
 			vo.AD_LabelStyle_ID = rs.getInt ("AD_LabelStyle_ID");
@@ -727,6 +736,8 @@ public class GridFieldVO implements Serializable, Cloneable
 	public String       FieldGroup = "";
 	/**	Field Group	Type	*/
 	public String       FieldGroupType = "";
+	/**	Field Group UUID	*/
+	public String       FieldGroupUU = "";
 	/**	PK				*/
 	public boolean      IsKey = false;
 	/**	FK				*/
@@ -783,6 +794,12 @@ public class GridFieldVO implements Serializable, Cloneable
 	
 	/***** NumLines IDEMPIERE368***/
     public int NumLines=0; 
+
+	/** Vertical row span in CSS Grid layout */
+	public int RowSpan = 1;
+
+	/** Optional label placement override (L, A, N) */
+	public String LabelPlacement = null;
 	
 	//*  Feature Request FR [ 1757088 ]
 	public int          Included_Tab_ID = 0;
@@ -842,6 +859,8 @@ public class GridFieldVO implements Serializable, Cloneable
 			FieldGroup = "";
 		if (FieldGroupType == null)
 			FieldGroupType = "";
+		if (FieldGroupUU == null)
+			FieldGroupUU = "";
 		if (Description == null)
 			Description = "";
 		if (Help == null)

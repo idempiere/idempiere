@@ -45,7 +45,7 @@ public class GridTabVO implements Evaluatee, Serializable
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = 8781340605954851838L;
+	private static final long serialVersionUID = 2026121301L;
 
 	/**
 	 *	Create GridTabVO VO
@@ -206,6 +206,8 @@ public class GridTabVO implements Evaluatee, Serializable
 				vo.AD_ColumnSortYesNo_ID = rs.getInt("AD_ColumnSortYesNo_ID");
 			}
 			vo.AD_TabType = rs.getString("AD_TabType");
+			vo.FormLayoutType = rs.getString("FormLayoutType");
+			vo.LayoutConfig = rs.getString("LayoutConfig");
 			//
 			//	Replication Type - set R/O if Reference
 			try
@@ -396,6 +398,10 @@ public class GridTabVO implements Evaluatee, Serializable
 				vo.OrderByClause = userDef.getOrderByClause();
 			if (userDef.getAD_Process_ID() > 0)
 				vo.AD_Process_ID = userDef.getAD_Process_ID();
+			if (!Util.isEmpty(userDef.getFormLayoutType()))
+				vo.FormLayoutType = userDef.getFormLayoutType();
+			if (!Util.isEmpty(userDef.getLayoutConfig(), true))
+				vo.LayoutConfig = userDef.getLayoutConfig();
 		}
 	}
 
@@ -642,6 +648,10 @@ public class GridTabVO implements Evaluatee, Serializable
 	public int			onlyCurrentDays = 0;
 	/** Tab type uses by IADTabpanel service to identify implementors*/
 	public String AD_TabType = null;
+	/** Form layout engine type (G=Grid Legacy, C=CSS Grid, or plugin key) */
+	public String FormLayoutType = null;
+	/** Optional structured JSON layout configuration */
+	public String LayoutConfig = null;
     /** Is Translation Tab */
 	public boolean IsTranslationTab = false;
 	/** Is Advanced Tab */
@@ -753,7 +763,9 @@ public class GridTabVO implements Evaluatee, Serializable
 		//  Derived
 		clone.onlyCurrentRows = true;
 		clone.onlyCurrentDays = 0;
-		clone.AD_TabType = AD_TabType;		
+		clone.AD_TabType = AD_TabType;
+		clone.FormLayoutType = FormLayoutType;
+		clone.LayoutConfig = LayoutConfig;
 		clone.Fields = null;
 		
 		return clone;

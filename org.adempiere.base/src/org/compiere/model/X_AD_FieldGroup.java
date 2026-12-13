@@ -23,7 +23,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Model for AD_FieldGroup
  *  @author iDempiere (generated)
- *  @version Release 13 - $Id$ */
+ *  @version Release 14 - $Id$ */
 @org.adempiere.base.Model(table="AD_FieldGroup")
 public class X_AD_FieldGroup extends PO implements I_AD_FieldGroup, I_Persistent
 {
@@ -31,7 +31,7 @@ public class X_AD_FieldGroup extends PO implements I_AD_FieldGroup, I_Persistent
 	/**
 	 *
 	 */
-	private static final long serialVersionUID = 20260309L;
+	private static final long serialVersionUID = 20261213L;
 
     /** Standard Constructor */
     public X_AD_FieldGroup (Properties ctx, int AD_FieldGroup_ID, String trxName)
@@ -171,12 +171,16 @@ public class X_AD_FieldGroup extends PO implements I_AD_FieldGroup, I_Persistent
 
 	/** FieldGroupType AD_Reference_ID=53000 */
 	public static final int FIELDGROUPTYPE_AD_Reference_ID=53000;
+	/** Accordion = A */
+	public static final String FIELDGROUPTYPE_Accordion = "A";
 	/** Collapse = C */
 	public static final String FIELDGROUPTYPE_Collapse = "C";
 	/** Do Nothing = D */
 	public static final String FIELDGROUPTYPE_DoNothing = "D";
 	/** Label = L */
 	public static final String FIELDGROUPTYPE_Label = "L";
+	/** Card = R */
+	public static final String FIELDGROUPTYPE_Card = "R";
 	/** Tab = T */
 	public static final String FIELDGROUPTYPE_Tab = "T";
 	/** Set Field Group Type.

@@ -23,7 +23,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Model for AD_Tab
  *  @author iDempiere (generated)
- *  @version Release 13 - $Id$ */
+ *  @version Release 14 - $Id$ */
 @org.adempiere.base.Model(table="AD_Tab")
 public class X_AD_Tab extends PO implements I_AD_Tab, I_Persistent
 {
@@ -31,7 +31,7 @@ public class X_AD_Tab extends PO implements I_AD_Tab, I_Persistent
 	/**
 	 *
 	 */
-	private static final long serialVersionUID = 20260309L;
+	private static final long serialVersionUID = 20261213L;
 
     /** Standard Constructor */
     public X_AD_Tab (Properties ctx, int AD_Tab_ID, String trxName)
@@ -558,6 +558,29 @@ public class X_AD_Tab extends PO implements I_AD_Tab, I_Persistent
 		return (String)get_Value(COLUMNNAME_EntityType);
 	}
 
+	/** FormLayoutType AD_Reference_ID=200291 */
+	public static final int FORMLAYOUTTYPE_AD_Reference_ID=200291;
+	/** CSS Grid = C */
+	public static final String FORMLAYOUTTYPE_CSSGrid = "C";
+	/** Grid (Legacy) = G */
+	public static final String FORMLAYOUTTYPE_GridLegacy = "G";
+	/** Set Form Layout Type.
+		@param FormLayoutType Form layout engine for tab panel (Grid, CSS Grid, or custom OSGi layout)
+	*/
+	public void setFormLayoutType (String FormLayoutType)
+	{
+
+		set_Value (COLUMNNAME_FormLayoutType, FormLayoutType);
+	}
+
+	/** Get Form Layout Type.
+		@return Form layout engine for tab panel (Grid, CSS Grid, or custom OSGi layout)
+	  */
+	public String getFormLayoutType()
+	{
+		return (String)get_Value(COLUMNNAME_FormLayoutType);
+	}
+
 	/** Set Has Tree.
 		@param HasTree Window has Tree Graph
 	*/
@@ -869,6 +892,22 @@ public class X_AD_Tab extends PO implements I_AD_Tab, I_Persistent
 			return "Y".equals(oo);
 		}
 		return false;
+	}
+
+	/** Set Layout Configuration.
+		@param LayoutConfig Optional structured JSON layout definition for CSS Grid / custom tab layouts
+	*/
+	public void setLayoutConfig (String LayoutConfig)
+	{
+		set_Value (COLUMNNAME_LayoutConfig, LayoutConfig);
+	}
+
+	/** Get Layout Configuration.
+		@return Optional structured JSON layout definition for CSS Grid / custom tab layouts
+	  */
+	public String getLayoutConfig()
+	{
+		return (String)get_Value(COLUMNNAME_LayoutConfig);
 	}
 
 	/** Set Max Query Records.
