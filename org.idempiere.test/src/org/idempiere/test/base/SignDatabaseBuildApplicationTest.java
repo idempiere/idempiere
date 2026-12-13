@@ -35,10 +35,11 @@ import org.compiere.util.CLogMgt;
 import org.compiere.util.DB;
 import org.compiere.util.Ini;
 import org.eclipse.equinox.app.IApplication;
+import org.idempiere.test.AbstractTestCase;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
 
-class SignDatabaseBuildApplicationTest {
+class SignDatabaseBuildApplicationTest extends AbstractTestCase {
 
 	@Test
 	void signsWithDatabaseInitializationOnly() throws Exception {
@@ -55,7 +56,8 @@ class SignDatabaseBuildApplicationTest {
 			db.when(DB::isConnected).thenReturn(true);
 			db.when(() -> DB.prepareStatement(update, null)).thenReturn(statement);
 
-			assertEquals(IApplication.EXIT_OK, new SignDatabaseBuildApplication().start(null));
+			assertEquals(IApplication.EXIT_OK, new SignDatabaseBuildApplication().start(null),
+					"Database signing should return EXIT_OK");
 
 			ini.verify(() -> Ini.setClient(false));
 			ini.verify(() -> Ini.loadProperties(false));
