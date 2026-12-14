@@ -854,7 +854,6 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 				parent.appendChild(container);
 
 				SectionTracker remTracker = new SectionTracker(container, null, node.getDisplayLogic(), parentSection);
-				remTracker.hideWhenEmpty = true;
 				registerDisplayLogicDependencies(node.getDisplayLogic());
 				visibilityTargets.add(remTracker);
 				parentSection.childSections.add(remTracker);
@@ -866,6 +865,9 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 				spacer.setSclass("adtab-spacer");
 				applyNodeClassesAndSpan(spacer, node, parentCols);
 				parent.appendChild(spacer);
+				if (parentSection != null) {
+					parentSection.hasStaticContent = true;
+				}
 				break;
 			}
 			case TabLayoutNode.TYPE_DIVIDER: {
@@ -874,6 +876,9 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 				sep.setSclass("adtab-divider");
 				applyNodeClassesAndSpan(sep, node, parentCols);
 				parent.appendChild(sep);
+				if (parentSection != null) {
+					parentSection.hasStaticContent = true;
+				}
 				break;
 			}
 			default:
@@ -1786,7 +1791,7 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		}
 		if (st.fields.isEmpty() && st.headings.isEmpty() && st.childSections.isEmpty()
 				&& st.rows.isEmpty() && st.childTabboxes.isEmpty()) {
-			return !st.hideWhenEmpty;
+			return st.hasStaticContent;
 		}
 		for (FieldBinding fb : st.fields) {
 			if (fb.wrapper.isVisible())
@@ -1873,7 +1878,7 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		final List<SectionTracker> childSections = new ArrayList<>();
 		final List<TabboxTracker> childTabboxes = new ArrayList<>();
 		boolean evaluatedVisible = true;
-		boolean hideWhenEmpty = false;
+		boolean hasStaticContent = false;
 
 		SectionTracker(Component container, Groupbox groupbox, String displayLogic, SectionTracker parent) {
 			this.container = container;
