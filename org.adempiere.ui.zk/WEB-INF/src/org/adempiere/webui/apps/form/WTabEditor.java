@@ -1234,7 +1234,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		formLayoutTypeCombo = new Combobox();
 		formLayoutTypeCombo.setReadonly(true);
 		formLayoutTypeCombo.setWidth("150px");
-		Comboitem inheritItem = new Comboitem(TabLayoutJsonDesigner.getMsgOrFallback("TabEditorDefaultInherit", "(Default / Inherit)"));
+		Comboitem inheritItem = new Comboitem("(" + Msg.getMsg(Env.getCtx(), "default") + ")");
 		inheritItem.setValue("");
 		formLayoutTypeCombo.appendChild(inheritItem);
 		for (ValueNamePair vnp : MRefList.getList(Env.getCtx(), X_AD_Tab.FORMLAYOUTTYPE_AD_Reference_ID, false)) {
@@ -1307,8 +1307,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 			return;
 		}
 		Dialog.ask(tabform.getWindowNo(), "",
-				TabLayoutJsonDesigner.getMsgOrFallback("TabEditorConfirmDiscardDraft",
-						"You have unapplied JSON changes. Discard them and continue?"),
+				Msg.getMsg(Env.getCtx(), "TextEditorDialogResetConfirmation"),
 				ok -> {
 					if (Boolean.TRUE.equals(ok)) {
 						action.run();
