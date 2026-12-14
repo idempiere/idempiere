@@ -290,6 +290,9 @@ implements DocAction
 	@Override
 	public String completeIt()
 	{
+		MAcctSchema acctSchema = new MAcctSchema(getCtx(), getC_AcctSchema_ID(), get_TrxName());
+		MDepreciationExp.checkActiveAccountingSchema(acctSchema);
+
 		//	Re-Check
 		if (!m_justPrepared)
 		{
@@ -298,6 +301,13 @@ implements DocAction
 			if (!DocAction.STATUS_InProgress.equals(status))
 				return status;
 		}
+		final Iterator<MDepreciationExp> it = getLinesIterator(true);
+		if (!it.hasNext() && !getLinesIterator(false).hasNext())
+		{
+			m_processMsg = "@NoLines@";
+			return DocAction.STATUS_Invalid;
+		}
+
 		//	Implicit Approval
 		if (!isApproved())
 		{
@@ -307,7 +317,6 @@ implements DocAction
 		final MPeriod period = MPeriod.get(getCtx(), getC_Period_ID());
 		
 		final ArrayList<Exception> errors = new ArrayList<Exception>();
-		final Iterator<MDepreciationExp> it = getLinesIterator(true);
 		//
 		while(it.hasNext())
 		{
