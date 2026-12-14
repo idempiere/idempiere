@@ -22,6 +22,7 @@
 package org.idempiere.fa.process;
 
 import org.compiere.model.MDepreciationWorkfile;
+import org.compiere.model.MDepreciationWorkfile.DepreciationBuildResult;
 import org.compiere.model.MProcessPara;
 import org.compiere.model.POResultSet;
 import org.compiere.model.Query;
@@ -62,9 +63,13 @@ public class A_Depreciation_Workfile_Build extends SvrProcess
 		int cnt_all = 0;
 		if (A_Depreciation_Workfile_ID > 0) {
 			MDepreciationWorkfile wk = new MDepreciationWorkfile(getCtx(), A_Depreciation_Workfile_ID, get_TrxName());
-			wk.buildDepreciation();
-			wk.saveEx();
-			cnt_all = 1;
+			DepreciationBuildResult result = wk.rebuildDepreciation();
+			if (result == DepreciationBuildResult.INACTIVE_ACCOUNTING_SCHEMA)
+				return "@C_AcctSchema_ID@: @NotActive@";
+			if (result == DepreciationBuildResult.REBUILT) {
+				wk.saveEx();
+				cnt_all++;
+			}
 		}
 		else {
 			String whereClause = MDepreciationWorkfile.COLUMNNAME_IsDepreciated + "='Y'";
@@ -74,8 +79,10 @@ public class A_Depreciation_Workfile_Build extends SvrProcess
 			try {
 				while(rs.hasNext()) {
 					MDepreciationWorkfile wk = rs.next(); 
-					wk.buildDepreciation();
-					wk.saveEx();
+					if (wk.rebuildDepreciation() == DepreciationBuildResult.REBUILT) {
+						wk.saveEx();
+						cnt_all++;
+					}
 				}
 			}
 			finally {
