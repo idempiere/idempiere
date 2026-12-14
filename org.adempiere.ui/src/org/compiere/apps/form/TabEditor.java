@@ -36,6 +36,7 @@ import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
+import org.compiere.util.Trx;
 import org.compiere.util.Util;
 
 /**
@@ -161,36 +162,58 @@ public class TabEditor
 	}
 
 	public boolean cmd_save() {
-			if (layoutChanged && !Util.isEmpty(layoutConfig, true)) {
-				TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(layoutConfig);
-				if (!result.isValid()) {
-					log.saveError("Error", Msg.getMsg(Env.getCtx(), "InvalidLayoutConfig", new Object[] { result.getErrorMessage() }));
-					return false;
-				}
+		if (layoutChanged && !Util.isEmpty(layoutConfig, true)) {
+			TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(layoutConfig);
+			if (!result.isValid()) {
+				log.saveError("Error", Msg.getMsg(Env.getCtx(), "InvalidLayoutConfig", new Object[] { result.getErrorMessage() }));
+				return false;
 			}
-			for (MField field : fields) {
-				if (field.isActive()) {
-					if (isSystem) {
-						updateTrl(field);
-						field.saveEx();
-					} else {
-						saveUserDefField(field);
+		}
+		Map<Integer, Integer> rowSpanSnapshot = new HashMap<Integer, Integer>(loadedUserDefRowSpan);
+		Map<Integer, String> labelPlacementSnapshot = new HashMap<Integer, String>(loadedUserDefLabelPlacement);
+		try {
+			Trx.run(trxName -> {
+				for (MField field : fields) {
+					if (field.isActive()) {
+						if (isSystem) {
+							String origTrxName = field.get_TrxName();
+							try {
+								updateTrl(field, trxName);
+								field.saveEx(trxName);
+							} finally {
+								field.set_TrxName(origTrxName);
+							}
+						} else {
+							saveUserDefField(field, trxName);
+						}
 					}
 				}
-			}
-			if (layoutChanged) {
-				if (isSystem) {
-					m_tab.setFormLayoutType(Util.isEmpty(formLayoutType, true) ? null : formLayoutType);
-					m_tab.setLayoutConfig(Util.isEmpty(layoutConfig, true) ? null : layoutConfig);
-					m_tab.saveEx();
-				} else if (AD_UserDef_Tab_ID > 0) {
-					MUserDefTab udt = new MUserDefTab(Env.getCtx(), AD_UserDef_Tab_ID, null);
-					udt.setFormLayoutType(Util.isEmpty(formLayoutType, true) ? null : formLayoutType);
-					udt.setLayoutConfig(Util.isEmpty(layoutConfig, true) ? null : layoutConfig);
-					udt.saveEx();
+				if (layoutChanged) {
+					if (isSystem) {
+						String origTrxName = m_tab.get_TrxName();
+						try {
+							m_tab.setFormLayoutType(Util.isEmpty(formLayoutType, true) ? null : formLayoutType);
+							m_tab.setLayoutConfig(Util.isEmpty(layoutConfig, true) ? null : layoutConfig);
+							m_tab.saveEx(trxName);
+						} finally {
+							m_tab.set_TrxName(origTrxName);
+						}
+					} else if (AD_UserDef_Tab_ID > 0) {
+						MUserDefTab udt = new MUserDefTab(Env.getCtx(), AD_UserDef_Tab_ID, trxName);
+						udt.setFormLayoutType(Util.isEmpty(formLayoutType, true) ? null : formLayoutType);
+						udt.setLayoutConfig(Util.isEmpty(layoutConfig, true) ? null : layoutConfig);
+						udt.saveEx();
+					}
 				}
-				layoutChanged = false;
-			}
+			});
+			layoutChanged = false;
+		} catch (RuntimeException e) {
+			loadedUserDefRowSpan.clear();
+			loadedUserDefRowSpan.putAll(rowSpanSnapshot);
+			loadedUserDefLabelPlacement.clear();
+			loadedUserDefLabelPlacement.putAll(labelPlacementSnapshot);
+			throw e;
+		}
 		return true;
 	}
 
@@ -398,8 +421,18 @@ public class TabEditor
 	 * @param field
 	 */
 	protected void saveUserDefField(MField field) {
+		saveUserDefField(field, null);
+	}
+
+	/**
+	 * Convert MField to MUserDefField and save within the given transaction
+	 *
+	 * @param field
+	 * @param trxName
+	 */
+	protected void saveUserDefField(MField field, String trxName) {
 		
-		MField defaultField = new MField(Env.getCtx(), field.get_ID(), null);
+		MField defaultField = new MField(Env.getCtx(), field.get_ID(), trxName);
 		
 		// check if translated values was really changed and restore default value if not
 		if (field.getName() != null && field.getName().equals(defaultField.get_Translation(MField.COLUMNNAME_Name, Env.getAD_Language(Env.getCtx()), true)))
@@ -423,7 +456,7 @@ public class TabEditor
 		if (udfield != null)
 			AD_UserDef_Field_ID = udfield.getAD_UserDef_Field_ID();
 		
-		udfield = new MUserDefField(Env.getCtx(), AD_UserDef_Field_ID, null);
+		udfield = new MUserDefField(Env.getCtx(), AD_UserDef_Field_ID, trxName);
 		udfield.setAD_Field_ID(field.get_ID());
 		udfield.setAD_UserDef_Tab_ID(AD_UserDef_Tab_ID);
 		udfield.setAD_Org_ID(m_tab.getAD_Org_ID());
@@ -497,7 +530,7 @@ public class TabEditor
 	 *
 	 * @param field
 	 */
-	private void updateTrl(MField field) {
+	private void updateTrl(MField field, String trxName) {
 		
 		// only execute when is not base language		
 		if (isBaseLang)
@@ -510,7 +543,7 @@ public class TabEditor
 		String placeholder = field.getPlaceholder();
 
 		// original values for compare
-		MField dbField = new MField(Env.getCtx(), field.getAD_Field_ID(), null);
+		MField dbField = new MField(Env.getCtx(), field.getAD_Field_ID(), trxName);
 		String nameDB = isBaseLang ? dbField.getName() : dbField.get_Translation(MField.COLUMNNAME_Name, Env.getAD_Language(Env.getCtx()), true);
 		String descriptionDB = isBaseLang ? dbField.getDescription() : dbField.get_Translation(MField.COLUMNNAME_Description, Env.getAD_Language(Env.getCtx()), true);
 		String helpDB = isBaseLang ? dbField.getHelp() : dbField.get_Translation(MField.COLUMNNAME_Help, Env.getAD_Language(Env.getCtx()), true);
@@ -584,7 +617,7 @@ public class TabEditor
 		mainSQL.append(" WHERE ").append(I_AD_Field.COLUMNNAME_AD_Field_ID).append("=").append(field.getAD_Field_ID()).append(" AND AD_Language =").append(DB.TO_STRING(Env.getAD_Language(Env.getCtx())));
 
 		//	Execute
-		int no = DB.executeUpdate(mainSQL.toString(), null);
+		int no = DB.executeUpdate(mainSQL.toString(), trxName);
 		if (no == 1)
 		{
 			if (log.isLoggable(Level.FINE)) log.fine(mainSQL.toString());
