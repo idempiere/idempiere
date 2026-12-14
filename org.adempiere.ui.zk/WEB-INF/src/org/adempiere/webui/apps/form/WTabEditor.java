@@ -73,6 +73,7 @@ import org.compiere.model.TabLayoutValidator;
 import org.compiere.model.X_AD_Field;
 import org.compiere.model.X_AD_FieldGroup;
 import org.compiere.model.X_AD_Tab;
+import org.compiere.util.CLogger;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.KeyNamePair;
@@ -993,21 +994,28 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 				String editedJson = jsonDesigner.getJson();
 				String normalizedEdited = Util.isEmpty(editedJson, true) ? null : editedJson;
 				String normalizedCurrent = Util.isEmpty(getLayoutConfig(), true) ? null : getLayoutConfig();
-				if (!Objects.equals(normalizedEdited, normalizedCurrent)) {
-					if (normalizedEdited != null) {
-						TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(normalizedEdited);
-						if (!result.isValid()) {
-							String escapedError = Util.maskHTML(result.getErrorMessage());
-							String formattedMsg = Msg.getMsg(Env.getCtx(), "InvalidLayoutConfig", new Object[] { escapedError });
-							Dialog.error(tabform.getWindowNo(), "", formattedMsg);
-							return;
-						}
+				if (normalizedEdited != null) {
+					TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(normalizedEdited);
+					if (!result.isValid()) {
+						String escapedError = Util.maskHTML(result.getErrorMessage());
+						String formattedMsg = Msg.getMsg(Env.getCtx(), "InvalidLayoutConfig", new Object[] { escapedError });
+						Dialog.error(tabform.getWindowNo(), "", formattedMsg);
+						return;
 					}
+				}
+				if (!Objects.equals(normalizedEdited, normalizedCurrent)) {
 					setLayoutConfig(normalizedEdited);
 				}
 			}
-			if (cmd_save())
+			if (cmd_save()) {
 				tabform.detach();
+			} else {
+				ValueNamePair err = CLogger.retrieveError();
+				if (err != null) {
+					String errMsg = !Util.isEmpty(err.getName(), true) ? err.getName() : err.getValue();
+					Dialog.error(tabform.getWindowNo(), "", Util.maskHTML(errMsg));
+				}
+			}
 		}
 	}
 
