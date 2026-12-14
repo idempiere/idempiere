@@ -68,6 +68,12 @@
 	box-sizing: border-box;
 }
 
+<%-- Reflow hidden fields: drop explicit colStart/rowStart so visible fields pack cleanly without gaps --%>
+.adwindow-form-cssgrid.adtab-reflow-hidden .adtab-field {
+	grid-column: auto / span var(--adtab-col-span, 1);
+	grid-row: auto / span var(--adtab-row-span, 1);
+}
+
 .adtab-field.label-left {
 	display: grid;
 	grid-template-columns: var(--adtab-label-width, 150px) minmax(0, 1fr);
