@@ -22,11 +22,13 @@
 package org.idempiere.test.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.nullable;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.when;
@@ -35,14 +37,23 @@ import static org.mockito.Mockito.withSettings;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Properties;
 import java.util.UUID;
 
 import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.desktop.IDesktop;
+import org.adempiere.webui.editor.WEditor;
+import org.adempiere.webui.event.ValueChangeEvent;
+import org.adempiere.webui.factory.DefaultInfoFactory;
+import org.adempiere.webui.info.InfoBPartnerWindow;
 import org.adempiere.webui.info.InfoWindow;
+import org.adempiere.webui.panel.InfoPanel;
 import org.adempiere.webui.session.SessionManager;
 import org.adempiere.webui.window.Dialog;
 import org.compiere.model.GridField;
+import org.compiere.model.GridTab;
+import org.compiere.model.I_C_Order;
+import org.compiere.model.Lookup;
 import org.compiere.model.MBPartner;
 import org.compiere.model.MOrder;
 import org.compiere.model.MOrderLine;
@@ -66,6 +77,7 @@ import org.zkoss.zk.ui.Executions;
 import org.zkoss.zk.ui.WebApp;
 import org.zkoss.zk.ui.WebApps;
 import org.zkoss.zk.ui.event.Event;
+import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
 import org.zkoss.zk.ui.sys.IdGenerator;
 import org.zkoss.zk.ui.sys.WebAppCtrl;
@@ -170,6 +182,100 @@ public class InfoWindowTest extends AbstractTestCase {
 
 		infoWindow.onQueryCallback(mock(Event.class));		
 		assertTrue(infoWindow.getRowCount() >= 1, "Query should return one or more rows");
+	}
+
+	/**
+	 * Test IDEMPIERE-7140: Drop Ship BPartner Info uses inverted IsSOTrx in infoContext without mutating Env.getCtx()
+	 */
+	@Test
+	public void testDropShipBPartnerContextProperties() {
+		int windowNo = 2;
+		try {
+			executionsMock.when(() -> Executions.schedule(nullable(Desktop.class), any(), any())).thenAnswer(invocation -> {
+				EventListener<Event> listener = invocation.getArgument(1);
+				Event event = invocation.getArgument(2);
+				if (listener != null)
+					listener.onEvent(event);
+				return null;
+			});
+			// Simulate Purchase Order window context (both window and tab 0 set by GridTab.setIsSOTrxContext)
+			Env.setContext(Env.getCtx(), windowNo, "IsSOTrx", "N");
+			Env.setContext(Env.getCtx(), windowNo, 0, "IsSOTrx", "N");
+
+			Lookup lookup = mock(Lookup.class);
+			when(lookup.getWindowNo()).thenReturn(windowNo);
+			when(lookup.getColumnName()).thenReturn(I_C_Order.Table_Name + "." + I_C_Order.COLUMNNAME_C_BPartner_ID);
+
+			GridTab gridTab = mock(GridTab.class);
+			when(gridTab.getTableName()).thenReturn(I_C_Order.Table_Name);
+
+			GridField field = mock(GridField.class);
+			when(field.getColumnName()).thenReturn(I_C_Order.COLUMNNAME_DropShip_BPartner_ID);
+			when(field.getGridTab()).thenReturn(gridTab);
+
+			DefaultInfoFactory factory = new DefaultInfoFactory();
+			InfoPanel panel = factory.create(lookup, field, MBPartner.Table_Name, MBPartner.COLUMNNAME_C_BPartner_ID,
+					null, false, AD_INFOWINDOW_ID, (SQLFragment) null);
+			assertTrue(panel instanceof InfoBPartnerWindow, "Should create InfoBPartnerWindow");
+			InfoBPartnerWindow infoWindow = (InfoBPartnerWindow) panel;
+			assertTrue(infoWindow.loadedOK(), "InfoBPartnerWindow should load correctly");
+
+			// Caller context must remain untouched
+			assertEquals("N", Env.getContext(Env.getCtx(), windowNo, "IsSOTrx"), "Window IsSOTrx must remain N");
+			assertEquals("N", Env.getContext(Env.getCtx(), windowNo, 0, "IsSOTrx"), "Tab 0 IsSOTrx must remain N");
+
+			// Customer parameter must be visible and default to Y (not N); Vendor must stay hidden
+			WEditor customerEditor = infoWindow.getEditor("IsCustomer");
+			WEditor vendorEditor = infoWindow.getEditor("IsVendor");
+			assertNotNull(customerEditor, "IsCustomer editor should exist");
+			assertNotNull(vendorEditor, "IsVendor editor should exist");
+			assertTrue(customerEditor.isVisible(), "IsCustomer should be visible for PO Drop Ship BP");
+			assertFalse(vendorEditor.isVisible(), "IsVendor should be hidden for PO Drop Ship BP");
+			assertEquals("Y", customerEditor.getGridField().getValue(), "IsCustomer GridField should default to Y for PO Drop Ship BP");
+			assertEquals("Y", customerEditor.getValue(), "IsCustomer editor should default to Y for PO Drop Ship BP");
+
+			// Changing from No to Yes, or clearing IsCustomer, must not switch to IsVendor
+			infoWindow.valueChange(new ValueChangeEvent(customerEditor, "IsCustomer", "N", "Y"));
+			assertTrue(customerEditor.isVisible(), "IsCustomer must stay visible after changing to Y");
+			assertFalse(vendorEditor.isVisible(), "IsVendor must stay hidden after changing IsCustomer to Y");
+
+			infoWindow.valueChange(new ValueChangeEvent(customerEditor, "IsCustomer", "Y", null));
+			assertTrue(customerEditor.isVisible(), "IsCustomer must stay visible after clearing value");
+			assertFalse(vendorEditor.isVisible(), "IsVendor must stay hidden after clearing IsCustomer");
+
+			// Also verify Sales Order (IsSOTrx=Y) via constructor contextProperties
+			Properties soOverride = new Properties();
+			soOverride.setProperty("IsSOTrx", "N");
+			Env.setContext(Env.getCtx(), windowNo, "IsSOTrx", "Y");
+			Env.setContext(Env.getCtx(), windowNo, 0, "IsSOTrx", "Y");
+			var soDropShipInfo = new InfoBPartnerWindow(
+					windowNo, MBPartner.Table_Name, MBPartner.COLUMNNAME_C_BPartner_ID,
+					null, false, AD_INFOWINDOW_ID, true, field, null, null, soOverride) {
+				private static final long serialVersionUID = 1L;
+				@Override
+				protected void autoHideEmptyColumns() {
+				}
+				@Override
+				public void resetParameters() {
+					super.resetParameters();
+				}
+			};
+			assertTrue(soDropShipInfo.loadedOK(), "InfoBPartnerWindow for SO Drop Ship should load correctly");
+			WEditor soCustomerEditor = soDropShipInfo.getEditor("IsCustomer");
+			WEditor soVendorEditor = soDropShipInfo.getEditor("IsVendor");
+			assertFalse(soCustomerEditor.isVisible(), "IsCustomer should be hidden for SO Drop Ship BP");
+			assertTrue(soVendorEditor.isVisible(), "IsVendor should be visible for SO Drop Ship BP");
+			assertEquals("Y", soVendorEditor.getValue(), "IsVendor should default to Y for SO Drop Ship BP");
+
+			// Reset parameters should preserve contextProperties defaults instead of falling back to Env.getCtx()
+			soDropShipInfo.valueChange(new ValueChangeEvent(soVendorEditor, "IsVendor", "Y", "N"));
+			soDropShipInfo.resetParameters();
+			assertFalse(soCustomerEditor.isVisible(), "IsCustomer should stay hidden after reset");
+			assertTrue(soVendorEditor.isVisible(), "IsVendor should stay visible after reset");
+			assertEquals("Y", soVendorEditor.getValue(), "IsVendor should reset back to Y");
+		} finally {
+			Env.clearWinContext(windowNo);
+		}
 	}
 
 	/**
