@@ -25,7 +25,7 @@ import org.compiere.util.Env;
 
 /** Generated Model for M_CostQueue
  *  @author iDempiere (generated)
- *  @version Release 13 - $Id$ */
+ *  @version Release 14 - $Id$ */
 @org.adempiere.base.Model(table="M_CostQueue")
 public class X_M_CostQueue extends PO implements I_M_CostQueue, I_Persistent
 {
@@ -33,7 +33,7 @@ public class X_M_CostQueue extends PO implements I_M_CostQueue, I_Persistent
 	/**
 	 *
 	 */
-	private static final long serialVersionUID = 20261020L;
+	private static final long serialVersionUID = 20261214L;
 
     /** Standard Constructor */
     public X_M_CostQueue (Properties ctx, int M_CostQueue_ID, String trxName)
@@ -242,6 +242,35 @@ public class X_M_CostQueue extends PO implements I_M_CostQueue, I_Persistent
 	public int getM_AttributeSetInstance_ID()
 	{
 		Integer ii = (Integer)get_Value(COLUMNNAME_M_AttributeSetInstance_ID);
+		if (ii == null)
+			 return 0;
+		return ii.intValue();
+	}
+
+	@Deprecated(since="13") // use better methods with cache
+	public org.compiere.model.I_M_CostDetail getM_CostDetail() throws RuntimeException
+	{
+		return (org.compiere.model.I_M_CostDetail)MTable.get(getCtx(), org.compiere.model.I_M_CostDetail.Table_ID)
+			.getPO(getM_CostDetail_ID(), get_TrxName());
+	}
+
+	/** Set Cost Detail.
+		@param M_CostDetail_ID Cost Detail Information
+	*/
+	public void setM_CostDetail_ID (int M_CostDetail_ID)
+	{
+		if (M_CostDetail_ID < 1)
+			set_ValueNoCheck (COLUMNNAME_M_CostDetail_ID, null);
+		else
+			set_ValueNoCheck (COLUMNNAME_M_CostDetail_ID, Integer.valueOf(M_CostDetail_ID));
+	}
+
+	/** Get Cost Detail.
+		@return Cost Detail Information
+	  */
+	public int getM_CostDetail_ID()
+	{
+		Integer ii = (Integer)get_Value(COLUMNNAME_M_CostDetail_ID);
 		if (ii == null)
 			 return 0;
 		return ii.intValue();

@@ -128,10 +128,12 @@ public class FIFOCostingTest extends AbstractTestCase {
 	}
 
 	/**
-	 * Two purchases with the same account date share the same cost layer: 100 @ 10.00 + 100 @ 20.00 = 200 @ 15.00
+	 * Two purchases with the same account date keep separate cost layers (same day tie breaker: cost detail):
+	 * 100 @ 10.00 and 100 @ 20.00.<br/>
+	 * Shipment 150: consumes 100 @ 10.00 and 50 @ 20.00, remaining 50 @ 20.00.
 	 */
 	@Test
-	public void testFIFOSameAccountDate() {
+	public void testFIFOSameAccountDateKeepsSeparateCostLayers() {
 		MProductCategory category = createFIFOProductCategory();
 		MProduct product = null;
 		try {
@@ -144,9 +146,56 @@ public class FIFOCostingTest extends AbstractTestCase {
 			createPurchaseForProduct(product, QTY_100, COST_10, yesterday);
 			createPurchaseForProduct(product, QTY_100, COST_20, yesterday);
 
-			MCostQueue[] queue = getQueue(product, as, getFIFOCost(product, as));
-			assertEquals(1, queue.length, "Unexpected number of cost layers");
-			assertLayer(queue[0], new BigDecimal("200"), new BigDecimal("15.00"), "shared");
+			MCost cost = getFIFOCost(product, as);
+			MCostQueue[] queue = getQueue(product, as, cost);
+			assertEquals(2, queue.length, "Unexpected number of cost layers");
+			assertLayer(queue[0], QTY_100, COST_10, "first of the day");
+			assertLayer(queue[1], QTY_100, COST_20, "second of the day");
+			assertTrue(queue[0].getM_CostDetail_ID() > 0 && queue[0].getM_CostDetail_ID() < queue[1].getM_CostDetail_ID(),
+					"Cost layers of the same day must be ordered by cost detail");
+
+			createSOAndShipmentForProduct(product, QTY_150);
+
+			queue = getQueue(product, as, cost);
+			assertEquals(1, queue.length, "Unexpected number of cost layers after shipment");
+			assertLayer(queue[0], new BigDecimal("50"), COST_20, "remaining");
+		} finally {
+			rollback();
+			deleteProduct(product);
+			deleteProductCategory(category);
+		}
+	}
+
+	/**
+	 * Accounting with another costing method (Average PO, the GardenWorld default) and the Fifo cost element only
+	 * for information (Product Costs): the Fifo cost layers are kept as well.<br/>
+	 * MR+Invoice 100 @ 10.00 (2 days ago), MR+Invoice 100 @ 20.00 (yesterday), shipment 150:
+	 * Fifo remaining 50 @ 20.00; Average PO 50 @ 15.00.
+	 */
+	@Test
+	public void testFIFOLayersWithAnotherCostingMethod() {
+		MProductCategory category = createProductCategory(MAcctSchema.COSTINGMETHOD_AveragePO);
+		MProduct product = null;
+		try {
+			product = createProduct(category.get_ID());
+			createPurchasePrice(product);
+
+			MAcctSchema as = getAccountingSchema();
+			Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+
+			createPurchaseForProduct(product, QTY_100, COST_10, TimeUtil.addDays(today, -2));
+			createPurchaseForProduct(product, QTY_100, COST_20, TimeUtil.addDays(today, -1));
+			createSOAndShipmentForProduct(product, QTY_150);
+
+			MCost fifoCost = getCost(product, as, MAcctSchema.COSTINGMETHOD_AveragePO, MCostElement.COSTINGMETHOD_Fifo);
+			MCostQueue[] queue = getQueue(product, as, fifoCost);
+			assertEquals(1, queue.length, "Unexpected number of Fifo cost layers after shipment");
+			assertLayer(queue[0], new BigDecimal("50"), COST_20, "remaining");
+			assertEquals(scale(COST_20), scale(fifoCost.getCurrentCostPrice()), "Unexpected Fifo current cost price");
+
+			MCost averageCost = getCost(product, as, MAcctSchema.COSTINGMETHOD_AveragePO, MCostElement.COSTINGMETHOD_AveragePO);
+			assertEquals(new BigDecimal("50.00"), scale(averageCost.getCurrentQty()), "Unexpected Average PO quantity");
+			assertEquals(new BigDecimal("15.00"), scale(averageCost.getCurrentCostPrice()), "Unexpected Average PO cost price");
 		} finally {
 			rollback();
 			deleteProduct(product);
@@ -250,6 +299,15 @@ public class FIFOCostingTest extends AbstractTestCase {
 	 * @return product category
 	 */
 	private MProductCategory createFIFOProductCategory() {
+		return createProductCategory(MAcctSchema.COSTINGMETHOD_Fifo);
+	}
+
+	/**
+	 * Create product category (without transaction) with the costing method in its accounting
+	 * @param costingMethod costing method
+	 * @return product category
+	 */
+	private MProductCategory createProductCategory(String costingMethod) {
 		MProductCategory category = new MProductCategory(Env.getCtx(), 0, null);
 		category.setName("FIFO Costing");
 		category.saveEx();
@@ -258,7 +316,7 @@ public class FIFOCostingTest extends AbstractTestCase {
 				.setParameters(category.get_ID())
 				.list();
 		for (MProductCategoryAcct categoryAcct : categoryAccts) {
-			categoryAcct.setCostingMethod(MAcctSchema.COSTINGMETHOD_Fifo);
+			categoryAcct.setCostingMethod(costingMethod);
 			categoryAcct.saveEx();
 		}
 		return category;
@@ -281,11 +339,22 @@ public class FIFOCostingTest extends AbstractTestCase {
 	}
 
 	private MCost getFIFOCost(MProduct product, MAcctSchema as) {
+		return getCost(product, as, MAcctSchema.COSTINGMETHOD_Fifo, MCostElement.COSTINGMETHOD_Fifo);
+	}
+
+	/**
+	 * @param product product
+	 * @param as accounting schema
+	 * @param productCostingMethod expected costing method of the product
+	 * @param costingMethod costing method of the cost element
+	 * @return cost record of the cost element
+	 */
+	private MCost getCost(MProduct product, MAcctSchema as, String productCostingMethod, String costingMethod) {
 		// the product is created without transaction: read the cost record with the test transaction
 		MProduct trxProduct = new MProduct(Env.getCtx(), product.get_ID(), getTrxName());
-		assertEquals(MAcctSchema.COSTINGMETHOD_Fifo, trxProduct.getCostingMethod(as), "Unexpected costing method of the product");
-		MCost cost = trxProduct.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_Fifo);
-		assertNotNull(cost, "No Fifo cost record for the product");
+		assertEquals(productCostingMethod, trxProduct.getCostingMethod(as), "Unexpected costing method of the product");
+		MCost cost = trxProduct.getCostingRecord(as, getAD_Org_ID(), 0, costingMethod);
+		assertNotNull(cost, "No cost record for the product - " + costingMethod);
 		return cost;
 	}
 

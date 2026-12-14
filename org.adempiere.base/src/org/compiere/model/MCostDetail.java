@@ -1412,13 +1412,16 @@ public class MCostDetail extends X_M_CostDetail
 	}	//	process
 	
 	/**
-	 * 	Update the Fifo/Lifo cost queue (cost layers) for this cost detail.<br/>
+	 * 	Update the Fifo/Lifo cost queue (cost layers) for this cost detail, at costing level ASI (M_ASI_ID).<br/>
 	 * 	- Cost adjustment (qty = 0): the amount is applied to the first cost queue record with CurrentQty &gt; 0
-	 * 	  in Fifo/Lifo order of the costing level ASI. No new cost queue record is created.<br/>
-	 * 	- Reduction (qty &lt; 0, e.g. vendor return or reversal of invoice matching) without ASI: if the cost layer of the
-	 * 	  account date has enough quantity, the quantity and amount are removed from it; otherwise the quantity is
-	 * 	  reduced from the open cost layers in Fifo/Lifo order, so that no cost layer with negative quantity is created.<br/>
-	 * 	- Otherwise: the cost queue record of the real ASI (costing level Org); without ASI, the account date is the cost layer.
+	 * 	  in Fifo/Lifo order. No new cost queue record is created.<br/>
+	 * 	- With costing level ASI (costing level Batch/Lot): the cost queue record of the ASI.<br/>
+	 * 	- Without costing level ASI (costing level Client/Org): each cost detail has its own cost layer, identified by
+	 * 	  the cost detail and ordered by account date and cost detail (same day tie breaker).
+	 * 	  A reduction (qty &lt; 0, e.g. vendor return or reversal of invoice matching) is removed from the cost layer
+	 * 	  of the cost detail itself (delta) or of the referenced cost detail (reversal) if it has enough quantity;
+	 * 	  otherwise the quantity is reduced from the open cost layers in Fifo/Lifo order, so that no cost layer
+	 * 	  with negative quantity is created.
 	 *	@param as accounting schema
 	 *	@param product product
 	 *	@param ce Fifo or Lifo cost element
@@ -1446,19 +1449,49 @@ public class MCostDetail extends X_M_CostDetail
 			if (log.isLoggable(Level.WARNING)) log.warning("No open cost queue record for cost adjustment - " + toString());
 			return;
 		}
-		//	Real ASI - costing level Org
-		MCostQueue cq = MCostQueue.get(product, getM_AttributeSetInstance_ID(),
-			as, Org_ID, ce.getM_CostElement_ID(), getDateAcct(), get_TrxName());
-		if (qty.signum() < 0 && getM_AttributeSetInstance_ID() == 0
-			&& (cq.get_ID() <= 0 || cq.getCurrentQty().compareTo(qty.negate()) < 0))
+		if (M_ASI_ID == 0 && qty.signum() < 0)
 		{
-			//	Reduce the open cost layers - costing level Org/ASI
-			MCostQueue.adjustQty(product, M_ASI_ID, as, Org_ID, ce, qty.negate(), get_TrxName());
+			//	Cost layer of this cost detail (delta) or of the reversed cost detail
+			MCostQueue cq = getCostQueueLayer(as, product, ce, Org_ID);
+			if (cq != null && cq.getCurrentQty().compareTo(qty.negate()) >= 0)
+			{
+				cq.setCosts(amt, qty, precision);
+				cq.saveEx();
+			}
+			else
+			{
+				//	Reduce the open cost layers - costing level Org/ASI
+				MCostQueue.adjustQty(product, M_ASI_ID, as, Org_ID, ce, qty.negate(), get_TrxName());
+			}
 			return;
 		}
+		//	Cost layer - costing level ASI; without ASI, the cost layer of this cost detail
+		MCostQueue cq = MCostQueue.get(product, M_ASI_ID, as, Org_ID, ce.getM_CostElement_ID(),
+			getDateAcct(), M_ASI_ID == 0 ? getM_CostDetail_ID() : 0, get_TrxName());
 		cq.setCosts(amt, qty, precision);
 		cq.saveEx();
 	}	//	updateCostQueue
+
+	/**
+	 * 	Get the existing cost layer (costing level Client/Org) to reduce: the cost layer of this cost detail
+	 * 	(e.g. delta of a processed cost detail) or, for a reversal, the cost layer of the referenced cost detail.
+	 *	@param as accounting schema
+	 *	@param product product
+	 *	@param ce Fifo or Lifo cost element
+	 *	@param Org_ID org - corrected for costing level
+	 *	@return cost queue or null if not found
+	 */
+	private MCostQueue getCostQueueLayer (MAcctSchema as, MProduct product, MCostElement ce, int Org_ID)
+	{
+		for (int M_CostDetail_ID : new int[] {getM_CostDetail_ID(), getRef_CostDetail_ID()})
+		{
+			MCostQueue cq = MCostQueue.getByCostDetail(product, as, Org_ID, ce.getM_CostElement_ID(),
+				M_CostDetail_ID, get_TrxName());
+			if (cq != null)
+				return cq;
+		}
+		return null;
+	}	//	getCostQueueLayer
 
 	/**
 	 * 	Process cost detail record

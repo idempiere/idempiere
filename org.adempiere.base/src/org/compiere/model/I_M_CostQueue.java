@@ -22,7 +22,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Interface for M_CostQueue
  *  @author iDempiere (generated) 
- *  @version Release 13
+ *  @version Release 14
  */
 public interface I_M_CostQueue 
 {
@@ -161,6 +161,22 @@ public interface I_M_CostQueue
 
 	@Deprecated(since="13") // use better methods with cache
 	public I_M_AttributeSetInstance getM_AttributeSetInstance() throws RuntimeException;
+
+    /** Column name M_CostDetail_ID */
+    public static final String COLUMNNAME_M_CostDetail_ID = "M_CostDetail_ID";
+
+	/** Set Cost Detail.
+	  * Cost Detail Information
+	  */
+	public void setM_CostDetail_ID (int M_CostDetail_ID);
+
+	/** Get Cost Detail.
+	  * Cost Detail Information
+	  */
+	public int getM_CostDetail_ID();
+
+	@Deprecated(since="13") // use better methods with cache
+	public org.compiere.model.I_M_CostDetail getM_CostDetail() throws RuntimeException;
 
     /** Column name M_CostElement_ID */
     public static final String COLUMNNAME_M_CostElement_ID = "M_CostElement_ID";
