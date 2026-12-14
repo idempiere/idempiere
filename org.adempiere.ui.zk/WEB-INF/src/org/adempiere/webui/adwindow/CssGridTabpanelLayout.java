@@ -1149,7 +1149,7 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			String extraSclass, boolean update, SectionTracker sectionTracker, RowTracker rowTracker) {
 
 		Div wrapper = new Div();
-		boolean hasLabel = !field.isHeading() && shouldPaintLabel(field);
+		boolean hasLabel = shouldPaintLabel(field);
 		StringBuilder sclass = new StringBuilder("adtab-field");
 		if (hasLabel) {
 			sclass.append(" adtab-has-label");
@@ -1501,7 +1501,8 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 	}
 
 	private boolean shouldPaintLabel(GridField field) {
-		return !(field.getDisplayType() == DisplayType.Button
+		return !(field.isHeading()
+				|| field.getDisplayType() == DisplayType.Button
 				|| field.getDisplayType() == DisplayType.YesNo
 				|| field.isFieldOnly());
 	}

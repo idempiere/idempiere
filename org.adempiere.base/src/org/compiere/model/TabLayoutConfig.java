@@ -290,7 +290,8 @@ public class TabLayoutConfig implements Serializable {
 				}
 			}
 
-			boolean paintLabel = !(field.getDisplayType() == DisplayType.Button
+			boolean paintLabel = !(field.isHeading()
+					|| field.getDisplayType() == DisplayType.Button
 					|| field.getDisplayType() == DisplayType.YesNo
 					|| field.isFieldOnly());
 			int span = field.getColumnSpan() > 0 ? field.getColumnSpan() : 2;
