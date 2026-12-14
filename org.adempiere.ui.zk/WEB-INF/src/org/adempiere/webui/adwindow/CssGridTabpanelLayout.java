@@ -1429,16 +1429,18 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			}
 			String lp = bp.getLabelPlacement();
 			if (TabLayoutConfig.LABEL_ABOVE.equals(lp)) {
-				css.append(prefix).append(" .adtab-field.adtab-has-label { display: flex; flex-direction: column; align-items: stretch; gap: 0.2rem; }\n");
-				css.append(prefix).append(" .adtab-field.adtab-has-label .adtab-field-label { display: block; text-align: start; padding-inline-end: 0; }\n");
-				css.append(prefix).append(" .adtab-field.adtab-has-label .adtab-field-label > span.z-label { font-weight: 400; font-size: smaller !important; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) { display: flex; flex-direction: column; align-items: stretch; gap: 0.2rem; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) .adtab-field-label { display: block; text-align: start; padding-inline-end: 0; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) .adtab-field-label > span.z-label { font-weight: 400; font-size: smaller !important; }\n");
 			} else if (TabLayoutConfig.LABEL_NONE.equals(lp)) {
 				css.append(prefix).append(" .adtab-field.adtab-has-label { display: flex; flex-direction: row; align-items: center; gap: 0; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label.adtab-field-multiline { align-items: start; }\n");
 				css.append(prefix).append(" .adtab-field.adtab-has-label .adtab-field-label { display: none; }\n");
 			} else if (TabLayoutConfig.LABEL_LEFT.equals(lp)) {
-				css.append(prefix).append(" .adtab-field.adtab-has-label { display: grid; grid-template-columns: var(--adtab-label-width, 150px) minmax(0, 1fr); gap: 0.25rem 0.5rem; align-items: center; }\n");
-				css.append(prefix).append(" .adtab-field.adtab-has-label .adtab-field-label { display: block; text-align: end; padding-inline-end: 0.25rem; }\n");
-				css.append(prefix).append(" .adtab-field.adtab-has-label .adtab-field-label > span.z-label { font-weight: inherit; font-size: inherit !important; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) { display: grid; grid-template-columns: var(--adtab-label-width, 150px) minmax(0, 1fr); gap: 0.25rem 0.5rem; align-items: center; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none).adtab-field-multiline { align-items: start; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) .adtab-field-label { display: block; text-align: end; padding-inline-end: 0.25rem; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) .adtab-field-label > span.z-label { font-weight: inherit; font-size: inherit !important; }\n");
 			}
 			css.append("}\n");
 		}
