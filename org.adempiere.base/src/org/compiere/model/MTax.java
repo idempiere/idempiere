@@ -114,10 +114,11 @@ public class MTax extends X_C_Tax implements ImmutablePOSupport
 		MTax retValue = s_cache.get (ctx, key, e -> new MTax(ctx, e));
 		if (retValue != null)
 			return retValue;
+		long resetGeneration = s_cache.getResetGeneration();
 		retValue = new MTax (ctx, C_Tax_ID, (String)null);
 		if (retValue.get_ID () == C_Tax_ID)
 		{
-			s_cache.put (key, retValue, e -> new MTax(Env.getCtx(), e));
+			s_cache.putIfNotReset (key, retValue, e -> new MTax(Env.getCtx(), e), resetGeneration);
 			return retValue;
 		}
 		return null;

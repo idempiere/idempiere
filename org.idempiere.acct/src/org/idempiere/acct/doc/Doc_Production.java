@@ -22,11 +22,17 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.logging.Level;
 
+import org.compiere.model.MAccount;
 import org.compiere.model.MAcctSchema;
+import org.compiere.model.MCharge;
+import org.compiere.model.MCost.ManualCost;
 import org.compiere.model.MCostDetail;
+import org.compiere.model.MManualCostDetail;
 import org.compiere.model.MProduct;
 import org.compiere.model.MProduction;
 import org.compiere.model.MProductionLineMA;
@@ -147,6 +153,7 @@ public class Doc_Production extends Doc
 				}
 				DocLine docLine = new DocLine (line, this);
 				docLine.setQty (line.getMovementQty(), false);
+				docLine.setReversalLine_ID(line.getReversalLine_ID());
 				//	Identify finished BOM Product
 				if (prod.isUseProductionPlan()) {
 					MProductionPlan plan = new MProductionPlan(getCtx(), line.getM_ProductionPlan_ID(), getTrxName());
@@ -210,6 +217,18 @@ public class Doc_Production extends Doc
 		//  Line pointer
 		FactLine fl = null;
 		X_M_Production prod = (X_M_Production)getPO();
+		boolean isReversal = prod.getReversal_ID() > 0 && prod.getM_Production_ID() > prod.getReversal_ID();
+		if (isReversal)
+		{
+			int count = DB.getSQLValueEx(getTrxName(),
+					"SELECT COUNT(*) FROM Fact_Acct WHERE C_AcctSchema_ID=? AND AD_Table_ID=? AND Record_ID=?",
+					as.getC_AcctSchema_ID(), MProduction.Table_ID, prod.getReversal_ID());
+			if (count <= 0)
+			{
+				p_Error = "Original Production not posted yet";
+				return null;
+			}
+		}
 		HashMap<String, BigDecimal> costMap =  new HashMap<String, BigDecimal>();
 		int stdPrecision = as.getStdPrecision();
 
@@ -218,6 +237,7 @@ public class Doc_Production extends Doc
 			DocLine line = p_lines[i];
 			//	Calculate Costs
 			BigDecimal costs = BigDecimal.ZERO;
+			ManualCost[] manualCosts = new ManualCost[0];
 			
 			X_M_ProductionLine prodline = (X_M_ProductionLine)line.getPO();
 			MProductionLineMA mas[] = MProductionLineMA.get(getCtx(), prodline.get_ID(), getTrxName());
@@ -229,23 +249,42 @@ public class Doc_Production extends Doc
 			{
 				if (line.getM_AttributeSetInstance_ID() == 0 && (mas!=null && mas.length> 0 )) 
 				{
+					ProductCost pc = line.getProductCost();
+					BigDecimal origPcQty = pc.getQty();
+					Map<Integer, ManualCost> manualCostMap = new LinkedHashMap<>();
 					for (int j = 0; j < mas.length; j++)
 					{
 						MProductionLineMA ma = mas[j];													
 						MCostDetail cd = MCostDetail.getProduction(as, line.getM_Product_ID(), ma.getM_AttributeSetInstance_ID(),
 								line.get_ID(), getTrxName());	
+						BigDecimal maCost;
+						pc.setQty(ma.getMovementQty());
+						pc.setM_M_AttributeSetInstance_ID(ma.getM_AttributeSetInstance_ID());
 						if (cd != null)
-							costs = costs.add(cd.getAmt());	
+							maCost = cd.getAmt();
 						else 
 						{
-							ProductCost pc = line.getProductCost();
-							pc.setQty(ma.getMovementQty());
-							pc.setM_M_AttributeSetInstance_ID(ma.getM_AttributeSetInstance_ID());
-							costs = costs.add(line.getProductCosts(as, line.getAD_Org_ID(), false));
+							maCost = line.getProductCosts(as, line.getAD_Org_ID(), false);
 						}
+						costs = costs.add(maCost);
 						costs = costs.setScale(stdPrecision, RoundingMode.HALF_UP);
 						costMap.put(line.get_ID()+ "_"+ ma.getM_AttributeSetInstance_ID(), costs);
+						if (!isReversal && !line.isProductionBOM())
+						{
+							for (ManualCost mc : line.getManualCosts(as, line.getAD_Org_ID(), maCost))
+							{
+								int ceId = mc.getCostElement().getM_CostElement_ID();
+								ManualCost existing = manualCostMap.get(ceId);
+								BigDecimal amt = mc.getAmount() != null ? mc.getAmount() : BigDecimal.ZERO;
+								manualCostMap.put(ceId, existing == null ? new ManualCost(mc.getCostElement(), amt)
+									: new ManualCost(mc.getCostElement(), existing.getAmount().add(amt)));
+							}
+						}
 					}
+					pc.setQty(origPcQty);
+					pc.setM_M_AttributeSetInstance_ID(0);
+					if (!isReversal && !line.isProductionBOM())
+						manualCosts = manualCostMap.values().toArray(new ManualCost[0]);
 				} 
 				else
 				{
@@ -261,6 +300,8 @@ public class Doc_Production extends Doc
 					}
 					costs = costs.setScale(stdPrecision, RoundingMode.HALF_UP);
 					costMap.put(line.get_ID()+ "_"+ line.getM_AttributeSetInstance_ID(), costs);
+					if (!isReversal && !line.isProductionBOM())
+						manualCosts = line.getManualCosts(as, line.getAD_Org_ID(), costs);
 				}
 			
 			} 
@@ -281,6 +322,8 @@ public class Doc_Production extends Doc
 				}
 				costs = costs.setScale(stdPrecision, RoundingMode.HALF_UP);
 				costMap.put(line.get_ID()+ "_"+ line.getM_AttributeSetInstance_ID(), costs);
+				if (!isReversal && !line.isProductionBOM())
+					manualCosts = line.getManualCosts(as, line.getAD_Org_ID(), costs);
 
 			}
 			
@@ -312,6 +355,9 @@ public class Doc_Production extends Doc
 								{
 								 // get cost of children for batch costing level (auto generate)									
 									BigDecimal costs0 = BigDecimal.ZERO ;
+									ProductCost pc0 = line0.getProductCost();
+									BigDecimal origPc0Qty = pc0.getQty();
+									Map<Integer, BigDecimal> maManualSum = new LinkedHashMap<>();
 									for (int j = 0; j < bomLineMA.length; j++)
 									{
 										BigDecimal maCost = BigDecimal.ZERO ;
@@ -319,20 +365,40 @@ public class Doc_Production extends Doc
 										// get cost of children
 										MCostDetail cd0 = MCostDetail.getProduction(as, line0.getM_Product_ID(), ma.getM_AttributeSetInstance_ID(),
 												line0.get_ID(), getTrxName());
+										pc0.setQty(ma.getMovementQty());
+										pc0.setM_M_AttributeSetInstance_ID(ma.getM_AttributeSetInstance_ID());
 										if (cd0 != null) 
 											maCost = cd0.getAmt();
 										else 
 										{
-											ProductCost pc = line0.getProductCost();
-											pc.setQty(ma.getMovementQty());
-											pc.setM_M_AttributeSetInstance_ID(ma.getM_AttributeSetInstance_ID());
 											maCost = line0.getProductCosts(as, line0.getAD_Org_ID(), false);
+										}
+										if (!isReversal)
+										{
+											for (ManualCost mc : line0.getManualCosts(as, line0.getAD_Org_ID(), maCost))
+											{
+												if (mc.getAmount() != null && mc.getAmount().signum() != 0)
+													maManualSum.merge(mc.getCostElement().getM_CostElement_ID(), mc.getAmount(), BigDecimal::add);
+											}
 										}
 										maCost = maCost.setScale(stdPrecision, RoundingMode.HALF_UP);
 										costMap.put(line0.get_ID()+ "_"+ ma.getM_AttributeSetInstance_ID(),maCost);
 										costs0 = costs0.add(maCost);
-									}						
+									}
+									pc0.setQty(origPc0Qty);
+									pc0.setM_M_AttributeSetInstance_ID(0);
 									bomCost = bomCost.add(costs0);
+									if (isReversal && line0.getReversalLine_ID() > 0)
+									{
+										for (MManualCostDetail orig : MManualCostDetail.getByLine(getCtx(), as.getC_AcctSchema_ID(),
+												MProduction.Table_ID, prod.getReversal_ID(), line0.getReversalLine_ID(), getTrxName()))
+											bomCost = bomCost.add(orig.getAmt().setScale(stdPrecision, RoundingMode.HALF_UP));
+									}
+									else if (!isReversal)
+									{
+										for (BigDecimal manualAmt : maManualSum.values())
+											bomCost = bomCost.add(manualAmt.setScale(stdPrecision, RoundingMode.HALF_UP));
+									}
 								} 
 								else
 									p_Error = "Failed to post - No Attribute Set for line";
@@ -355,6 +421,20 @@ public class Doc_Production extends Doc
 								costs0 = costs0.setScale(stdPrecision, RoundingMode.HALF_UP);
 								costMap.put(line0.get_ID()+ "_"+ line0.getM_AttributeSetInstance_ID(),costs0);
 								bomCost = bomCost.add(costs0);
+								if (isReversal && line0.getReversalLine_ID() > 0)
+								{
+									for (MManualCostDetail orig : MManualCostDetail.getByLine(getCtx(), as.getC_AcctSchema_ID(),
+											MProduction.Table_ID, prod.getReversal_ID(), line0.getReversalLine_ID(), getTrxName()))
+										bomCost = bomCost.add(orig.getAmt().setScale(stdPrecision, RoundingMode.HALF_UP));
+								}
+								else if (!isReversal)
+								{
+									for (ManualCost mc : line0.getManualCosts(as, line0.getAD_Org_ID(), costs0))
+									{
+										if (mc.getAmount() != null && mc.getAmount().signum() != 0)
+											bomCost = bomCost.add(mc.getAmount().setScale(stdPrecision, RoundingMode.HALF_UP));
+									}
+								}
 							}
 							
 						}  
@@ -375,6 +455,20 @@ public class Doc_Production extends Doc
 							costs0 = costs0.setScale(stdPrecision, RoundingMode.HALF_UP);
 							costMap.put(line0.get_ID()+ "_"+ line0.getM_AttributeSetInstance_ID(),costs0);
 							bomCost = bomCost.add(costs0);
+							if (isReversal && line0.getReversalLine_ID() > 0)
+							{
+								for (MManualCostDetail orig : MManualCostDetail.getByLine(getCtx(), as.getC_AcctSchema_ID(),
+										MProduction.Table_ID, prod.getReversal_ID(), line0.getReversalLine_ID(), getTrxName()))
+									bomCost = bomCost.add(orig.getAmt().setScale(stdPrecision, RoundingMode.HALF_UP));
+							}
+							else if (!isReversal)
+							{
+								for (ManualCost mc : line0.getManualCosts(as, line0.getAD_Org_ID(), costs0))
+								{
+									if (mc.getAmount() != null && mc.getAmount().signum() != 0)
+										bomCost = bomCost.add(mc.getAmount().setScale(stdPrecision, RoundingMode.HALF_UP));
+								}
+							}
 						}
 					}
 				}
@@ -438,6 +532,76 @@ public class Doc_Production extends Doc
 				}
 				fl.setM_Locator_ID(line.getM_Locator_ID());
 				fl.setQty(line.getQty());
+				if (isReversal && !line.isProductionBOM() && line.getReversalLine_ID() > 0)
+					fl.updateReverseLine(MProduction.Table_ID, prod.getReversal_ID(), line.getReversalLine_ID(), Env.ONE, null, false);
+			}
+
+			if (!line.isProductionBOM())
+			{
+				if (isReversal && line.getReversalLine_ID() > 0)
+				{
+					List<MManualCostDetail> origDetails = MManualCostDetail.getByLine(getCtx(), as.getC_AcctSchema_ID(),
+							MProduction.Table_ID, prod.getReversal_ID(), line.getReversalLine_ID(), getTrxName());
+					Map<Integer, BigDecimal> amtByVC = new LinkedHashMap<>();
+					for (MManualCostDetail orig : origDetails)
+					{
+						if (orig.getAmt() == null || orig.getAmt().signum() == 0)
+							continue;
+						amtByVC.merge(orig.getC_ValidCombination_ID(), orig.getAmt(), BigDecimal::add);
+						MManualCostDetail.build(getCtx(), line.getAD_Org_ID(), as.getC_AcctSchema_ID(),
+								MProduction.Table_ID, get_ID(), line.get_ID(),
+								orig.getM_CostElement_ID(), orig.getC_Charge_ID(),
+								line.getM_Product_ID(), line.getM_AttributeSetInstance_ID(),
+								orig.getC_ValidCombination_ID(), line.getDateAcct(),
+								orig.getAmt().negate(), line.getQty(), line.getDescription(), getTrxName()).saveEx();
+					}
+					for (Map.Entry<Integer, BigDecimal> entry : amtByVC.entrySet())
+					{
+						if (entry.getValue().signum() == 0)
+							continue;
+						MAccount origAcct = MAccount.get(getCtx(), entry.getKey());
+						fl = fact.createLine(line, origAcct, as.getC_Currency_ID(), entry.getValue());
+						if (fl == null)
+						{
+							p_Error = "No Costs for Line " + line.getLine() + " - " + line;
+							return null;
+						}
+						if (!fl.updateReverseLineSum(MProduction.Table_ID,
+								prod.getReversal_ID(), line.getReversalLine_ID(), Env.ONE, null))
+						{
+							p_Error = "Original Production not posted yet";
+							return null;
+						}
+						if (fl.getAmtAcctDr().signum() == 0 && fl.getAmtAcctCr().signum() == 0)
+							fact.remove(fl);
+					}
+				}
+				else if (!isReversal)
+				{
+					for (ManualCost manualCost : manualCosts)
+					{
+						if (manualCost.getAmount() == null || manualCost.getAmount().signum() == 0)
+							continue;
+						BigDecimal manualAmt = manualCost.getAmount().setScale(stdPrecision, RoundingMode.HALF_UP);
+						if (manualAmt.signum() == 0)
+							continue;
+						MAccount chargeAcct = MCharge.getAccount(manualCost.getCostElement().getC_Charge_ID(), as);
+						fl = fact.createLine(line, chargeAcct, as.getC_Currency_ID(), manualAmt);
+						if (fl == null)
+						{
+							p_Error = "No Costs for Line " + line.getLine() + " - " + line;
+							return null;
+						}
+						fl.setM_Locator_ID(line.getM_Locator_ID());
+						fl.setQty(line.getQty());
+						MManualCostDetail.build(getCtx(), line.getAD_Org_ID(), as.getC_AcctSchema_ID(),
+								MProduction.Table_ID, get_ID(), line.get_ID(),
+								manualCost.getCostElement().getM_CostElement_ID(), manualCost.getCostElement().getC_Charge_ID(),
+								line.getM_Product_ID(), line.getM_AttributeSetInstance_ID(),
+								chargeAcct.getC_ValidCombination_ID(), line.getDateAcct(),
+								manualAmt.negate(), line.getQty(), line.getDescription(), getTrxName()).saveEx();
+					}
+				}
 			}
 
 			//	Cost Detail

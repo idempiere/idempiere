@@ -535,6 +535,9 @@ public class CacheMgt
 		CacheInterface[] instances = getInstancesAsArray();
 		for (CacheInterface stored : instances)
 		{
+			// also when empty: a load may be running, it must not store what it read
+			if (stored instanceof CCache<?, ?> cc)
+				cc.markReset();
 			if (stored != null && stored.size() > 0)
 			{
 				if (log.isLoggable(Level.FINE)) log.fine(stored.toString());
@@ -757,6 +760,9 @@ public class CacheMgt
 		CacheInterface[] instances = getInstancesAsArray();
 		for (CacheInterface stored : instances)
 		{
+			// also when empty: a load may be running, it must not store what it read
+			if (stored instanceof CCache<?, ?> c && c.getTableName() != null && c.getTableName().equalsIgnoreCase(tableName))
+				c.markReset();
 			if (stored != null && stored instanceof CCache && stored.size() > 0)
 			{
 				CCache<?, ?> cc = (CCache<?, ?>)stored;

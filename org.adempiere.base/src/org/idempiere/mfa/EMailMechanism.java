@@ -99,12 +99,6 @@ public class EMailMechanism implements IMFAMechanism {
 		mt.setPO(reg);
 		String message = mt.getMailText(true);
 		EMail email = client.createEMail(prm, mt.getMailHeader(), message, mt.isHtml());
-		if (mt.isHtml())
-			email.setMessageHTML(mt.getMailHeader(), message);
-		else {
-			email.setSubject(mt.getMailHeader());
-			email.setMessageText(message);
-		}
 		if (!email.isValid() && !email.isValid(true))
 			throw new AdempiereException("The EMail is not valid, check configuration");
 		if (!EMail.SENT_OK.equals(email.send()))
@@ -203,12 +197,6 @@ public class EMailMechanism implements IMFAMechanism {
 		mt.setPO(reg);
 		String message = mt.getMailText(true);
 		EMail email = client.createEMail(mail_to, mt.getMailHeader(), message, mt.isHtml());
-		if (mt.isHtml())
-			email.setMessageHTML(mt.getMailHeader(), message);
-		else {
-			email.setSubject(mt.getMailHeader());
-			email.setMessageText(message);
-		}
 		if (!email.isValid() && !email.isValid(true))
 			throw new AdempiereException("The EMail is not valid, check configuration");
 		if (!EMail.SENT_OK.equals(email.send()))
