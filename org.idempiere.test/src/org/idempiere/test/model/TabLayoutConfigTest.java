@@ -31,11 +31,14 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.adempiere.exceptions.AdempiereException;
+import org.adempiere.webui.adwindow.CssGridTabpanelLayout;
 import org.compiere.model.GridField;
 import org.compiere.model.GridFieldVO;
 import org.compiere.model.GridTab;
@@ -54,6 +57,7 @@ import org.compiere.model.TabLayoutConfig;
 import org.compiere.model.TabLayoutNode;
 import org.compiere.model.TabLayoutValidator;
 import org.compiere.model.X_AD_Field;
+import org.compiere.model.X_AD_FieldGroup;
 import org.compiere.model.X_AD_Tab;
 import org.compiere.util.CacheMgt;
 import org.compiere.util.Env;
@@ -666,5 +670,47 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 			}
 			CacheMgt.get().reset(MSysConfig.Table_Name);
 		}
+	}
+
+	@Test
+	public void testFindFieldsForGroupStickySemantics() {
+		GridField fDocNo = mockDisplayedField("DocumentNo", null, null, null);
+		GridField fTotalLines = mockDisplayedField("TotalLines", "Totals", "uu-totals-1", X_AD_FieldGroup.FIELDGROUPTYPE_Collapse);
+		GridField fGrandTotal = mockDisplayedField("GrandTotal", null, null, null);
+		GridField fTaxAmt = mockDisplayedField("TaxAmt", "Ignored", "uu-ignored", X_AD_FieldGroup.FIELDGROUPTYPE_DoNothing);
+		GridField fDocStatus = mockDisplayedField("DocStatus", "Status", "uu-status-1", X_AD_FieldGroup.FIELDGROUPTYPE_Label);
+		GridField fDocAction = mockDisplayedField("DocAction", null, null, null);
+
+		List<GridField> allFields = List.of(fDocNo, fTotalLines, fGrandTotal, fTaxAmt, fDocStatus, fDocAction);
+
+		// All sticky members of "Totals" (including DoNothing field that does not start a new group)
+		List<GridField> byName = CssGridTabpanelLayout.findFieldsForGroup(
+				allFields, null, "Totals", Collections.emptySet(), Collections.emptySet());
+		assertEquals(List.of(fTotalLines, fGrandTotal, fTaxAmt), byName);
+
+		// Matching by UUID (case-insensitive)
+		List<GridField> byUU = CssGridTabpanelLayout.findFieldsForGroup(
+				allFields, "UU-TOTALS-1", null, Collections.emptySet(), Collections.emptySet());
+		assertEquals(List.of(fTotalLines, fGrandTotal, fTaxAmt), byUU);
+
+		// Explicitly placing the first field ("totallines") elsewhere must not orphan subsequent sticky members
+		List<GridField> afterExplicitFirst = CssGridTabpanelLayout.findFieldsForGroup(
+				allFields, null, "Totals", Collections.emptySet(), Set.of("totallines"));
+		assertEquals(List.of(fGrandTotal, fTaxAmt), afterExplicitFirst);
+
+		// Next sticky group starts cleanly and includes its subsequent null-group member
+		List<GridField> statusGroup = CssGridTabpanelLayout.findFieldsForGroup(
+				allFields, null, "Status", Collections.emptySet(), Collections.emptySet());
+		assertEquals(List.of(fDocStatus, fDocAction), statusGroup);
+	}
+
+	private GridField mockDisplayedField(String columnName, String fieldGroup, String fieldGroupUU, String fieldGroupType) {
+		GridField field = Mockito.mock(GridField.class);
+		Mockito.when(field.isDisplayed()).thenReturn(true);
+		Mockito.when(field.getColumnName()).thenReturn(columnName);
+		Mockito.when(field.getFieldGroup()).thenReturn(fieldGroup);
+		Mockito.when(field.getFieldGroupUU()).thenReturn(fieldGroupUU);
+		Mockito.when(field.getFieldGroupType()).thenReturn(fieldGroupType);
+		return field;
 	}
 }

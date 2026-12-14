@@ -1118,16 +1118,10 @@ public class TabLayoutJsonDesigner {
 					firstRemainingLogics.addAll(nodeLogics);
 				}
 			} else if (TabLayoutNode.TYPE_FIELD_GROUP.equals(node.getType())) {
-				for (GridField f : gridFields) {
-					if (f == null || !f.isDisplayed() || Util.isEmpty(f.getColumnName(), true)) {
-						continue;
-					}
+				for (GridField f : CssGridTabpanelLayout.findFieldsForGroup(
+						gridFields, node.getFieldGroupUU(), node.getFieldGroup(), claimedByGroup, explicitCols)) {
 					String colKey = f.getColumnName().trim().toLowerCase(Locale.ROOT);
-					if (explicitCols.contains(colKey)) {
-						continue;
-					}
-					if (CssGridTabpanelLayout.matchesFieldGroup(node.getFieldGroupUU(), node.getFieldGroup(), f)
-							&& claimedByGroup.add(colKey) && conditional) {
+					if (claimedByGroup.add(colKey) && conditional) {
 						conditionalColLogics.put(colKey, nodeLogics);
 					}
 				}
@@ -1178,13 +1172,9 @@ public class TabLayoutJsonDesigner {
 			if (TabLayoutNode.TYPE_FIELD.equals(node.getType()) && !Util.isEmpty(node.getColumnName(), true)) {
 				placed.add(node.getColumnName().trim().toLowerCase(Locale.ROOT));
 			} else if (TabLayoutNode.TYPE_FIELD_GROUP.equals(node.getType())) {
-				for (GridField f : gridFields) {
-					if (f == null || !f.isDisplayed() || Util.isEmpty(f.getColumnName(), true)) {
-						continue;
-					}
-					if (CssGridTabpanelLayout.matchesFieldGroup(node.getFieldGroupUU(), node.getFieldGroup(), f)) {
-						placed.add(f.getColumnName().trim().toLowerCase(Locale.ROOT));
-					}
+				for (GridField f : CssGridTabpanelLayout.findFieldsForGroup(
+						gridFields, node.getFieldGroupUU(), node.getFieldGroup(), placed, null)) {
+					placed.add(f.getColumnName().trim().toLowerCase(Locale.ROOT));
 				}
 			}
 			collectPlacedColumns(node.getItems(), placed);

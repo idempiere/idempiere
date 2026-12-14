@@ -1068,23 +1068,67 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		if (field == null) {
 			return false;
 		}
-		if (!Util.isEmpty(fieldGroupUU, true)) {
-			return fieldGroupUU.trim().equalsIgnoreCase(field.getFieldGroupUU());
+		return matchesFieldGroupValues(fieldGroupUU, fieldGroupName, field.getFieldGroupUU(), field.getFieldGroup());
+	}
+
+	private static boolean matchesFieldGroupValues(String targetUU, String targetName,
+			String effectiveUU, String effectiveName) {
+		if (!Util.isEmpty(targetUU, true)) {
+			return !Util.isEmpty(effectiveUU, true) && targetUU.trim().equalsIgnoreCase(effectiveUU.trim());
 		}
-		if (!Util.isEmpty(fieldGroupName, true)) {
-			return fieldGroupName.trim().equalsIgnoreCase(field.getFieldGroup());
+		if (!Util.isEmpty(targetName, true)) {
+			return !Util.isEmpty(effectiveName, true) && targetName.trim().equalsIgnoreCase(effectiveName.trim());
 		}
 		return false;
 	}
 
-	private List<GridField> findFieldsForGroup(List<GridField> allFields, String fieldGroupUU,
+	/**
+	 * Find all displayed fields belonging to the specified field group, respecting iDempiere's
+	 * sequential sticky {@code AD_FieldGroup_ID} semantics (only the first field of a group carries
+	 * {@code AD_FieldGroup_ID}, while subsequent fields without a new group inherit it).
+	 * <p>
+	 * Sticky group membership is computed across {@code allFields} in order before excluding
+	 * {@code placedColumns} or {@code explicitColumns}, so explicitly placing the first field of
+	 * a group elsewhere does not orphan subsequent members of that group.
+	 *
+	 * @param allFields displayed fields in tab order
+	 * @param fieldGroupUU optional AD_FieldGroup_UU selector (takes precedence over {@code fieldGroupName})
+	 * @param fieldGroupName optional AD_FieldGroup display name selector
+	 * @param placedColumns optional lowercase column names already placed (excluded from result)
+	 * @param explicitColumns optional lowercase column names reserved by explicit {@code field} nodes (excluded from result)
+	 * @return matching fields in tab order
+	 */
+	public static List<GridField> findFieldsForGroup(List<GridField> allFields, String fieldGroupUU,
 			String fieldGroupName, Set<String> placedColumns, Set<String> explicitColumns) {
 		List<GridField> matched = new ArrayList<>();
+		if (allFields == null || allFields.isEmpty()) {
+			return matched;
+		}
+		if (Util.isEmpty(fieldGroupUU, true) && Util.isEmpty(fieldGroupName, true)) {
+			return matched;
+		}
+
+		String currentGroupUU = null;
+		String currentGroupName = null;
 		for (GridField field : allFields) {
-			String key = field.getColumnName().toLowerCase(Locale.ROOT);
-			if (placedColumns.contains(key) || (explicitColumns != null && explicitColumns.contains(key)))
+			if (field == null || !field.isDisplayed() || Util.isEmpty(field.getColumnName(), true)) {
 				continue;
-			if (matchesFieldGroup(fieldGroupUU, fieldGroupName, field)) {
+			}
+			String fg = field.getFieldGroup();
+			String fgUU = field.getFieldGroupUU();
+			String fgType = field.getFieldGroupType();
+			if ((!Util.isEmpty(fg, true) || !Util.isEmpty(fgUU, true))
+					&& !X_AD_FieldGroup.FIELDGROUPTYPE_DoNothing.equals(fgType)) {
+				currentGroupUU = fgUU;
+				currentGroupName = fg;
+			}
+
+			String key = field.getColumnName().trim().toLowerCase(Locale.ROOT);
+			if ((placedColumns != null && placedColumns.contains(key))
+					|| (explicitColumns != null && explicitColumns.contains(key))) {
+				continue;
+			}
+			if (matchesFieldGroupValues(fieldGroupUU, fieldGroupName, currentGroupUU, currentGroupName)) {
 				matched.add(field);
 			}
 		}
