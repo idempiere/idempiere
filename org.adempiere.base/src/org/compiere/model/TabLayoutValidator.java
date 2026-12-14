@@ -14,8 +14,10 @@ package org.compiere.model;
 
 import java.io.IOException;
 import java.io.StringReader;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -105,9 +107,17 @@ public final class TabLayoutValidator {
 	private static final Pattern SAFE_SINGLE_CSS_LENGTH_PATTERN = Pattern.compile(
 			"^(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))$|^clamp\\(\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))\\s*,\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch|cqi|vw))\\s*,\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))\\s*\\)$");
 
+	/** Maximum allowed length for a CSS columnTemplate value */
+	public static final int MAX_COLUMN_TEMPLATE_LENGTH = 256;
+	/** Maximum parenthesis nesting depth for a CSS columnTemplate value */
+	private static final int MAX_COLUMN_TEMPLATE_PAREN_DEPTH = 6;
+	/** Allowlisted CSS track functions in columnTemplate */
+	private static final Set<String> ALLOWED_COLUMN_TEMPLATE_FUNCTIONS = Set.of(
+			"repeat", "minmax", "fit-content", "clamp", "min", "max", "calc");
+
 	/** Safe CSS grid-template-columns track list (rejects ; { } url( expression( /* quotes) */
 	private static final Pattern SAFE_COLUMN_TEMPLATE_PATTERN = Pattern.compile(
-			"^[0-9a-zA-Z.%(),\\s-]+$");
+			"^[0-9a-zA-Z.%(),\\s+\\-*/]+$");
 
 	private static final Pattern FORBIDDEN_CSS_TOKENS = Pattern.compile(
 			"(?i)(url\\s*\\(|expression\\s*\\(|javascript:|@import|/\\*|\\*/|;|\\{|\\}|\"|'|\\\\)");
@@ -775,8 +785,118 @@ public final class TabLayoutValidator {
 		if (Util.isEmpty(value, true))
 			return false;
 		String trimmed = value.trim();
+		if (trimmed.length() > MAX_COLUMN_TEMPLATE_LENGTH)
+			return false;
 		if (FORBIDDEN_CSS_TOKENS.matcher(trimmed).find())
 			return false;
-		return SAFE_COLUMN_TEMPLATE_PATTERN.matcher(trimmed).matches();
+		if (!SAFE_COLUMN_TEMPLATE_PATTERN.matcher(trimmed).matches())
+			return false;
+
+		Deque<String> funcStack = new ArrayDeque<>();
+		int calcDepth = 0;
+		int repeatDepth = 0;
+		int len = trimmed.length();
+
+		for (int i = 0; i < len; i++) {
+			char c = trimmed.charAt(i);
+			if (c == '(') {
+				int start = i;
+				while (start > 0 && isCssIdentChar(trimmed.charAt(start - 1))) {
+					start--;
+				}
+				String funcName = trimmed.substring(start, i).toLowerCase(Locale.ROOT);
+				if (funcName.isEmpty()) {
+					// Grouping parentheses are only allowed inside calc(...)
+					if (calcDepth <= 0) {
+						return false;
+					}
+				} else {
+					if (!ALLOWED_COLUMN_TEMPLATE_FUNCTIONS.contains(funcName)) {
+						return false;
+					}
+					if ("repeat".equals(funcName)) {
+						if (repeatDepth > 0 || !isValidRepeatArgs(trimmed, i + 1)) {
+							return false;
+						}
+						repeatDepth++;
+					} else if ("calc".equals(funcName)) {
+						calcDepth++;
+					}
+				}
+				if (funcStack.size() >= MAX_COLUMN_TEMPLATE_PAREN_DEPTH) {
+					return false;
+				}
+				funcStack.push(funcName);
+
+				// Reject empty parentheses such as minmax() or calc()
+				int nextNonSpace = i + 1;
+				while (nextNonSpace < len && Character.isWhitespace(trimmed.charAt(nextNonSpace))) {
+					nextNonSpace++;
+				}
+				if (nextNonSpace >= len || trimmed.charAt(nextNonSpace) == ')') {
+					return false;
+				}
+			} else if (c == ')') {
+				if (funcStack.isEmpty()) {
+					return false;
+				}
+				String closed = funcStack.pop();
+				if ("repeat".equals(closed)) {
+					repeatDepth--;
+				} else if ("calc".equals(closed)) {
+					calcDepth--;
+				}
+			}
+		}
+
+		return funcStack.isEmpty();
+	}
+
+	private static boolean isCssIdentChar(char ch) {
+		return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+				|| (ch >= '0' && ch <= '9') || ch == '-' || ch == '_';
+	}
+
+	private static boolean isValidRepeatArgs(String template, int argsStart) {
+		int depth = 0;
+		int commaIndex = -1;
+		int closeIndex = -1;
+		for (int i = argsStart; i < template.length(); i++) {
+			char c = template.charAt(i);
+			if (c == '(') {
+				depth++;
+			} else if (c == ')') {
+				if (depth == 0) {
+					closeIndex = i;
+					break;
+				}
+				depth--;
+			} else if (c == ',' && depth == 0 && commaIndex < 0) {
+				commaIndex = i;
+			}
+		}
+		if (commaIndex < 0 || closeIndex < 0) {
+			return false;
+		}
+		String firstArg = template.substring(argsStart, commaIndex).trim().toLowerCase(Locale.ROOT);
+		String trackList = template.substring(commaIndex + 1, closeIndex).trim();
+		if (firstArg.isEmpty() || trackList.isEmpty()) {
+			return false;
+		}
+		if ("auto-fill".equals(firstArg) || "auto-fit".equals(firstArg)) {
+			return true;
+		}
+		int count = 0;
+		for (int i = 0; i < firstArg.length(); i++) {
+			char ch = firstArg.charAt(i);
+			if (ch < '0' || ch > '9') {
+				return false;
+			}
+			count = count * 10 + (ch - '0');
+			if (count > MAX_COLUMNS) {
+				return false;
+			}
+		}
+		return count >= 1;
 	}
 }

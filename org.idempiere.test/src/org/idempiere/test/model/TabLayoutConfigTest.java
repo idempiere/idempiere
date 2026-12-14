@@ -429,7 +429,22 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 
 		assertFalse(TabLayoutValidator.isSafeColumnTemplate("1fr; } body { display: none"));
 		assertFalse(TabLayoutValidator.isSafeColumnTemplate("url(evil.png) 1fr"));
+		assertFalse(TabLayoutValidator.isSafeColumnTemplate("minmax(0, 1fr"));
+		assertFalse(TabLayoutValidator.isSafeColumnTemplate("minmax(0, 1fr))"));
+		assertFalse(TabLayoutValidator.isSafeColumnTemplate("var(--x) 1fr"));
+		assertFalse(TabLayoutValidator.isSafeColumnTemplate("repeat(99999999, 1fr)"));
+		assertFalse(TabLayoutValidator.isSafeColumnTemplate("repeat(25, 1fr)"));
+		assertFalse(TabLayoutValidator.isSafeColumnTemplate("repeat(0, 1fr)"));
+		assertFalse(TabLayoutValidator.isSafeColumnTemplate("repeat(2, repeat(2, 1fr))"));
+		assertFalse(TabLayoutValidator.isSafeColumnTemplate("repeat(2)"));
+		assertFalse(TabLayoutValidator.isSafeColumnTemplate("minmax()"));
+		assertFalse(TabLayoutValidator.isSafeColumnTemplate("(1fr)"));
+		assertFalse(TabLayoutValidator.isSafeColumnTemplate("1fr ".repeat(70)));
 		assertTrue(TabLayoutValidator.isSafeColumnTemplate("repeat(12, minmax(0, 1fr))"));
+		assertTrue(TabLayoutValidator.isSafeColumnTemplate("repeat(auto-fit, minmax(240px, 1fr))"));
+		assertTrue(TabLayoutValidator.isSafeColumnTemplate("repeat(auto-fill, fit-content(300px))"));
+		assertTrue(TabLayoutValidator.isSafeColumnTemplate("calc((100% - 16px) / 2) 1fr"));
+		assertTrue(TabLayoutValidator.isSafeColumnTemplate("2fr 1fr clamp(200px, 30%, 360px)"));
 
 		assertFalse(TabLayoutValidator.validate("{\"gap\": \"8px; color: red\"}").isValid());
 		assertTrue(TabLayoutValidator.validate("{\"gap\": \"8px 12px\"}").isValid());
