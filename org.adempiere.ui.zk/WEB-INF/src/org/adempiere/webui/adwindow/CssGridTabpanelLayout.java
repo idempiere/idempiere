@@ -1163,7 +1163,8 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		}
 		int safeColSpan = Math.max(1, colSpan);
 		sclass.append(" adtab-span-").append(safeColSpan);
-		if (safeColSpan >= Math.max(1, containerCols - 1)) {
+		int fullThreshold = containerCols >= 4 ? containerCols - 1 : Math.max(1, containerCols);
+		if (safeColSpan >= fullThreshold) {
 			sclass.append(" adtab-field-full");
 		}
 		if (field.getNumLines() > 1 || rowSpan > 1) {
