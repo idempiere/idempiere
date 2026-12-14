@@ -69,6 +69,7 @@ public class TabLayoutJsonDesigner {
 	private final List<GridField> gridFields;
 	private final IntFunction<MField> fieldLookup;
 	private final Consumer<String> onConfigChanged;
+	private Runnable onDraftReset;
 	private final IntPredicate originalMandatoryLookup;
 	private final IntPredicate originalReadOnlyLookup;
 
@@ -124,6 +125,15 @@ public class TabLayoutJsonDesigner {
 		this.originalReadOnlyLookup = originalReadOnlyLookup;
 		buildVisualPane();
 		buildJsonPreviewPane();
+	}
+
+	/**
+	 * Register a callback invoked after {@link #resetJsonDraft()} restores the last accepted layout,
+	 * so the host editor can synchronize its visual canvas mode.
+	 * @param onDraftReset callback runnable
+	 */
+	public void setOnDraftReset(Runnable onDraftReset) {
+		this.onDraftReset = onDraftReset;
 	}
 
 	/**
@@ -442,7 +452,15 @@ public class TabLayoutJsonDesigner {
 					rebuildNodePropertiesBar();
 					return;
 				}
-				selectedNode.setColumns(intCols.getValue());
+				Integer val = intCols.getValue();
+				if (val != null && (val < 1 || val > TabLayoutValidator.MAX_COLUMNS)) {
+					showDesignerNotice(getMsgOrFallback("TabEditorInvalidRange",
+							"{0} must be between 1 and {1}.",
+							getMsgOrFallback("TabEditorPropCols", "Cols"), TabLayoutValidator.MAX_COLUMNS));
+					intCols.setValue(selectedNode.getColumns());
+					return;
+				}
+				selectedNode.setColumns(val);
 				syncFromModel();
 			});
 			row1.appendChild(intCols);
@@ -462,7 +480,15 @@ public class TabLayoutJsonDesigner {
 					rebuildNodePropertiesBar();
 					return;
 				}
-				selectedNode.setColSpan(intSpan.getValue());
+				Integer val = intSpan.getValue();
+				if (val != null && (val < 1 || val > TabLayoutValidator.MAX_COLUMNS)) {
+					showDesignerNotice(getMsgOrFallback("TabEditorInvalidRange",
+							"{0} must be between 1 and {1}.",
+							getMsgOrFallback("TabEditorPropColSpan", "ColSpan"), TabLayoutValidator.MAX_COLUMNS));
+					intSpan.setValue(selectedNode.getColSpan());
+					return;
+				}
+				selectedNode.setColSpan(val);
 				syncFromModel();
 			});
 			row1.appendChild(intSpan);
@@ -476,7 +502,15 @@ public class TabLayoutJsonDesigner {
 					rebuildNodePropertiesBar();
 					return;
 				}
-				selectedNode.setRowSpan(intRowSpan.getValue());
+				Integer val = intRowSpan.getValue();
+				if (val != null && (val < 1 || val > TabLayoutValidator.MAX_COLUMNS)) {
+					showDesignerNotice(getMsgOrFallback("TabEditorInvalidRange",
+							"{0} must be between 1 and {1}.",
+							getMsgOrFallback("TabEditorPropRowSpan", "RowSpan"), TabLayoutValidator.MAX_COLUMNS));
+					intRowSpan.setValue(selectedNode.getRowSpan());
+					return;
+				}
+				selectedNode.setRowSpan(val);
 				syncFromModel();
 			});
 			row1.appendChild(intRowSpan);
@@ -513,7 +547,13 @@ public class TabLayoutJsonDesigner {
 					rebuildNodePropertiesBar();
 					return;
 				}
-				String newGroup = Util.isEmpty(txtFg.getValue()) ? null : txtFg.getValue().trim();
+				String newGroup = Util.isEmpty(txtFg.getValue(), true) ? null : txtFg.getValue().trim();
+				if (newGroup == null) {
+					showDesignerNotice(getMsgOrFallback("TabEditorGroupRequired",
+							"Group name is required for fieldGroup nodes."));
+					txtFg.setValue(selectedNode.getFieldGroup() != null ? selectedNode.getFieldGroup() : "");
+					return;
+				}
 				selectedNode.setFieldGroup(newGroup);
 				selectedNode.setFieldGroupUU(resolveUniqueFieldGroupUU(newGroup));
 				syncFromModel();
@@ -774,19 +814,20 @@ public class TabLayoutJsonDesigner {
 	private void syncFromModel() {
 		String json = config != null ? config.toJson() : "";
 		jsonTextbox.setValue(json);
-		lastSyncedJson = json;
-		hasUnappliedJsonDraft = false;
 		TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(json);
 		updateValidationStatus(result);
 		rebuildVisualCanvas();
 		if (result.isValid()) {
-			lastValidConfig = result.getConfig();
+			lastSyncedJson = json;
 			lastAcceptedJson = json;
+			hasUnappliedJsonDraft = false;
+			lastValidConfig = result.getConfig();
 			refreshPreview();
 			if (onConfigChanged != null) {
 				onConfigChanged.accept(json);
 			}
 		} else {
+			hasUnappliedJsonDraft = true;
 			showDesignerNotice(result.getErrorMessage());
 		}
 	}
@@ -954,6 +995,9 @@ public class TabLayoutJsonDesigner {
 		updateValidationStatus(result);
 		rebuildVisualCanvas();
 		refreshPreview();
+		if (onDraftReset != null) {
+			onDraftReset.run();
+		}
 	}
 
 	private void updateValidationStatus(TabLayoutValidator.ValidationResult result) {

@@ -775,6 +775,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 			setLayoutConfig(json);
 			refreshVisualMode();
 		}, this::isOriginalFieldMandatory, this::isOriginalFieldReadOnly);
+		jsonDesigner.setOnDraftReset(this::refreshVisualMode);
 
 		centerTabbox = new Tabbox();
 		ZKUpdateUtil.setVflex(centerTabbox, "1");
