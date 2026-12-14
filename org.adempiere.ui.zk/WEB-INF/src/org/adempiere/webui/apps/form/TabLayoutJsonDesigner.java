@@ -427,22 +427,38 @@ public class TabLayoutJsonDesigner {
 		Hlayout row1 = new Hlayout();
 		row1.setStyle("display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center;");
 
-		// Title
-		row1.appendChild(new Label(getMsgOrFallback("TabEditorPropTitle", "Title") + ":"));
-		Textbox txtTitle = new Textbox(selectedNode.getTitle() != null ? selectedNode.getTitle() : "");
-		txtTitle.setWidth("130px");
-		txtTitle.addEventListener(Events.ON_CHANGE, e -> {
-			if (!checkDraftUnlocked()) {
-				rebuildNodePropertiesBar();
-				return;
-			}
-			selectedNode.setTitle(Util.isEmpty(txtTitle.getValue()) ? null : txtTitle.getValue());
-			syncFromModel();
-		});
-		row1.appendChild(txtTitle);
+		String type = selectedNode.getType();
+		String variant = selectedNode.getVariant();
+		boolean isAccordion = isAccordionSection(selectedNode);
+		boolean isAccordionPane = isAccordionSection(selectedParentNode);
 
-		// Columns
-		if (isContainerNode(selectedNode)) {
+		// Title (only for titled sections, tab pages, and remaining placeholder)
+		boolean supportsTitle = TabLayoutNode.TYPE_TAB.equals(type)
+				|| TabLayoutNode.TYPE_REMAINING.equals(type)
+				|| (TabLayoutNode.TYPE_SECTION.equals(type)
+						&& !TabLayoutNode.VARIANT_PLAIN.equals(variant)
+						&& !TabLayoutNode.VARIANT_ACCORDION.equals(variant));
+		if (supportsTitle) {
+			row1.appendChild(new Label(getMsgOrFallback("TabEditorPropTitle", "Title") + ":"));
+			Textbox txtTitle = new Textbox(selectedNode.getTitle() != null ? selectedNode.getTitle() : "");
+			txtTitle.setWidth("130px");
+			txtTitle.addEventListener(Events.ON_CHANGE, e -> {
+				if (!checkDraftUnlocked()) {
+					rebuildNodePropertiesBar();
+					return;
+				}
+				selectedNode.setTitle(Util.isEmpty(txtTitle.getValue()) ? null : txtTitle.getValue());
+				syncFromModel();
+			});
+			row1.appendChild(txtTitle);
+		}
+
+		// Columns (only for grid-rendering containers, not tabs or accordion wrappers)
+		boolean supportsCols = TabLayoutNode.TYPE_GRID.equals(type)
+				|| TabLayoutNode.TYPE_TAB.equals(type)
+				|| TabLayoutNode.TYPE_REMAINING.equals(type)
+				|| (TabLayoutNode.TYPE_SECTION.equals(type) && !isAccordion);
+		if (supportsCols) {
 			row1.appendChild(new Label(getMsgOrFallback("TabEditorPropCols", "Cols") + ":"));
 			Intbox intCols = new Intbox();
 			intCols.setWidth("50px");
@@ -466,11 +482,12 @@ public class TabLayoutJsonDesigner {
 			row1.appendChild(intCols);
 		}
 
-		// ColSpan & RowSpan (not used by fieldGroup, tab, or accordion child panes)
-		boolean isAccordionPane = isAccordionSection(selectedParentNode);
-		if (!TabLayoutNode.TYPE_FIELD_GROUP.equals(selectedNode.getType())
-				&& !TabLayoutNode.TYPE_TAB.equals(selectedNode.getType())
-				&& !isAccordionPane) {
+		// ColSpan & RowSpan (not used by fieldGroup, tab, divider, or accordion child panes)
+		boolean supportsSpan = !TabLayoutNode.TYPE_FIELD_GROUP.equals(type)
+				&& !TabLayoutNode.TYPE_TAB.equals(type)
+				&& !TabLayoutNode.TYPE_DIVIDER.equals(type)
+				&& !isAccordionPane;
+		if (supportsSpan) {
 			row1.appendChild(new Label(getMsgOrFallback("TabEditorPropColSpan", "ColSpan") + ":"));
 			Intbox intSpan = new Intbox();
 			intSpan.setWidth("50px");
@@ -516,29 +533,33 @@ public class TabLayoutJsonDesigner {
 			row1.appendChild(intRowSpan);
 		}
 
-		// LabelPlacement
-		row1.appendChild(new Label(getMsgOrFallback("TabEditorPropLabel", "Label") + ":"));
-		Combobox lpCombo = new Combobox();
-		lpCombo.setReadonly(true);
-		lpCombo.setWidth("85px");
-		addComboOption(lpCombo, getMsgOrFallback("TabEditorPropInherit", "(Inherit)"), "");
-		addComboOption(lpCombo, getMsgOrFallback("TabEditorPropLabelLeft", "Left"), TabLayoutConfig.LABEL_LEFT);
-		addComboOption(lpCombo, getMsgOrFallback("TabEditorPropLabelAbove", "Above"), TabLayoutConfig.LABEL_ABOVE);
-		addComboOption(lpCombo, getMsgOrFallback("TabEditorPropLabelNone", "None"), TabLayoutConfig.LABEL_NONE);
-		selectComboByValue(lpCombo, selectedNode.getLabelPlacement());
-		lpCombo.addEventListener(Events.ON_CHANGE, e -> {
-			if (!checkDraftUnlocked()) {
-				rebuildNodePropertiesBar();
-				return;
-			}
-			String val = lpCombo.getSelectedItem() != null ? (String) lpCombo.getSelectedItem().getValue() : null;
-			selectedNode.setLabelPlacement(Util.isEmpty(val) ? null : val);
-			syncFromModel();
-		});
-		row1.appendChild(lpCombo);
+		// LabelPlacement (not used by spacer or divider)
+		boolean supportsLabelPlacement = !TabLayoutNode.TYPE_SPACER.equals(type)
+				&& !TabLayoutNode.TYPE_DIVIDER.equals(type);
+		if (supportsLabelPlacement) {
+			row1.appendChild(new Label(getMsgOrFallback("TabEditorPropLabel", "Label") + ":"));
+			Combobox lpCombo = new Combobox();
+			lpCombo.setReadonly(true);
+			lpCombo.setWidth("85px");
+			addComboOption(lpCombo, getMsgOrFallback("TabEditorPropInherit", "(Inherit)"), "");
+			addComboOption(lpCombo, getMsgOrFallback("TabEditorPropLabelLeft", "Left"), TabLayoutConfig.LABEL_LEFT);
+			addComboOption(lpCombo, getMsgOrFallback("TabEditorPropLabelAbove", "Above"), TabLayoutConfig.LABEL_ABOVE);
+			addComboOption(lpCombo, getMsgOrFallback("TabEditorPropLabelNone", "None"), TabLayoutConfig.LABEL_NONE);
+			selectComboByValue(lpCombo, selectedNode.getLabelPlacement());
+			lpCombo.addEventListener(Events.ON_CHANGE, e -> {
+				if (!checkDraftUnlocked()) {
+					rebuildNodePropertiesBar();
+					return;
+				}
+				String val = lpCombo.getSelectedItem() != null ? (String) lpCombo.getSelectedItem().getValue() : null;
+				selectedNode.setLabelPlacement(Util.isEmpty(val) ? null : val);
+				syncFromModel();
+			});
+			row1.appendChild(lpCombo);
+		}
 
 		// FieldGroup name (for fieldGroup node)
-		if (TabLayoutNode.TYPE_FIELD_GROUP.equals(selectedNode.getType())) {
+		if (TabLayoutNode.TYPE_FIELD_GROUP.equals(type)) {
 			row1.appendChild(new Label(getMsgOrFallback("TabEditorPropGroup", "Group") + ":"));
 			Textbox txtFg = new Textbox(selectedNode.getFieldGroup() != null ? selectedNode.getFieldGroup() : "");
 			txtFg.setWidth("120px");
@@ -562,8 +583,8 @@ public class TabLayoutJsonDesigner {
 		}
 
 		// Collapsed checkbox
-		if (TabLayoutNode.TYPE_SECTION.equals(selectedNode.getType())
-				&& TabLayoutNode.VARIANT_COLLAPSIBLE.equals(selectedNode.getVariant())) {
+		if (TabLayoutNode.TYPE_SECTION.equals(type)
+				&& TabLayoutNode.VARIANT_COLLAPSIBLE.equals(variant)) {
 			Checkbox chkCollapsed = new Checkbox();
 			chkCollapsed.setLabel(getMsgOrFallback("TabEditorPropCollapsed", "Collapsed"));
 			chkCollapsed.setChecked(Boolean.TRUE.equals(selectedNode.getCollapsed()));
@@ -576,6 +597,12 @@ public class TabLayoutJsonDesigner {
 				syncFromModel();
 			});
 			row1.appendChild(chkCollapsed);
+		}
+
+		if (row1.getChildren().isEmpty()) {
+			Label info = new Label(type != null ? type : "");
+			info.setStyle("color: #666; font-size: smaller;");
+			row1.appendChild(info);
 		}
 
 		nodePropsBar.appendChild(row1);
@@ -594,22 +621,32 @@ public class TabLayoutJsonDesigner {
 		String spec = addTypeCombo.getSelectedItem() != null
 				? (String) addTypeCombo.getSelectedItem().getValue() : "section:card";
 
+		int defaultCols = config.getColumns() != null && config.getColumns() > 0 ? config.getColumns() : 12;
+		int parentCols = (selectedNode != null && isContainerNode(selectedNode)
+				&& selectedNode.getColumns() != null && selectedNode.getColumns() > 0)
+				? selectedNode.getColumns() : defaultCols;
+
 		TabLayoutNode newNode = new TabLayoutNode();
 		if (spec.startsWith("section:")) {
+			String variant = spec.substring("section:".length());
 			newNode.setType(TabLayoutNode.TYPE_SECTION);
-			newNode.setVariant(spec.substring("section:".length()));
-			newNode.setTitle("New " + newNode.getVariant());
-			newNode.setColSpan(config.getColumns() != null ? config.getColumns() : 12);
-			newNode.setColumns(config.getColumns() != null ? config.getColumns() : 12);
+			newNode.setVariant(variant);
+			if (!TabLayoutNode.VARIANT_PLAIN.equals(variant) && !TabLayoutNode.VARIANT_ACCORDION.equals(variant)) {
+				newNode.setTitle("New " + variant);
+			}
+			newNode.setColSpan(parentCols);
+			if (!TabLayoutNode.VARIANT_ACCORDION.equals(variant)) {
+				newNode.setColumns(parentCols);
+			}
 			newNode.setItems(new ArrayList<>());
 		} else {
 			newNode.setType(spec);
 			if (TabLayoutNode.TYPE_GRID.equals(spec)) {
-				newNode.setColSpan(12);
-				newNode.setColumns(12);
+				newNode.setColSpan(parentCols);
+				newNode.setColumns(parentCols);
 				newNode.setItems(new ArrayList<>());
 			} else if (TabLayoutNode.TYPE_TABS.equals(spec)) {
-				newNode.setColSpan(12);
+				newNode.setColSpan(parentCols);
 				TabLayoutNode tab1 = new TabLayoutNode(TabLayoutNode.TYPE_TAB);
 				tab1.setTitle("Tab 1");
 				tab1.setItems(new ArrayList<>());
@@ -621,7 +658,7 @@ public class TabLayoutJsonDesigner {
 				newNode.setFieldGroup("GroupName");
 			} else if (TabLayoutNode.TYPE_REMAINING.equals(spec)) {
 				newNode.setTitle("@AdditionalFields@");
-				newNode.setColSpan(12);
+				newNode.setColSpan(parentCols);
 			}
 		}
 
