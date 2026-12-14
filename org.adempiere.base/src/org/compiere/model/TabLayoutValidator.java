@@ -178,7 +178,7 @@ public final class TabLayoutValidator {
 		try {
 			config = TabLayoutConfig.fromJson(json);
 		} catch (JsonParseException e) {
-			errors.add("Invalid layout structure: " + e.getMessage());
+			errors.add("Invalid layout structure: " + sanitizeForError(e.getMessage()));
 			return new ValidationResult(false, errors, null);
 		}
 
@@ -256,7 +256,7 @@ public final class TabLayoutValidator {
 				}
 			}
 		} catch (IOException | JsonParseException | IllegalStateException | NumberFormatException e) {
-			errors.add("Malformed JSON: " + e.getMessage());
+			errors.add("Malformed JSON: " + sanitizeForError(e.getMessage()));
 			return false;
 		}
 	}
@@ -267,7 +267,7 @@ public final class TabLayoutValidator {
 	 */
 	private static boolean validateJsonbSafeNumber(String raw, List<String> errors) {
 		if (raw == null || !STRICT_JSON_NUMBER_PATTERN.matcher(raw).matches()) {
-			errors.add("Malformed JSON: invalid number '" + raw + "'");
+			errors.add("Malformed JSON: invalid number");
 			return false;
 		}
 		int eIdx = raw.indexOf('e');
@@ -296,7 +296,7 @@ public final class TabLayoutValidator {
 			if (expPos < expStr.length()) {
 				String sigExp = expStr.substring(expPos);
 				if (sigExp.length() > 10) {
-					errors.add("Malformed JSON: numeric exponent out of range in '" + raw + "'");
+					errors.add("Malformed JSON: numeric exponent out of range");
 					return false;
 				}
 				exp = Long.parseLong(sigExp);
@@ -304,7 +304,7 @@ public final class TabLayoutValidator {
 					exp = -exp;
 				}
 				if (exp < -PG_NUMERIC_MAX_EXPONENT || exp > PG_NUMERIC_MAX_EXPONENT) {
-					errors.add("Malformed JSON: numeric exponent out of range in '" + raw + "'");
+					errors.add("Malformed JSON: numeric exponent out of range");
 					return false;
 				}
 			}
@@ -419,7 +419,7 @@ public final class TabLayoutValidator {
 								i += 6;
 							}
 							default -> {
-								errors.add("Malformed JSON: invalid escape sequence '\\" + esc + "' in string");
+								errors.add("Malformed JSON: invalid escape sequence in string");
 								return false;
 							}
 						}
@@ -462,7 +462,7 @@ public final class TabLayoutValidator {
 				}
 				String keyword = json.substring(start, i);
 				if (!"true".equals(keyword) && !"false".equals(keyword) && !"null".equals(keyword)) {
-					errors.add("Malformed JSON: invalid keyword '" + keyword + "' (must be lowercase true, false, or null)");
+					errors.add("Malformed JSON: invalid keyword '" + sanitizeForError(keyword) + "' (must be lowercase true, false, or null)");
 					return false;
 				}
 			} else if (c == ' ' || c == '\t' || c == '\n' || c == '\r'
@@ -478,6 +478,30 @@ public final class TabLayoutValidator {
 
 	private static boolean isHexDigit(char c) {
 		return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+	}
+
+	/**
+	 * Sanitize untrusted text before including it in validation error messages so plain-text
+	 * callers remain free of HTML entities while HTML-capable dialogs cannot interpret markup.
+	 */
+	private static String sanitizeForError(String text) {
+		if (text == null) {
+			return "";
+		}
+		int limit = Math.min(text.length(), 80);
+		StringBuilder sb = new StringBuilder(limit);
+		for (int i = 0; i < limit; i++) {
+			char c = text.charAt(i);
+			if (c == '<' || c == '>' || c == '&' || c == '"' || c == '\'' || c < 0x20 || c == 0x7F) {
+				sb.append(' ');
+			} else {
+				sb.append(c);
+			}
+		}
+		if (text.length() > limit) {
+			sb.append("...");
+		}
+		return sb.toString().trim();
 	}
 
 	/**
@@ -505,19 +529,19 @@ public final class TabLayoutValidator {
 			errors.add("Invalid columnTemplate CSS value");
 		}
 		if (!Util.isEmpty(config.getGap()) && !isSafeCssLength(config.getGap())) {
-			errors.add("Invalid gap CSS value: " + config.getGap());
+			errors.add("Invalid gap CSS value");
 		}
 		if (!Util.isEmpty(config.getDensity()) && !VALID_DENSITIES.contains(config.getDensity())) {
-			errors.add("Invalid density: " + config.getDensity());
+			errors.add("Invalid density (expected compact, comfortable, or spacious)");
 		}
 		if (!Util.isEmpty(config.getLabelPlacement()) && !VALID_LABEL_PLACEMENTS.contains(config.getLabelPlacement())) {
-			errors.add("Invalid labelPlacement: " + config.getLabelPlacement());
+			errors.add("Invalid labelPlacement (expected left, above, or none)");
 		}
 		if (!Util.isEmpty(config.getLabelWidth()) && !isSafeSingleCssLength(config.getLabelWidth())) {
-			errors.add("Invalid labelWidth CSS value: " + config.getLabelWidth());
+			errors.add("Invalid labelWidth CSS value");
 		}
 		if (!Util.isEmpty(config.getUnreferencedFields()) && !VALID_UNREFERENCED.contains(config.getUnreferencedFields())) {
-			errors.add("Invalid unreferencedFields: " + config.getUnreferencedFields());
+			errors.add("Invalid unreferencedFields (expected append or hide)");
 		}
 
 		if (config.getBreakpoints() != null) {
@@ -529,22 +553,23 @@ public final class TabLayoutValidator {
 					errors.add("breakpoints key must not be empty");
 					continue;
 				}
+				String safeKey = sanitizeForError(key);
 				TabLayoutBreakpoint bp = entry.getValue();
 				if (bp == null)
 					continue;
 				boolean validWidth = true;
 				if (bp.getMaxWidth() != null && (bp.getMaxWidth() < 100 || bp.getMaxWidth() > 10000)) {
-					errors.add("breakpoints." + key + ".maxWidth must be between 100 and 10000");
+					errors.add("breakpoints." + safeKey + ".maxWidth must be between 100 and 10000");
 					validWidth = false;
 				}
 				boolean validCols = true;
 				if (bp.getColumns() != null && (bp.getColumns() < MIN_COLUMNS || bp.getColumns() > MAX_COLUMNS)) {
-					errors.add("breakpoints." + key + ".columns must be between " + MIN_COLUMNS + " and " + MAX_COLUMNS);
+					errors.add("breakpoints." + safeKey + ".columns must be between " + MIN_COLUMNS + " and " + MAX_COLUMNS);
 					validCols = false;
 				}
 				boolean validLabelPlacement = true;
 				if (!Util.isEmpty(bp.getLabelPlacement()) && !VALID_LABEL_PLACEMENTS.contains(bp.getLabelPlacement())) {
-					errors.add("breakpoints." + key + ".labelPlacement is invalid: " + bp.getLabelPlacement());
+					errors.add("breakpoints." + safeKey + ".labelPlacement is invalid (expected left, above, or none)");
 					validLabelPlacement = false;
 				}
 				if (validWidth && validCols && bp.getMaxWidth() != null && bp.getColumns() != null) {
@@ -561,7 +586,7 @@ public final class TabLayoutValidator {
 			int prevWidth = Integer.MAX_VALUE;
 			int prevCols = Integer.MAX_VALUE;
 			for (Map.Entry<String, TabLayoutBreakpoint> entry : columnBreakpoints) {
-				String key = entry.getKey();
+				String key = sanitizeForError(entry.getKey());
 				int width = entry.getValue().getMaxWidth();
 				int cols = entry.getValue().getColumns();
 				if (prevKey != null) {
@@ -587,7 +612,7 @@ public final class TabLayoutValidator {
 				int width = entry.getValue().getMaxWidth();
 				String lp = entry.getValue().getLabelPlacement();
 				if (width == prevLpWidth && !lp.equals(prevLp)) {
-					errors.add("breakpoints." + entry.getKey() + " has duplicate maxWidth " + width + " with conflicting labelPlacement");
+					errors.add("breakpoints." + sanitizeForError(entry.getKey()) + " has duplicate maxWidth " + width + " with conflicting labelPlacement");
 				} else if (width != prevLpWidth) {
 					prevLpWidth = width;
 					prevLp = lp;
@@ -614,7 +639,7 @@ public final class TabLayoutValidator {
 			return;
 		}
 		if (Util.isEmpty(node.getType()) || !VALID_NODE_TYPES.contains(node.getType())) {
-			errors.add(path + ".type is invalid: " + node.getType());
+			errors.add(path + ".type is invalid");
 			return;
 		}
 		if (TabLayoutNode.TYPE_TAB.equals(node.getType()) && !TabLayoutNode.TYPE_TABS.equals(parentType)) {
@@ -624,7 +649,7 @@ public final class TabLayoutValidator {
 		if (TabLayoutNode.TYPE_SECTION.equals(node.getType())
 				&& !Util.isEmpty(node.getVariant())
 				&& !VALID_VARIANTS.contains(node.getVariant())) {
-			errors.add(path + ".variant is invalid: " + node.getVariant());
+			errors.add(path + ".variant is invalid");
 		}
 		if (TabLayoutNode.TYPE_FIELD.equals(node.getType())) {
 			if (Util.isEmpty(node.getColumnName(), true)) {
@@ -632,7 +657,7 @@ public final class TabLayoutValidator {
 			} else {
 				String key = node.getColumnName().trim().toLowerCase(Locale.ROOT);
 				if (!seenFieldColumns.add(key)) {
-					errors.add(path + ".columnName is duplicated: " + node.getColumnName());
+					errors.add(path + ".columnName is duplicated: " + sanitizeForError(node.getColumnName()));
 				}
 			}
 		}
@@ -657,16 +682,16 @@ public final class TabLayoutValidator {
 			errors.add(path + ".columnTemplate is not a safe CSS track template");
 		}
 		if (!Util.isEmpty(node.getGap()) && !isSafeCssLength(node.getGap())) {
-			errors.add(path + ".gap is not a safe CSS length: " + node.getGap());
+			errors.add(path + ".gap is not a safe CSS length");
 		}
 		if (!Util.isEmpty(node.getLabelPlacement()) && !VALID_LABEL_PLACEMENTS.contains(node.getLabelPlacement())) {
-			errors.add(path + ".labelPlacement is invalid: " + node.getLabelPlacement());
+			errors.add(path + ".labelPlacement is invalid (expected left, above, or none)");
 		}
 		if (!Util.isEmpty(node.getLabelWidth()) && !isSafeSingleCssLength(node.getLabelWidth())) {
-			errors.add(path + ".labelWidth is not a safe CSS length: " + node.getLabelWidth());
+			errors.add(path + ".labelWidth is not a safe CSS length");
 		}
 		if (!Util.isEmpty(node.getSclass()) && !isSafeSclass(node.getSclass())) {
-			errors.add(path + ".sclass contains invalid CSS class characters: " + node.getSclass());
+			errors.add(path + ".sclass contains invalid CSS class characters");
 		}
 		if (!Util.isEmpty(node.getDisplayLogic(), true) && !DISPLAY_LOGIC_NODE_TYPES.contains(node.getType())) {
 			errors.add(path + ".displayLogic is not supported on '" + node.getType()

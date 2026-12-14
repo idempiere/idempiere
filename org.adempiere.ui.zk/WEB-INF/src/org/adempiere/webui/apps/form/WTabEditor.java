@@ -997,7 +997,9 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 					if (normalizedEdited != null) {
 						TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(normalizedEdited);
 						if (!result.isValid()) {
-							Dialog.error(m_WindowNo, "InvalidLayoutConfig", result.getErrorMessage());
+							String escapedError = Util.maskHTML(result.getErrorMessage());
+							String formattedMsg = Msg.getMsg(Env.getCtx(), "InvalidLayoutConfig", new Object[] { escapedError });
+							Dialog.error(tabform.getWindowNo(), "", formattedMsg);
 							return;
 						}
 					}
@@ -1295,7 +1297,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 			action.run();
 			return;
 		}
-		Dialog.ask(m_WindowNo, "",
+		Dialog.ask(tabform.getWindowNo(), "",
 				TabLayoutJsonDesigner.getMsgOrFallback("TabEditorConfirmDiscardDraft",
 						"You have unapplied JSON changes. Discard them and continue?"),
 				ok -> {

@@ -448,6 +448,17 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 			tab.setLayoutConfig("{invalid json");
 			assertThrows(AdempiereException.class, () -> tab.saveEx());
 
+			// HTML/XSS payloads must neither echo raw HTML tags nor emit HTML entities in plain-text model errors
+			tab.setLayoutConfig("{\"density\":\"<img src=x onerror=alert(1)>\"}");
+			AdempiereException xssEx = assertThrows(AdempiereException.class, () -> tab.saveEx());
+			assertFalse(xssEx.getMessage().contains("<"), xssEx.getMessage());
+			assertFalse(xssEx.getMessage().contains("&lt;"), xssEx.getMessage());
+
+			tab.setLayoutConfig("{\"breakpoints\":{\"<img src=x onerror=alert(1)>\":{\"maxWidth\":50}}}");
+			AdempiereException bpXssEx = assertThrows(AdempiereException.class, () -> tab.saveEx());
+			assertFalse(bpXssEx.getMessage().contains("<"), bpXssEx.getMessage());
+			assertFalse(bpXssEx.getMessage().contains("&lt;"), bpXssEx.getMessage());
+
 			tab.setLayoutConfig(SAMPLE_VALID_JSON);
 			tab.saveEx();
 			assertEquals(X_AD_Tab.FORMLAYOUTTYPE_CSSGrid, tab.getFormLayoutType());
