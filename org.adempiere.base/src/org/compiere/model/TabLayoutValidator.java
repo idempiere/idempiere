@@ -97,15 +97,15 @@ public final class TabLayoutValidator {
 			TabLayoutConfig.UNREFERENCED_HIDE);
 
 	/** Safe CSS class token list (e.g. "my-card summary_box") */
-	private static final Pattern SAFE_SCLASS_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]+(\\s+[a-zA-Z0-9_-]+)*$");
+	private static final Pattern SAFE_SCLASS_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]+([ \\t]+[a-zA-Z0-9_-]+)*$");
 
 	/** Safe CSS length, pair of lengths, or clamp() expression (for gap) */
 	private static final Pattern SAFE_CSS_LENGTH_PATTERN = Pattern.compile(
-			"^(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))(?:\\s+(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch)))?$|^clamp\\(\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))\\s*,\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch|cqi|vw))\\s*,\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))\\s*\\)$");
+			"^(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))(?:[ \\t]+(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch)))?$|^clamp\\([ \\t]*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))[ \\t]*,[ \\t]*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch|cqi|vw))[ \\t]*,[ \\t]*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))[ \\t]*\\)$");
 
 	/** Safe single CSS length or clamp() expression (for single-track lengths such as labelWidth) */
 	private static final Pattern SAFE_SINGLE_CSS_LENGTH_PATTERN = Pattern.compile(
-			"^(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))$|^clamp\\(\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))\\s*,\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch|cqi|vw))\\s*,\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))\\s*\\)$");
+			"^(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))$|^clamp\\([ \\t]*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))[ \\t]*,[ \\t]*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch|cqi|vw))[ \\t]*,[ \\t]*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))[ \\t]*\\)$");
 
 	/** Maximum allowed length for a CSS columnTemplate value */
 	public static final int MAX_COLUMN_TEMPLATE_LENGTH = 256;
@@ -117,7 +117,7 @@ public final class TabLayoutValidator {
 
 	/** Safe CSS grid-template-columns track list (rejects ; { } url( expression( /* quotes) */
 	private static final Pattern SAFE_COLUMN_TEMPLATE_PATTERN = Pattern.compile(
-			"^[0-9a-zA-Z.%(),\\s+\\-*/]+$");
+			"^[0-9a-zA-Z.%(), \\t+\\-*/]+$");
 
 	private static final Pattern FORBIDDEN_CSS_TOKENS = Pattern.compile(
 			"(?i)(url\\s*\\(|expression\\s*\\(|javascript:|@import|/\\*|\\*/|;|\\{|\\}|\"|'|\\\\)");
@@ -565,10 +565,15 @@ public final class TabLayoutValidator {
 				}
 				String safeKey = sanitizeForError(key);
 				TabLayoutBreakpoint bp = entry.getValue();
-				if (bp == null)
+				if (bp == null) {
+					errors.add("breakpoints." + safeKey + " must not be null");
 					continue;
+				}
 				boolean validWidth = true;
-				if (bp.getMaxWidth() != null && (bp.getMaxWidth() < 100 || bp.getMaxWidth() > 10000)) {
+				if (bp.getMaxWidth() == null) {
+					errors.add("breakpoints." + safeKey + ".maxWidth is required");
+					validWidth = false;
+				} else if (bp.getMaxWidth() < 100 || bp.getMaxWidth() > 10000) {
 					errors.add("breakpoints." + safeKey + ".maxWidth must be between 100 and 10000");
 					validWidth = false;
 				}

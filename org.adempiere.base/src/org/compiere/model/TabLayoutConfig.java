@@ -16,9 +16,12 @@ import java.io.IOException;
 import java.io.Serializable;
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 import org.compiere.util.DisplayType;
 import org.compiere.util.Util;
@@ -225,9 +228,18 @@ public class TabLayoutConfig implements Serializable {
 		TabLayoutNode currentTabs = null;
 		TabLayoutNode currentAccordion = null;
 		String currentFieldGroup = null;
+		Set<String> seenColumns = new HashSet<>();
 
 		for (GridField field : fields) {
-			if (!field.isDisplayed() || field.isToolbarOnlyButton()) {
+			if (field == null || !field.isDisplayed() || field.isToolbarOnlyButton()) {
+				continue;
+			}
+			String columnName = field.getColumnName();
+			if (Util.isEmpty(columnName, true)) {
+				continue;
+			}
+			String trimmedColName = columnName.trim();
+			if (!seenColumns.add(trimmedColName.toLowerCase(Locale.ROOT))) {
 				continue;
 			}
 
@@ -290,21 +302,24 @@ public class TabLayoutConfig implements Serializable {
 				}
 			}
 
-			boolean paintLabel = !(field.isHeading()
+			String labelPlacementCode = field.getLabelPlacement();
+			boolean paintSideLabel = !(field.isHeading()
 					|| field.getDisplayType() == DisplayType.Button
 					|| field.getDisplayType() == DisplayType.YesNo
-					|| field.isFieldOnly());
+					|| field.isFieldOnly()
+					|| X_AD_Field.LABELPLACEMENT_Above.equals(labelPlacementCode)
+					|| X_AD_Field.LABELPLACEMENT_None.equals(labelPlacementCode));
 			int span = field.getColumnSpan() > 0 ? field.getColumnSpan() : 2;
-			int totalSpan = paintLabel ? Math.min(span + 1, cols) : Math.min(span, cols);
+			int totalSpan = paintSideLabel ? Math.min(span + 1, cols) : Math.min(span, cols);
 
 			TabLayoutNode fieldNode = new TabLayoutNode(TabLayoutNode.TYPE_FIELD);
-			fieldNode.setColumnName(field.getColumnName());
+			fieldNode.setColumnName(trimmedColName);
 			fieldNode.setColSpan(totalSpan);
 			if (field.getRowSpan() > 1) {
 				fieldNode.setRowSpan(Math.min(field.getRowSpan(), TabLayoutValidator.MAX_COLUMNS));
 			}
-			if (!Util.isEmpty(field.getLabelPlacement())) {
-				fieldNode.setLabelPlacement(mapLabelPlacementCode(field.getLabelPlacement()));
+			if (!Util.isEmpty(labelPlacementCode)) {
+				fieldNode.setLabelPlacement(mapLabelPlacementCode(labelPlacementCode));
 			}
 
 			if (currentContainer == null) {

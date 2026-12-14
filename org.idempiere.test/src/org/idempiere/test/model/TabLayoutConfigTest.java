@@ -419,21 +419,25 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 	void testValidationRejectsCssInjection() {
 		assertFalse(TabLayoutValidator.isSafeSclass("ok-class; background:red"));
 		assertFalse(TabLayoutValidator.isSafeSclass("foo<script>"));
+		assertFalse(TabLayoutValidator.isSafeSclass("card\u000bhighlight"));
 		assertTrue(TabLayoutValidator.isSafeSclass("card-highlight summary_2"));
 
 		assertFalse(TabLayoutValidator.isSafeCssLength("8px; background: url(http://evil)"));
 		assertFalse(TabLayoutValidator.isSafeCssLength("expression(alert(1))"));
+		assertFalse(TabLayoutValidator.isSafeCssLength("8px\u000b12px"));
 		assertTrue(TabLayoutValidator.isSafeCssLength("8px 12px"));
 		assertTrue(TabLayoutValidator.isSafeCssLength("clamp(110px, 28%, 170px)"));
 
 		assertTrue(TabLayoutValidator.isSafeSingleCssLength("8rem"));
 		assertTrue(TabLayoutValidator.isSafeSingleCssLength("150px"));
 		assertTrue(TabLayoutValidator.isSafeSingleCssLength("clamp(110px, 28%, 170px)"));
+		assertFalse(TabLayoutValidator.isSafeSingleCssLength("clamp(110px,\u000b28%, 170px)"));
 		assertFalse(TabLayoutValidator.isSafeSingleCssLength("8rem 2rem"));
 		assertFalse(TabLayoutValidator.isSafeSingleCssLength("8px 12px"));
 
 		assertFalse(TabLayoutValidator.isSafeColumnTemplate("1fr; } body { display: none"));
 		assertFalse(TabLayoutValidator.isSafeColumnTemplate("url(evil.png) 1fr"));
+		assertFalse(TabLayoutValidator.isSafeColumnTemplate("1fr\u000b1fr"));
 		assertFalse(TabLayoutValidator.isSafeColumnTemplate("minmax(0, 1fr"));
 		assertFalse(TabLayoutValidator.isSafeColumnTemplate("minmax(0, 1fr))"));
 		assertFalse(TabLayoutValidator.isSafeColumnTemplate("var(--x) 1fr"));
@@ -722,6 +726,56 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 		List<GridField> statusGroup = CssGridTabpanelLayout.findFieldsForGroup(
 				allFields, null, "Status", Collections.emptySet(), Collections.emptySet());
 		assertEquals(List.of(fDocStatus, fDocAction), statusGroup);
+	}
+
+	@Test
+	public void testBreakpointNullAndMissingMaxWidthRejected() {
+		TabLayoutValidator.ValidationResult nullEntry = TabLayoutValidator.validate("{\"breakpoints\":{\"sm\":null}}");
+		assertFalse(nullEntry.isValid());
+		assertTrue(nullEntry.getErrorMessage().contains("must not be null"));
+
+		TabLayoutValidator.ValidationResult missingWidth = TabLayoutValidator.validate("{\"breakpoints\":{\"sm\":{\"columns\":1}}}");
+		assertFalse(missingWidth.isValid());
+		assertTrue(missingWidth.getErrorMessage().contains("maxWidth is required"));
+	}
+
+	@Test
+	public void testGenerateFromGridFieldsDeduplicationAndLabelPlacementSpan() {
+		GridField fBlank = mockDisplayedField("   ", null, null, null);
+		GridField fLeft = mockDisplayedField("DocumentNo", null, null, null);
+		Mockito.when(fLeft.getColumnSpan()).thenReturn(2);
+		Mockito.when(fLeft.getLabelPlacement()).thenReturn(X_AD_Field.LABELPLACEMENT_Left);
+
+		GridField fDup = mockDisplayedField("documentno", null, null, null);
+		Mockito.when(fDup.getColumnSpan()).thenReturn(2);
+
+		GridField fAbove = mockDisplayedField("Description", null, null, null);
+		Mockito.when(fAbove.getColumnSpan()).thenReturn(2);
+		Mockito.when(fAbove.getLabelPlacement()).thenReturn(X_AD_Field.LABELPLACEMENT_Above);
+
+		GridField fNone = mockDisplayedField("Note", null, null, null);
+		Mockito.when(fNone.getColumnSpan()).thenReturn(2);
+		Mockito.when(fNone.getLabelPlacement()).thenReturn(X_AD_Field.LABELPLACEMENT_None);
+
+		TabLayoutConfig generated = TabLayoutConfig.generateFromGridFields(
+				List.of(fBlank, fLeft, fDup, fAbove, fNone), 6);
+		TabLayoutValidator.ValidationResult res = TabLayoutValidator.validate(generated.toJson());
+		assertTrue(res.isValid(), res.getErrorMessage());
+
+		assertEquals(1, generated.getItems().size());
+		List<TabLayoutNode> gridItems = generated.getItems().get(0).getItems();
+		assertEquals(3, gridItems.size());
+
+		assertEquals("DocumentNo", gridItems.get(0).getColumnName());
+		assertEquals(3, gridItems.get(0).getColSpan()); // side label adds +1
+
+		assertEquals("Description", gridItems.get(1).getColumnName());
+		assertEquals(2, gridItems.get(1).getColSpan()); // label above does not add +1
+		assertEquals(TabLayoutConfig.LABEL_ABOVE, gridItems.get(1).getLabelPlacement());
+
+		assertEquals("Note", gridItems.get(2).getColumnName());
+		assertEquals(2, gridItems.get(2).getColSpan()); // label none does not add +1
+		assertEquals(TabLayoutConfig.LABEL_NONE, gridItems.get(2).getLabelPlacement());
 	}
 
 	private GridField mockDisplayedField(String columnName, String fieldGroup, String fieldGroupUU, String fieldGroupType) {
