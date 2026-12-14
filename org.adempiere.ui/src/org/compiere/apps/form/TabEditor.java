@@ -65,6 +65,10 @@ public class TabEditor
 	private Map<Integer, Integer> loadedUserDefRowSpan = new HashMap<Integer, Integer>();
 
 	private Map<Integer, String> loadedUserDefLabelPlacement = new HashMap<Integer, String>();
+
+	private Map<Integer, Boolean> originalFieldMandatory = new HashMap<Integer, Boolean>();
+
+	private Map<Integer, Boolean> originalFieldReadOnly = new HashMap<Integer, Boolean>();
 	
 	protected boolean isBaseLang = Env.isBaseLanguage(Env.getCtx(), null);
 
@@ -104,6 +108,8 @@ public class TabEditor
 		layoutChanged = false;
 		loadedUserDefRowSpan.clear();
 		loadedUserDefLabelPlacement.clear();
+		originalFieldMandatory.clear();
+		originalFieldReadOnly.clear();
 		GridField[] l_gridFields = GridField.createFields(Env.getCtx(), windowNo, 0, tabid);
 		for (GridField gridField : l_gridFields) {
 			gridFields.add(gridField);
@@ -144,6 +150,8 @@ public class TabEditor
 			
 			fields.add(field);
 			mapField.put(field.getAD_Field_ID(), field);
+			originalFieldMandatory.put(gridField.getAD_Field_ID(), gridField.getVO().IsMandatory);
+			originalFieldReadOnly.put(gridField.getAD_Field_ID(), gridField.getVO().IsReadOnly);
 			gridField.getVO().IsReadOnly = true;
 			gridField.getVO().IsMandatory = false;
 			gridField.getVO().IsUpdateable = false;
@@ -233,6 +241,22 @@ public class TabEditor
 
 	protected GridField getGridField(MField field) {
 		return mapGridField.get(field.getAD_Field_ID());
+	}
+
+	/**
+	 * @param AD_Field_ID
+	 * @return original {@code IsMandatory} flag captured before preview VO mutation
+	 */
+	public boolean isOriginalFieldMandatory(int AD_Field_ID) {
+		return Boolean.TRUE.equals(originalFieldMandatory.get(AD_Field_ID));
+	}
+
+	/**
+	 * @param AD_Field_ID
+	 * @return original {@code IsReadOnly} flag captured before preview VO mutation
+	 */
+	public boolean isOriginalFieldReadOnly(int AD_Field_ID) {
+		return Boolean.TRUE.equals(originalFieldReadOnly.get(AD_Field_ID));
 	}
 
 	public MField getActiveMField() {

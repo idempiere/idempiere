@@ -24,6 +24,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
+import java.util.function.IntPredicate;
 
 import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.adwindow.ADTabpanel;
@@ -68,6 +69,8 @@ public class TabLayoutJsonDesigner {
 	private final List<GridField> gridFields;
 	private final IntFunction<MField> fieldLookup;
 	private final Consumer<String> onConfigChanged;
+	private final IntPredicate originalMandatoryLookup;
+	private final IntPredicate originalReadOnlyLookup;
 
 	private TabLayoutConfig config;
 	private TabLayoutConfig lastValidConfig;
@@ -101,9 +104,24 @@ public class TabLayoutJsonDesigner {
 	 */
 	public TabLayoutJsonDesigner(List<GridField> gridFields, IntFunction<MField> fieldLookup,
 			Consumer<String> onConfigChanged) {
+		this(gridFields, fieldLookup, onConfigChanged, null, null);
+	}
+
+	/**
+	 * @param gridFields live tab fields from WTabEditor
+	 * @param fieldLookup lookup MField by AD_Field_ID for drag-drop from West visible listbox
+	 * @param onConfigChanged callback invoked whenever JSON changes
+	 * @param originalMandatoryLookup optional lookup for original {@code IsMandatory} flag by AD_Field_ID
+	 * @param originalReadOnlyLookup optional lookup for original {@code IsReadOnly} flag by AD_Field_ID
+	 */
+	public TabLayoutJsonDesigner(List<GridField> gridFields, IntFunction<MField> fieldLookup,
+			Consumer<String> onConfigChanged, IntPredicate originalMandatoryLookup,
+			IntPredicate originalReadOnlyLookup) {
 		this.gridFields = gridFields;
 		this.fieldLookup = fieldLookup;
 		this.onConfigChanged = onConfigChanged;
+		this.originalMandatoryLookup = originalMandatoryLookup;
+		this.originalReadOnlyLookup = originalReadOnlyLookup;
 		buildVisualPane();
 		buildJsonPreviewPane();
 	}
@@ -1071,9 +1089,15 @@ public class TabLayoutJsonDesigner {
 				|| field.getDisplayType() == DisplayType.Button || field.getVO() == null) {
 			return false;
 		}
-		return field.getVO().IsMandatory
+		boolean isMandatory = originalMandatoryLookup != null
+				? originalMandatoryLookup.test(field.getAD_Field_ID())
+				: field.getVO().IsMandatory;
+		boolean isReadOnly = originalReadOnlyLookup != null
+				? originalReadOnlyLookup.test(field.getAD_Field_ID())
+				: field.getVO().IsReadOnly;
+		return isMandatory
 				&& Util.isEmpty(field.getVO().DefaultValue, true)
-				&& !field.isKey() && !field.isParentColumn() && !field.getVO().IsReadOnly;
+				&& !field.isKey() && !field.isParentColumn() && !isReadOnly;
 	}
 
 	private String formatColumnSummary(List<String> columns) {
