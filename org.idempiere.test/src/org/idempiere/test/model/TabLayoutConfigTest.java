@@ -717,6 +717,17 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 				allFields, "UU-TOTALS-1", null, Collections.emptySet(), Collections.emptySet());
 		assertEquals(List.of(fTotalLines, fGrandTotal, fTaxAmt), byUU);
 
+		// When UUID does not match any group in the tab (e.g. placeholder or cross-instance UUID),
+		// fall back to fieldGroup name
+		List<GridField> fallbackToName = CssGridTabpanelLayout.findFieldsForGroup(
+				allFields, "<AD_FieldGroup_UU for Totals>", "Totals", Collections.emptySet(), Collections.emptySet());
+		assertEquals(List.of(fTotalLines, fGrandTotal, fTaxAmt), fallbackToName);
+
+		// When UUID matches a group in the tab, UUID takes precedence over fieldGroup name
+		List<GridField> uuPrecedence = CssGridTabpanelLayout.findFieldsForGroup(
+				allFields, "uu-totals-1", "Status", Collections.emptySet(), Collections.emptySet());
+		assertEquals(List.of(fTotalLines, fGrandTotal, fTaxAmt), uuPrecedence);
+
 		// Explicitly placing the first field ("totallines") elsewhere must not orphan subsequent sticky members
 		List<GridField> afterExplicitFirst = CssGridTabpanelLayout.findFieldsForGroup(
 				allFields, null, "Totals", Collections.emptySet(), Set.of("totallines"));
