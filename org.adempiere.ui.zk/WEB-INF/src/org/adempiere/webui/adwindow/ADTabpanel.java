@@ -338,6 +338,14 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
     }
 
     /**
+     * Get the root form component for the active layout strategy.
+     * @return root {@link HtmlBasedComponent} of the active layout, or legacy {@link #form}
+     */
+    public HtmlBasedComponent getFormComponent() {
+    	return formLayout != null ? formLayout.getRootComponent() : form;
+    }
+
+    /**
      * Setup client side form swipe listener for mobile.<br/>
      * Send onSwipeRight and onSwipeLeft event to target component.
 	 * @param form Target component for onSwipeRight and onSwipeLeft event
