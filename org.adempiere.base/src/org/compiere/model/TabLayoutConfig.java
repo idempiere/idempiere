@@ -12,7 +12,9 @@
  *****************************************************************************/
 package org.compiere.model;
 
+import java.io.IOException;
 import java.io.Serializable;
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -24,6 +26,10 @@ import org.compiere.util.Util;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonSyntaxException;
+import com.google.gson.TypeAdapter;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
+import com.google.gson.stream.JsonWriter;
 
 /**
  * Structured JSON layout definition for ADTabpanel (stored in AD_Tab.LayoutConfig / AD_UserDef_Tab.LayoutConfig).
@@ -45,7 +51,84 @@ public class TabLayoutConfig implements Serializable {
 	public static final String UNREFERENCED_APPEND = "append";
 	public static final String UNREFERENCED_HIDE = "hide";
 
-	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+	private static final BigDecimal MIN_INT_BD = BigDecimal.valueOf(Integer.MIN_VALUE);
+	private static final BigDecimal MAX_INT_BD = BigDecimal.valueOf(Integer.MAX_VALUE);
+
+	/**
+	 * Strict integer adapter that rejects fractional numbers (e.g. {@code 24.00000000000000001}),
+	 * quoted strings, and out-of-range values without Gson's lossy double fallback.
+	 */
+	private static final TypeAdapter<Integer> STRICT_INTEGER_ADAPTER = new TypeAdapter<>() {
+		@Override
+		public void write(JsonWriter out, Integer value) throws IOException {
+			out.value(value);
+		}
+
+		@Override
+		public Integer read(JsonReader in) throws IOException {
+			JsonToken token = in.peek();
+			if (token == JsonToken.NULL) {
+				in.nextNull();
+				return null;
+			}
+			if (token != JsonToken.NUMBER) {
+				throw new JsonSyntaxException("Expected an integer number but was " + token + " at " + in.getPath());
+			}
+			String raw = in.nextString();
+			return parseExactInt(raw, in.getPath());
+		}
+	};
+
+	/**
+	 * Strict boolean adapter that accepts only JSON booleans ({@code true}/{@code false}) and {@code null},
+	 * rejecting strings such as {@code "treu"} or numbers.
+	 */
+	private static final TypeAdapter<Boolean> STRICT_BOOLEAN_ADAPTER = new TypeAdapter<>() {
+		@Override
+		public void write(JsonWriter out, Boolean value) throws IOException {
+			out.value(value);
+		}
+
+		@Override
+		public Boolean read(JsonReader in) throws IOException {
+			JsonToken token = in.peek();
+			if (token == JsonToken.NULL) {
+				in.nextNull();
+				return null;
+			}
+			if (token != JsonToken.BOOLEAN) {
+				throw new JsonSyntaxException("Expected a boolean value but was " + token + " at " + in.getPath());
+			}
+			return in.nextBoolean();
+		}
+	};
+
+	private static final Gson GSON = new GsonBuilder()
+			.registerTypeAdapter(Integer.class, STRICT_INTEGER_ADAPTER)
+			.registerTypeAdapter(int.class, STRICT_INTEGER_ADAPTER)
+			.registerTypeAdapter(Boolean.class, STRICT_BOOLEAN_ADAPTER)
+			.registerTypeAdapter(boolean.class, STRICT_BOOLEAN_ADAPTER)
+			.setPrettyPrinting()
+			.create();
+
+	private static Integer parseExactInt(String raw, String path) {
+		try {
+			BigDecimal bd = new BigDecimal(raw);
+			if (bd.signum() == 0) {
+				return 0;
+			}
+			BigDecimal normalized = bd.stripTrailingZeros();
+			if (normalized.scale() > 0) {
+				throw new JsonSyntaxException("Expected an exact integer but was " + raw + " at " + path);
+			}
+			if (normalized.compareTo(MIN_INT_BD) < 0 || normalized.compareTo(MAX_INT_BD) > 0) {
+				throw new JsonSyntaxException("Integer value out of range: " + raw + " at " + path);
+			}
+			return normalized.intValueExact();
+		} catch (NumberFormatException | ArithmeticException e) {
+			throw new JsonSyntaxException("Invalid integer value: " + raw + " at " + path, e);
+		}
+	}
 
 	private Integer version = CURRENT_VERSION;
 	private Integer columns = 12;
@@ -107,9 +190,9 @@ public class TabLayoutConfig implements Serializable {
 		config.setBreakpoints(bps);
 
 		List<TabLayoutNode> rootItems = new ArrayList<>();
-		config.setItems(rootItems);
 
 		if (fields == null || fields.isEmpty()) {
+			config.setItems(rootItems);
 			return config;
 		}
 
@@ -192,7 +275,7 @@ public class TabLayoutConfig implements Serializable {
 			fieldNode.setColumnName(field.getColumnName());
 			fieldNode.setColSpan(totalSpan);
 			if (field.getRowSpan() > 1) {
-				fieldNode.setRowSpan(field.getRowSpan());
+				fieldNode.setRowSpan(Math.min(field.getRowSpan(), TabLayoutValidator.MAX_COLUMNS));
 			}
 			if (!Util.isEmpty(field.getLabelPlacement())) {
 				fieldNode.setLabelPlacement(mapLabelPlacementCode(field.getLabelPlacement()));
@@ -208,6 +291,7 @@ public class TabLayoutConfig implements Serializable {
 			currentContainer.addItem(fieldNode);
 		}
 
+		config.setItems(rootItems);
 		return config;
 	}
 
@@ -377,7 +461,7 @@ public class TabLayoutConfig implements Serializable {
 	 * @param items top-level layout items
 	 */
 	public void setItems(List<TabLayoutNode> items) {
-		this.items = items;
+		this.items = items != null ? new ArrayList<>(items) : null;
 	}
 
 	/**

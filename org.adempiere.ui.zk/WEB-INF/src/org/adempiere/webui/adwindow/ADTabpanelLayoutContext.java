@@ -62,11 +62,15 @@ public interface ADTabpanelLayoutContext {
 	int getWindowNo();
 
 	/**
-	 * Obtain or create a wired {@link WEditor} for a field (including toolbar button registration,
-	 * help tooltips, popup menus, zoom listener, data binder, and default focus tracking).
+	 * Obtain or create a wired form {@link WEditor} for a field (including help tooltips,
+	 * popup menus, zoom listener, data binder, and default focus tracking).
+	 * <p>This method does <b>not</b> register toolbar buttons: for fields where
+	 * {@link GridField#isToolbarButton()} is {@code true}, strategies must call
+	 * {@link #handleToolbarButton(GridField, boolean)} first and skip calling this method
+	 * when it returns {@code true} (toolbar-only button).
 	 * @param field GridField
 	 * @param update true when rebuilding existing UI
-	 * @return wired WEditor or null
+	 * @return wired form WEditor or null
 	 */
 	WEditor getOrCreateEditor(GridField field, boolean update);
 

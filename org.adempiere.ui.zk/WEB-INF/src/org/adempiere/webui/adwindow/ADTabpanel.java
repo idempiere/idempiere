@@ -318,15 +318,16 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
      */
     protected String resolveLayoutType() {
     	if (gridTab != null) {
-    		if (!Util.isEmpty(gridTab.getFormLayoutType())) {
-    			return gridTab.getFormLayoutType();
+    		if (!Util.isEmpty(gridTab.getFormLayoutType(), true)) {
+    			return gridTab.getFormLayoutType().trim();
     		}
     		if (!Util.isEmpty(gridTab.getLayoutConfig(), true)) {
     			return X_AD_Tab.FORMLAYOUTTYPE_CSSGrid;
     		}
     	}
-    	return MSysConfig.getValue(MSysConfig.ZK_TABPANEL_LAYOUT, X_AD_Tab.FORMLAYOUTTYPE_GridLegacy,
+    	String sysLayout = MSysConfig.getValue(MSysConfig.ZK_TABPANEL_LAYOUT, X_AD_Tab.FORMLAYOUTTYPE_GridLegacy,
     			Env.getAD_Client_ID(Env.getCtx()), Env.getAD_Org_ID(Env.getCtx()));
+    	return Util.isEmpty(sysLayout, true) ? X_AD_Tab.FORMLAYOUTTYPE_GridLegacy : sysLayout.trim();
     }
 
     /**
@@ -345,10 +346,11 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 		String uuid = form.getUuid();
 		StringBuilder script = new StringBuilder("(function(){let w=zk.Widget.$('")
 				.append(uuid)
-				.append("');");
-		script.append("jq(w).on('touchstart', function(e) {let w=zk.Widget.$(this);w._touchstart=e;});");
-		script.append("jq(w).on('touchmove', function(e) {let w=zk.Widget.$(this);w._touchmove=e;});");
-		script.append("jq(w).on('touchend', function(e) {let w=zk.Widget.$(this);let ts = w._touchstart; let tl = w._touchmove;"
+				.append("');if (!w) return;");
+		script.append("jq(w).off('.adtabSwipe')");
+		script.append(".on('touchstart.adtabSwipe', function(e) {let w=zk.Widget.$(this);w._touchstart=e;})");
+		script.append(".on('touchmove.adtabSwipe', function(e) {let w=zk.Widget.$(this);w._touchmove=e;})");
+		script.append(".on('touchend.adtabSwipe', function(e) {let w=zk.Widget.$(this);let ts = w._touchstart; let tl = w._touchmove;"
 				+ "w._touchstart=null;w._touchmove=null;"
 				+ "if (ts && tl) {"
 				+ "if (ts.originalEvent) ts = ts.originalEvent;"
@@ -505,6 +507,9 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
         listPanel.setWindowNo(windowNo);
         listPanel.setADWindowPanel(winPanel);
 
+        if (getParent() != null && ClientInfo.isMobile() && formLayout.getRootComponent() != null)
+        	setupFormSwipeListener(formLayout.getRootComponent());
+
     }
 
     @Override
@@ -514,13 +519,23 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
     }
 
 	private boolean isLabelAboveInput() {
-		if (isMobile())
-			if (ClientInfo.maxWidth(ClientInfo.EXTRA_SMALL_WIDTH - 1))
-				return MSysConfig.getBooleanValue(MSysConfig.ZK_FIELD_MOBILE_SMALL_WIDTH_LABEL_ABOVE_INPUT, true, Env.getAD_Client_ID(Env.getCtx()));
-			else
-				return MSysConfig.getBooleanValue(MSysConfig.ZK_FIELD_MOBILE_LABEL_ABOVE_INPUT, false, Env.getAD_Client_ID(Env.getCtx()));
-		else
-			return MSysConfig.getBooleanValue(MSysConfig.ZK_FIELD_LABEL_ABOVE_INPUT, false, Env.getAD_Client_ID(Env.getCtx()));
+		return isLabelAboveInput(isMobile(), ClientInfo.maxWidth(ClientInfo.EXTRA_SMALL_WIDTH - 1));
+	}
+
+	/**
+	 * Resolve default label-above-input policy from SysConfig for a given device/width classification.
+	 * @param mobile true when rendering for a mobile/tablet viewport
+	 * @param smallMobileWidth true when viewport width is below {@link ClientInfo#EXTRA_SMALL_WIDTH}
+	 * @return true if labels should render above inputs by default
+	 */
+	public static boolean isLabelAboveInput(boolean mobile, boolean smallMobileWidth) {
+		int clientId = Env.getAD_Client_ID(Env.getCtx());
+		if (mobile) {
+			if (smallMobileWidth)
+				return MSysConfig.getBooleanValue(MSysConfig.ZK_FIELD_MOBILE_SMALL_WIDTH_LABEL_ABOVE_INPUT, true, clientId);
+			return MSysConfig.getBooleanValue(MSysConfig.ZK_FIELD_MOBILE_LABEL_ABOVE_INPUT, false, clientId);
+		}
+		return MSysConfig.getBooleanValue(MSysConfig.ZK_FIELD_LABEL_ABOVE_INPUT, false, clientId);
 	}
 
     /**
@@ -536,10 +551,19 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
     	else
     	{
     		if (uiCreated) return;
-    		uiCreated = true;
     	}
 
-    	formLayout.buildLayout(layoutContext, update);
+    	if (!update) {
+    		try {
+    			formLayout.buildLayout(layoutContext, false);
+    		} catch (RuntimeException | Error ex) {
+    			cleanupPartialInitialBuild();
+    			throw ex;
+    		}
+    		uiCreated = true;
+    	} else {
+    		formLayout.buildLayout(layoutContext, true);
+    	}
     	allCollapsibleGroups = formLayout.getCollapsibleGroups();
 
         if (!update)
@@ -627,8 +651,14 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 			}
 			@Override
 			public WEditor findEditorByComponent(Component component) {
-				int idx = editorComps.indexOf(component);
-				return idx >= 0 ? editors.get(idx) : null;
+				if (component == null)
+					return null;
+				for (WEditor editor : editors) {
+					if (editor.getComponent() == component) {
+						return editor;
+					}
+				}
+				return null;
 			}
 			@Override
 			public void refreshDynamicDisplay(int col) {
@@ -644,7 +674,7 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
      * @return true if field is toolbar-only
      */
     protected boolean handleToolbarButton(GridField field, boolean update) {
-    	WButtonEditor editor = update ? (WButtonEditor) findEditor(field)
+    	WButtonEditor editor = update ? findToolbarButtonEditor(field)
     			: (WButtonEditor) WebEditorFactory.getEditor(gridTab, field, false);
     	if (editor != null) {
     		if (!update) {
@@ -670,7 +700,7 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
      * @return WEditor or null
      */
     protected WEditor getOrCreateEditor(GridField field, boolean update) {
-    	WEditor editor = update ? findEditor(field) : WebEditorFactory.getEditor(gridTab, field, false);
+    	WEditor editor = update ? findFormEditor(field) : WebEditorFactory.getEditor(gridTab, field, false);
     	if (editor == null)
     		return null;
 
@@ -743,6 +773,39 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
     }
 
     /**
+     * Roll back partial editor registrations, listeners, popup menus, and layout components
+     * created before an initial {@link IADTabpanelLayout#buildLayout} failure so a subsequent
+     * retry starts from a clean state.
+     */
+    private void cleanupPartialInitialBuild() {
+    	for (WEditor editor : editors) {
+    		GridField field = editor.getGridField();
+    		if (field != null) {
+    			field.removePropertyChangeListener(editor);
+    			Component popup = getFellowIfAny(field.getColumnName() + "-popup");
+    			if (popup instanceof WEditorPopupMenu) {
+    				popup.detach();
+    			}
+    		}
+    		if (editor instanceof WButtonEditor buttonEditor) {
+    			if (windowPanel != null) {
+    				buttonEditor.removeActionListener(windowPanel);
+    			}
+    		} else {
+    			editor.removeValuechangeListener(dataBinder);
+    		}
+    	}
+    	editors.clear();
+    	editorComps.clear();
+    	toolbarButtonEditors.clear();
+    	defaultFocusField = null;
+    	allCollapsibleGroups = null;
+    	if (formLayout != null) {
+    		formLayout.clearLayout();
+    	}
+    }
+
+    /**
      * Create heading component for a heading-only {@link GridField}.
      * @param field heading GridField
      * @return Div containing styled Label
@@ -776,6 +839,22 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 	private WEditor findEditor(GridField field) {
 		for(WEditor editor : editors) {
 			if (editor.getGridField() == field)
+				return editor;
+		}
+		return null;
+	}
+
+	private WButtonEditor findToolbarButtonEditor(GridField field) {
+		for (WButtonEditor editor : toolbarButtonEditors) {
+			if (editor.getGridField() == field)
+				return editor;
+		}
+		return null;
+	}
+
+	private WEditor findFormEditor(GridField field) {
+		for (WEditor editor : editors) {
+			if (editor.getGridField() == field && !toolbarButtonEditors.contains(editor))
 				return editor;
 		}
 		return null;
@@ -851,6 +930,10 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 				{
 					comp.updateStyle();
 				}
+				if (formLayout.hasDynamicDisplayDependency(columnName))
+				{
+					formLayout.dynamicDisplay(layoutContext, col);
+				}
                 return;
             }
         }
@@ -917,7 +1000,8 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 		try {
 			Thread.sleep(500);
 		} catch (InterruptedException e1) {}
-		HtmlBasedComponent formRoot = formLayout.getRootComponent();
+		HtmlBasedComponent formRoot = (e != null && e.getTarget() instanceof HtmlBasedComponent target)
+				? target : formLayout.getRootComponent();
 		if (formRoot != null) {
 			LayoutUtils.removeSclass(SLIDE_LEFT_IN_CSS, formRoot);
 			LayoutUtils.removeSclass(SLIDE_RIGHT_IN_CSS, formRoot);
@@ -1095,14 +1179,15 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 		WEditor toFocus = null;
 		
 		if (defaultFocusField != null 
-				&& defaultFocusField.isVisible() && defaultFocusField.isReadWrite() && defaultFocusField.getComponent().getParent() != null
+				&& isEditorEffectivelyVisible(defaultFocusField) && defaultFocusField.isReadWrite()
 				&& !(defaultFocusField instanceof WImageEditor)) {
 			toFocus = defaultFocusField;
 		}
 		else
-		{		
-			for (WEditor editor : editors) {
-				if (editor.isVisible() && editor.isReadWrite() && editor.getComponent().getParent() != null
+		{
+			List<WEditor> orderedEditors = formLayout != null ? formLayout.getFocusOrderEditors(editors) : editors;
+			for (WEditor editor : orderedEditors) {
+				if (isEditorEffectivelyVisible(editor) && editor.isReadWrite()
 					&& !(editor instanceof WImageEditor)) {
 					toFocus = editor;
 					break;
@@ -1112,6 +1197,36 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 		if (toFocus != null) {
 			focusToEditor(toFocus, checkCurrent);
 		}
+	}
+
+	private boolean isEditorEffectivelyVisible(WEditor editor) {
+		if (editor == null || !editor.isVisible() || editor.getComponent() == null) {
+			return false;
+		}
+		Component parent = editor.getComponent().getParent();
+		if (parent == null) {
+			return false;
+		}
+		while (parent != null && parent != this) {
+			if (!parent.isVisible()) {
+				return false;
+			}
+			if (parent instanceof Groupbox gb && !gb.isOpen()) {
+				return false;
+			}
+			if (parent instanceof org.zkoss.zul.Tabpanel tp) {
+				org.zkoss.zul.Tab linkedTab = tp.getLinkedTab();
+				if (linkedTab == null || !linkedTab.isVisible() || !linkedTab.isSelected()) {
+					return false;
+				}
+			}
+			if (parent instanceof org.adempiere.webui.component.Row row
+					&& row.getGroup() != null && !row.getGroup().isOpen()) {
+				return false;
+			}
+			parent = parent.getParent();
+		}
+		return parent == this;
 	}
 
     @SuppressWarnings("unchecked")
@@ -1681,10 +1796,20 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 	 * @param columnName
 	 */
 	public void setFocusToField(String columnName) {
-		if (formContainer.isVisible()) {
+		if (!listPanel.isVisible()) {
 			for (WEditor editor : editors) {
+				if (toolbarButtonEditors.contains(editor)) {
+					continue;
+				}
 				if (columnName.equals(editor.getColumnName())) {
-					Clients.response(new AuFocus(editor.getComponent()));
+					if (editor.isVisible()) {
+						if (formLayout != null) {
+							formLayout.revealEditor(editor);
+						}
+						if (isEditorEffectivelyVisible(editor)) {
+							Clients.response(new AuFocus(editor.getComponent()));
+						}
+					}
 					break;
 				}
 			}
@@ -1858,13 +1983,14 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 	@Override
 	public void focusToNextEditor(WEditor ref) {
 		boolean found = false;
-		for (WEditor editor : editors) {
+		List<WEditor> orderedEditors = formLayout != null ? formLayout.getFocusOrderEditors(editors) : editors;
+		for (WEditor editor : orderedEditors) {
 			if (editor == ref) {
 				found = true;
 				continue;
 			}
 			if (found) {
-				if (editor.isVisible() && editor.isReadWrite()
+				if (isEditorEffectivelyVisible(editor) && editor.isReadWrite()
 					// note, no auto focus on next button - if interested in
 					// focusing next button must implement to check if the button
 					// is just showin in toolbar, just focus on window fields must be auto focused

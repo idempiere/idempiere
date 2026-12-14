@@ -3509,21 +3509,42 @@ public class GridTab implements DataStatusListener, Evaluatee, Serializable
 	 * @return number of columns in form presentation
 	 */
 	public int getNumColumns() {
-		int maxcol=0;
-        for (GridField gridField : getFields())
-        {
-        	if (!gridField.isDisplayed() || gridField.isToolbarOnlyButton())
-        		continue;
-        	int col = gridField.getXPosition() + gridField.getColumnSpan();
-        	if (gridField.isFieldOnly()
-        		|| gridField.getDisplayType() == DisplayType.Button
-    			|| gridField.getDisplayType() == DisplayType.YesNo) {
-        		col--;
-        	}
-        	if (col > maxcol) {
-        		maxcol = col;
-        	}
-        }
+		return computeNumColumns(getFields());
+	}
+
+	/**
+	 * Compute the number of form columns from an array of {@link GridField} definitions.
+	 * @param fields tab fields
+	 * @return max column count (0 if no displayed fields)
+	 */
+	public static int computeNumColumns(GridField[] fields) {
+		if (fields == null)
+			return 0;
+		return computeNumColumns(java.util.Arrays.asList(fields));
+	}
+
+	/**
+	 * Compute the number of form columns from a collection of {@link GridField} definitions.
+	 * @param fields tab fields
+	 * @return max column count (0 if no displayed fields)
+	 */
+	public static int computeNumColumns(Iterable<GridField> fields) {
+		int maxcol = 0;
+		if (fields == null)
+			return 0;
+		for (GridField gridField : fields) {
+			if (gridField == null || !gridField.isDisplayed() || gridField.isToolbarOnlyButton())
+				continue;
+			int col = gridField.getXPosition() + gridField.getColumnSpan();
+			if (gridField.isFieldOnly()
+					|| gridField.getDisplayType() == DisplayType.Button
+					|| gridField.getDisplayType() == DisplayType.YesNo) {
+				col--;
+			}
+			if (col > maxcol) {
+				maxcol = col;
+			}
+		}
 		return maxcol;
 	}
 

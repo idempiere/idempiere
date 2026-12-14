@@ -364,7 +364,7 @@ public class TabLayoutNode implements Serializable {
 	 * @param items child nodes
 	 */
 	public void setItems(List<TabLayoutNode> items) {
-		this.items = items;
+		this.items = items != null ? new ArrayList<>(items) : null;
 	}
 
 	/**

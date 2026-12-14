@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.logging.Level;
 
 import org.adempiere.webui.LayoutUtils;
@@ -146,6 +147,8 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 
 	/** Tab-level layout toolbar and JSON designer */
 	private Combobox formLayoutTypeCombo;
+	private Button btnToggleVisualMode;
+	private boolean preferRelationalEditor = false;
 	private Tabbox centerTabbox;
 	private TabLayoutJsonDesigner jsonDesigner;
 	private Div visualCanvasHost;
@@ -284,7 +287,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 				continue;
 
 			// when the field is at client level reload with customization
-			if (!isSystem && !field.is_Changed())
+			if (!isSystem && !isFieldModified(field))
 				field = loadUserDefField(field);
 
 			// field group
@@ -800,6 +803,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 			}
 		});
 
+		preferRelationalEditor = X_AD_Tab.FORMLAYOUTTYPE_GridLegacy.equals(getFormLayoutType());
 		jsonDesigner.setJson(getLayoutConfig());
 		refreshVisualMode();
 
@@ -987,13 +991,17 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		{
 			if (jsonDesigner != null) {
 				String editedJson = jsonDesigner.getJson();
-				if (!Util.isEmpty(editedJson, true)) {
-					TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(editedJson);
-					if (!result.isValid()) {
-						Dialog.error(m_WindowNo, "InvalidLayoutConfig", result.getErrorMessage());
-						return;
+				String normalizedEdited = Util.isEmpty(editedJson, true) ? null : editedJson;
+				String normalizedCurrent = Util.isEmpty(getLayoutConfig(), true) ? null : getLayoutConfig();
+				if (!Objects.equals(normalizedEdited, normalizedCurrent)) {
+					if (normalizedEdited != null) {
+						TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(normalizedEdited);
+						if (!result.isValid()) {
+							Dialog.error(m_WindowNo, "InvalidLayoutConfig", result.getErrorMessage());
+							return;
+						}
 					}
-					setLayoutConfig(editedJson);
+					setLayoutConfig(normalizedEdited);
 				}
 			}
 			if (cmd_save())
@@ -1074,9 +1082,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		gridField.getVO().Help = field.getHelp();
 		gridField.getVO().Placeholder = field.getPlaceholder();
 		gridField.getVO().IsDisplayed = field.isDisplayed();
-		gridField.getVO().FieldGroup = getFieldGroup(field);
-		gridField.getVO().FieldGroupType = getFieldGroupType(field);
-		gridField.getVO().FieldGroupUU = getFieldGroupUU(field);
+		applyFieldGroupMetadata(gridField, field);
 		gridField.getVO().XPosition = field.getXPosition();
 		gridField.getVO().ColumnSpan = field.getColumnSpan();
 		gridField.getVO().NumLines = field.getNumLines();
@@ -1110,7 +1116,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 				continue;
 			
 			// when the field is at client level reload with customization
-			if (!isSystem && !field.is_Changed())
+			if (!isSystem && !isFieldModified(field))
 				field = loadUserDefField(field);
 
 			KeyNamePair pair = new KeyNamePair(field.getAD_Field_ID(), field.getName());
@@ -1137,7 +1143,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		// changed a value on the properties editors
 		MField field = getActiveMField();
 		// when the field is at client level reload with customization
-		if (!isSystem && !field.is_Changed())
+		if (!isSystem && !isFieldModified(field))
 			field = loadUserDefField(field);
 
 		if (field != null) {
@@ -1217,7 +1223,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		formLayoutTypeCombo = new Combobox();
 		formLayoutTypeCombo.setReadonly(true);
 		formLayoutTypeCombo.setWidth("150px");
-		Comboitem inheritItem = new Comboitem("(Default / Inherit)");
+		Comboitem inheritItem = new Comboitem(TabLayoutJsonDesigner.getMsgOrFallback("TabEditorDefaultInherit", "(Default / Inherit)"));
 		inheritItem.setValue("");
 		formLayoutTypeCombo.appendChild(inheritItem);
 		for (ValueNamePair vnp : MRefList.getList(Env.getCtx(), X_AD_Tab.FORMLAYOUTTYPE_AD_Reference_ID, false)) {
@@ -1230,11 +1236,13 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 			String val = formLayoutTypeCombo.getSelectedItem() != null
 					? (String) formLayoutTypeCombo.getSelectedItem().getValue() : null;
 			setFormLayoutType(val);
+			preferRelationalEditor = X_AD_Tab.FORMLAYOUTTYPE_GridLegacy.equals(val);
+			refreshVisualMode();
 		});
 		bar.appendChild(formLayoutTypeCombo);
 
 		Button btnGenerateJson = new Button(Msg.getMsg(Env.getCtx(), "TabEditorGenerateJson"));
-		btnGenerateJson.addEventListener(Events.ON_CLICK, evt -> {
+		btnGenerateJson.addEventListener(Events.ON_CLICK, evt -> confirmDiscardDraftIfNeeded(() -> {
 			TabLayoutConfig generated = TabLayoutConfig.generateFromGridFields(getGridFields(), getNumColumns());
 			String json = generated.toJson();
 			setLayoutConfig(json);
@@ -1242,39 +1250,86 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 				setFormLayoutType(X_AD_Tab.FORMLAYOUTTYPE_CSSGrid);
 				selectFormLayoutTypeCombo(X_AD_Tab.FORMLAYOUTTYPE_CSSGrid);
 			}
+			preferRelationalEditor = false;
 			jsonDesigner.setJson(json);
 			refreshVisualMode();
-		});
+		}));
 		bar.appendChild(btnGenerateJson);
 
 		if (!isSystem) {
 			Button btnCopyFromTab = new Button(Msg.getMsg(Env.getCtx(), "TabEditorCopyFromTab"));
-			btnCopyFromTab.addEventListener(Events.ON_CLICK, evt -> {
+			btnCopyFromTab.addEventListener(Events.ON_CLICK, evt -> confirmDiscardDraftIfNeeded(() -> {
 				copyLayoutFromTab();
 				selectFormLayoutTypeCombo(getFormLayoutType());
+				preferRelationalEditor = X_AD_Tab.FORMLAYOUTTYPE_GridLegacy.equals(getFormLayoutType());
 				jsonDesigner.setJson(getLayoutConfig());
 				refreshVisualMode();
-			});
+			}));
 			bar.appendChild(btnCopyFromTab);
 		}
 
-		Button btnClearJson = new Button(Msg.getMsg(Env.getCtx(), "Reset") + " JSON");
-		btnClearJson.setTooltiptext("Clear LayoutConfig JSON and revert to relational field layout");
-		btnClearJson.addEventListener(Events.ON_CLICK, evt -> {
-			setLayoutConfig(null);
-			jsonDesigner.setJson(null);
+		btnToggleVisualMode = new Button(TabLayoutJsonDesigner.getMsgOrFallback("TabEditorRelationalGrid", "Relational Grid"));
+		btnToggleVisualMode.setVisible(false);
+		btnToggleVisualMode.addEventListener(Events.ON_CLICK, evt -> {
+			preferRelationalEditor = !preferRelationalEditor;
 			refreshVisualMode();
 		});
+		bar.appendChild(btnToggleVisualMode);
+
+		Button btnClearJson = new Button(TabLayoutJsonDesigner.getMsgOrFallback("TabEditorResetJson", "Reset JSON"));
+		btnClearJson.setTooltiptext(TabLayoutJsonDesigner.getMsgOrFallback("TabEditorResetJsonTooltip",
+				"Clear LayoutConfig JSON and revert to relational field layout"));
+		btnClearJson.addEventListener(Events.ON_CLICK, evt -> confirmDiscardDraftIfNeeded(() -> {
+			setLayoutConfig(null);
+			preferRelationalEditor = false;
+			jsonDesigner.setJson(null);
+			refreshVisualMode();
+		}));
 		bar.appendChild(btnClearJson);
 
 		return bar;
+	}
+
+	private void confirmDiscardDraftIfNeeded(Runnable action) {
+		if (jsonDesigner == null || !jsonDesigner.hasUnappliedDraft()) {
+			action.run();
+			return;
+		}
+		Dialog.ask(m_WindowNo, "",
+				TabLayoutJsonDesigner.getMsgOrFallback("TabEditorConfirmDiscardDraft",
+						"You have unapplied JSON changes. Discard them and continue?"),
+				ok -> {
+					if (Boolean.TRUE.equals(ok)) {
+						action.run();
+					}
+				});
 	}
 
 	private void refreshVisualMode() {
 		if (visualCanvasHost == null)
 			return;
 		visualCanvasHost.getChildren().clear();
-		if (jsonDesigner != null && jsonDesigner.hasActiveJsonConfig()) {
+		if (jsonDesigner != null) {
+			jsonDesigner.setLegacyGridPreviewNotice(X_AD_Tab.FORMLAYOUTTYPE_GridLegacy.equals(getFormLayoutType()));
+		}
+		boolean hasJson = jsonDesigner != null && jsonDesigner.hasActiveJsonConfig();
+		if (!hasJson) {
+			preferRelationalEditor = false;
+		}
+		if (btnToggleVisualMode != null) {
+			btnToggleVisualMode.setVisible(hasJson);
+			if (hasJson) {
+				btnToggleVisualMode.setLabel(preferRelationalEditor
+						? TabLayoutJsonDesigner.getMsgOrFallback("TabEditorJsonDesigner", "JSON Designer")
+						: TabLayoutJsonDesigner.getMsgOrFallback("TabEditorRelationalGrid", "Relational Grid"));
+				btnToggleVisualMode.setTooltiptext(preferRelationalEditor
+						? TabLayoutJsonDesigner.getMsgOrFallback("TabEditorSwitchToJsonDesigner",
+								"Switch visual canvas to JSON layout designer")
+						: TabLayoutJsonDesigner.getMsgOrFallback("TabEditorSwitchToRelationalGrid",
+								"Switch visual canvas to relational field grid (keeps JSON)"));
+			}
+		}
+		if (hasJson && !preferRelationalEditor) {
 			visualCanvasHost.appendChild(jsonDesigner.getVisualPane());
 		} else if (form != null) {
 			visualCanvasHost.appendChild(form);
@@ -1315,7 +1370,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		MField field = getActiveMField();
 		if (field == null)
 			return;
-		if (!isSystem && !field.is_Changed())
+		if (!isSystem && !isFieldModified(field))
 			field = loadUserDefField(field);
 		String val = editorLabelPlacement.getSelectedItem() != null
 				? (String) editorLabelPlacement.getSelectedItem().getValue() : null;

@@ -57,6 +57,8 @@ import org.zkoss.zul.Tabs;
  */
 public class GridTabpanelLayout implements IADTabpanelLayout {
 
+	private static final String ATTR_GROUP_FIRST_FIELD_ID = "adtab.groupFirstFieldId";
+
 	private Grid form;
 	private Tabbox tabbox;
 	private Map<String, List<Row>> fieldGroupContents;
@@ -68,6 +70,8 @@ public class GridTabpanelLayout implements IADTabpanelLayout {
 	private List<Grid> tabGroupForms;
 	private Rows currentTabGroupRows;
 	private int numberOfFormColumns;
+	private boolean lastLabelAbove;
+	private boolean layoutDirty;
 
 	@Override
 	public void init(ADTabpanelLayoutContext context) {
@@ -122,9 +126,110 @@ public class GridTabpanelLayout implements IADTabpanelLayout {
 	}
 
 	@Override
+	public void clearLayout() {
+		layoutDirty = true;
+		if (form != null) {
+			form.getChildren().clear();
+		}
+		if (tabbox != null) {
+			tabbox.getChildren().clear();
+			setGroupTabboxVisibility();
+		}
+		fieldGroupContents = new HashMap<>();
+		fieldGroupHeaders = new HashMap<>();
+		allCollapsibleGroups = new ArrayList<>();
+		tabGroupForms = new ArrayList<>();
+		fieldGroupTabHeaders = new HashMap<>();
+		currentGroup = null;
+		currentTabGroupRows = null;
+		rowList = null;
+	}
+
+	@Override
+	public void revealEditor(WEditor editor) {
+		if (editor == null || editor.getComponent() == null || !editor.isVisible()) {
+			return;
+		}
+		Component stopAt = form != null ? form.getParent() : null;
+		// Pass 1: verify editor and its ancestor chain are eligible to become visible
+		Component cur = editor.getComponent().getParent();
+		while (cur != null && cur != stopAt) {
+			if (cur instanceof org.zkoss.zul.Tabpanel tp) {
+				// ZK Tabpanel.isVisible() returns super.isVisible() && isSelected(), so check
+				// the linked tab's visibility instead of rejecting unselected tabs here.
+				org.zkoss.zul.Tab linkedTab = tp.getLinkedTab();
+				if (linkedTab == null || !linkedTab.isVisible()) {
+					return;
+				}
+			} else if (cur instanceof Row row) {
+				Group group = row.getGroup();
+				if (group != null) {
+					if (!group.isVisible()) {
+						return;
+					}
+					if (group.isOpen()) {
+						if (!row.isVisible()) {
+							return;
+						}
+					} else {
+						// Group.setOpen(false) hides member rows while preserving display-logic
+						// visibility in GROUP_ROW_VISIBLE_KEY (absent means visible).
+						String groupRowVisible = (String) row.getAttribute(Group.GROUP_ROW_VISIBLE_KEY);
+						if (groupRowVisible != null && !"true".equals(groupRowVisible)) {
+							return;
+						}
+					}
+				} else if (!row.isVisible()) {
+					return;
+				}
+			} else if (!cur.isVisible()) {
+				return;
+			}
+			cur = cur.getParent();
+		}
+		if (cur != stopAt) {
+			return;
+		}
+		// Pass 2: open collapsed groups and select unselected tabs
+		cur = editor.getComponent().getParent();
+		while (cur != null && cur != stopAt) {
+			if (cur instanceof Row row) {
+				Group group = row.getGroup();
+				if (group != null && !group.isOpen()) {
+					group.setOpen(true);
+				}
+			} else if (cur instanceof org.zkoss.zul.Tabpanel tp) {
+				org.zkoss.zul.Tab linkedTab = tp.getLinkedTab();
+				if (linkedTab != null && !linkedTab.isSelected()) {
+					linkedTab.setSelected(true);
+				}
+			}
+			cur = cur.getParent();
+		}
+	}
+
+	@Override
 	public void buildLayout(ADTabpanelLayoutContext context, boolean update) {
 		GridTab gridTab = context.getGridTab();
 		boolean labelAbove = context.isLabelAboveInput();
+
+		Map<Integer, Boolean> previousGroupOpenState = null;
+		Integer previousSelectedTabFieldId = null;
+		if (update) {
+			previousGroupOpenState = new HashMap<>();
+			for (Group g : allCollapsibleGroups) {
+				Object fid = g.getAttribute(ATTR_GROUP_FIRST_FIELD_ID);
+				if (fid instanceof Integer fieldId) {
+					previousGroupOpenState.put(fieldId, g.isOpen());
+				}
+			}
+			if (tabbox != null && tabbox.getSelectedTab() != null) {
+				Object fid = tabbox.getSelectedTab().getAttribute(ATTR_GROUP_FIRST_FIELD_ID);
+				if (fid instanceof Integer fieldId) {
+					previousSelectedTabFieldId = fieldId;
+				}
+			}
+		}
 
 		fieldGroupContents = new HashMap<>();
 		fieldGroupHeaders = new HashMap<>();
@@ -132,38 +237,24 @@ public class GridTabpanelLayout implements IADTabpanelLayout {
 		tabGroupForms = new ArrayList<>();
 		fieldGroupTabHeaders = new HashMap<>();
 		currentTabGroupRows = null;
+		Tab restoredSelectedTab = null;
 
-		if (update && tabbox.getChildren() != null) {
+		layoutDirty = true;
+
+		if (tabbox.getChildren() != null && !tabbox.getChildren().isEmpty()) {
 			tabbox.getChildren().clear();
 			setGroupTabboxVisibility();
 		}
 
-		// number of form columns
-		int numCols = gridTab.getNumColumns();
-		if (numCols <= 0) {
-			numCols = 6;
+		// number of form columns (adapted for phone and tablet)
+		int configuredCols = gridTab.getNumColumns();
+		if (configuredCols <= 0) {
+			configuredCols = 6;
 		}
+		int numCols = resolveEffectiveColumns(gridTab, context.isMobile(), labelAbove);
+		int diffWithConfigureColumns = Math.max(0, configuredCols - numCols);
 
-		// adapt layout for phone and tablet
-		int diffWithConfigureColumns = 0;
-		if (context.isMobile()) {
-			if (ClientInfo.maxWidth(ClientInfo.EXTRA_SMALL_WIDTH - 1)) {
-				int limit = labelAbove ? 1 : 3;
-				if (numCols > limit) {
-					diffWithConfigureColumns = numCols - limit;
-					numCols = limit;
-				}
-			} else if (ClientInfo.maxWidth(ClientInfo.MEDIUM_WIDTH - 1)) {
-				if (numCols > 6) {
-					diffWithConfigureColumns = numCols - 6;
-					numCols = 6;
-				}
-			}
-		}
-
-		this.numberOfFormColumns = numCols;
-
-		if (update && form.getColumns() != null)
+		if (form.getColumns() != null)
 			form.getColumns().detach();
 
 		// set size in percentage per column leaving a MARGIN on right
@@ -184,15 +275,16 @@ public class GridTabpanelLayout implements IADTabpanelLayout {
 			columns.appendChild(col);
 		}
 
-		if (update) {
-			if (form.getRows() != null)
-				form.getRows().detach();
-			rowList = null;
-			currentGroup = null;
-		}
+		if (form.getRows() != null)
+			form.getRows().detach();
+		rowList = null;
+		currentGroup = null;
 
-		if (labelAbove)
+		if (labelAbove) {
 			LayoutUtils.addSclass("form-label-above-input", form);
+		} else {
+			LayoutUtils.removeSclass("form-label-above-input", form);
+		}
 
 		Rows rows = form.newRows();
 		GridField[] fields = gridTab.getFields();
@@ -264,8 +356,12 @@ public class GridTabpanelLayout implements IADTabpanelLayout {
 						setGroupTabboxVisibility();
 					}
 					Tab tab = new Tab(fieldGroup);
+					tab.setAttribute(ATTR_GROUP_FIRST_FIELD_ID, field.getAD_Field_ID());
 					tabs.appendChild(tab);
 					headerTabs.add(tab);
+					if (previousSelectedTabFieldId != null && previousSelectedTabFieldId.intValue() == field.getAD_Field_ID()) {
+						restoredSelectedTab = tab;
+					}
 
 					Grid tabForm = new Grid();
 					tabGroupForms.add(tabForm);
@@ -308,12 +404,16 @@ public class GridTabpanelLayout implements IADTabpanelLayout {
 				} else {
 					// collapsible group (also graceful fallback for Card / Accordion in legacy Grid mode)
 					Group rowg = new Group(fieldGroup);
+					rowg.setAttribute(ATTR_GROUP_FIRST_FIELD_ID, field.getAD_Field_ID());
 					Cell cell = (Cell) rowg.getFirstChild();
 					cell.setSclass("z-group-inner");
 					cell.setColspan(numCols + 1);
 
 					allCollapsibleGroups.add(rowg);
-					if (field.getIsCollapsedByDefault()) {
+					Boolean previousOpen = previousGroupOpenState != null ? previousGroupOpenState.get(field.getAD_Field_ID()) : null;
+					if (previousOpen != null) {
+						rowg.setOpen(previousOpen);
+					} else if (field.getIsCollapsedByDefault()) {
 						rowg.setOpen(false);
 					}
 					currentTabGroupRows = null;
@@ -427,6 +527,14 @@ public class GridTabpanelLayout implements IADTabpanelLayout {
 		}
 		if (rowList != null)
 			rowList.add(row);
+
+		if (restoredSelectedTab != null && tabbox != null) {
+			tabbox.setSelectedTab(restoredSelectedTab);
+		}
+
+		this.numberOfFormColumns = numCols;
+		this.lastLabelAbove = labelAbove;
+		this.layoutDirty = false;
 	}
 
 	@Override
@@ -451,10 +559,8 @@ public class GridTabpanelLayout implements IADTabpanelLayout {
 				boolean visible = false;
 				boolean editorRow = false;
 				for (Component cellComponent : row.getChildren()) {
-					Component component = cellComponent.getFirstChild();
-					if (labelAbove && component instanceof Div div && component.getFirstChild() != null)
-						component = div.getFirstChild().getNextSibling();
-					if (editorComps.contains(component)) {
+					Component component = findEditorComponentInCell(cellComponent, labelAbove, editorComps);
+					if (component != null) {
 						editorRow = true;
 						WEditor editor = context.findEditorByComponent(component);
 						if (editor != null
@@ -486,10 +592,8 @@ public class GridTabpanelLayout implements IADTabpanelLayout {
 					boolean visible = false;
 					boolean editorRow = false;
 					for (Component cellComponent : row.getChildren()) {
-						Component component = cellComponent.getFirstChild();
-						if (labelAbove && component instanceof Div div)
-							component = div.getFirstChild();
-						if (editorComps.contains(component)) {
+						Component component = findEditorComponentInCell(cellComponent, labelAbove, editorComps);
+						if (component != null) {
 							editorRow = true;
 							if (component.isVisible()) {
 								visible = true;
@@ -560,23 +664,50 @@ public class GridTabpanelLayout implements IADTabpanelLayout {
 		GridTab gridTab = context.getGridTab();
 		if (gridTab == null)
 			return;
+		boolean labelAbove = context.isLabelAboveInput();
+		int numCols = resolveEffectiveColumns(gridTab, context.isMobile(), labelAbove);
+		if (layoutDirty || (numCols > 0 && numCols != numberOfFormColumns) || labelAbove != lastLabelAbove) {
+			if (context.getTabpanel() != null) {
+				context.getTabpanel().createUI(true);
+			} else {
+				buildLayout(context, true);
+			}
+			context.refreshDynamicDisplay(0);
+		}
+	}
+
+	private int resolveEffectiveColumns(GridTab gridTab, boolean mobile, boolean labelAbove) {
 		int numCols = gridTab.getNumColumns();
 		if (numCols <= 0) {
 			numCols = 6;
 		}
-		if (ClientInfo.maxWidth(ClientInfo.EXTRA_SMALL_WIDTH - 1)) {
-			if (numCols > 3) {
-				numCols = 3;
-			}
-		} else if (ClientInfo.maxWidth(ClientInfo.MEDIUM_WIDTH - 1)) {
-			if (numCols > 6) {
-				numCols = 6;
+		if (mobile) {
+			if (ClientInfo.maxWidth(ClientInfo.EXTRA_SMALL_WIDTH - 1)) {
+				int limit = labelAbove ? 1 : 3;
+				if (numCols > limit) {
+					numCols = limit;
+				}
+			} else if (ClientInfo.maxWidth(ClientInfo.MEDIUM_WIDTH - 1)) {
+				if (numCols > 6) {
+					numCols = 6;
+				}
 			}
 		}
-		if (numCols > 0 && numCols != numberOfFormColumns) {
-			buildLayout(context, true);
-			context.refreshDynamicDisplay(0);
+		return numCols;
+	}
+
+	private Component findEditorComponentInCell(Component cellComponent, boolean labelAbove, List<Component> editorComps) {
+		Component component = cellComponent.getFirstChild();
+		if (component == null)
+			return null;
+		if (editorComps.contains(component))
+			return component;
+		if (labelAbove && component instanceof Div div && div.getFirstChild() != null) {
+			Component sibling = div.getFirstChild().getNextSibling();
+			if (sibling != null && editorComps.contains(sibling))
+				return sibling;
 		}
+		return null;
 	}
 
 	private Component createSpacer() {

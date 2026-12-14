@@ -27,11 +27,12 @@ public class DefaultADTabpanelLayoutFactory implements IADTabpanelLayoutFactory 
 
 	@Override
 	public IADTabpanelLayout getInstance(String layoutType, GridTab gridTab) {
-		if (X_AD_Tab.FORMLAYOUTTYPE_CSSGrid.equalsIgnoreCase(layoutType)) {
+		String normalized = layoutType != null ? layoutType.trim() : null;
+		if (X_AD_Tab.FORMLAYOUTTYPE_CSSGrid.equalsIgnoreCase(normalized)) {
 			return new CssGridTabpanelLayout();
 		}
-		if (layoutType == null || layoutType.isBlank()
-				|| X_AD_Tab.FORMLAYOUTTYPE_GridLegacy.equalsIgnoreCase(layoutType)) {
+		if (normalized == null || normalized.isEmpty()
+				|| X_AD_Tab.FORMLAYOUTTYPE_GridLegacy.equalsIgnoreCase(normalized)) {
 			return new GridTabpanelLayout();
 		}
 		return null;

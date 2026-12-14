@@ -13,12 +13,17 @@
 package org.adempiere.webui.adwindow;
 
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.logging.Level;
 
 import org.adempiere.webui.AdempiereWebUI;
@@ -31,6 +36,7 @@ import org.adempiere.webui.editor.WEditor;
 import org.adempiere.webui.editor.WImageEditor;
 import org.compiere.model.GridField;
 import org.compiere.model.GridTab;
+import org.compiere.model.TabLayoutBreakpoint;
 import org.compiere.model.TabLayoutConfig;
 import org.compiere.model.TabLayoutNode;
 import org.compiere.model.TabLayoutValidator;
@@ -50,6 +56,7 @@ import org.zkoss.zul.Caption;
 import org.zkoss.zul.Div;
 import org.zkoss.zul.Groupbox;
 import org.zkoss.zul.Separator;
+import org.zkoss.zul.Style;
 import org.zkoss.zul.Tabpanels;
 import org.zkoss.zul.Tabs;
 
@@ -70,14 +77,22 @@ import org.zkoss.zul.Tabs;
 public class CssGridTabpanelLayout implements IADTabpanelLayout {
 
 	private static final CLogger log = CLogger.getCLogger(CssGridTabpanelLayout.class);
+	private static final AtomicLong BREAKPOINT_SCOPE_SEQ = new AtomicLong();
+	private static final String ATTR_LAYOUT_STATE_KEY = "adtab.layoutStateKey";
 
 	private Div root;
 	private TabLayoutConfig overrideConfig;
 	private List<FieldBinding> fieldBindings = new ArrayList<>();
+	private List<HeadingBinding> headingBindings = new ArrayList<>();
 	private List<RowTracker> rowTrackers = new ArrayList<>();
-	private List<SectionTracker> sectionTrackers = new ArrayList<>();
-	private List<TabboxTracker> tabboxTrackers = new ArrayList<>();
+	private List<Object> visibilityTargets = new ArrayList<>();
 	private List<Groupbox> collapsibleGroupboxes = new ArrayList<>();
+	private Map<Groupbox, List<Groupbox>> exclusiveAccordionSiblings = new HashMap<>();
+	private Set<String> displayLogicDependencies = new HashSet<>();
+	private List<WEditor> focusOrderEditors = Collections.emptyList();
+	private boolean lastLabelAbove;
+	private boolean rootLabelPlacementExplicit;
+	private boolean layoutDirty;
 
 	/**
 	 * Default constructor
@@ -131,18 +146,30 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 	}
 
 	@Override
+	public void clearLayout() {
+		layoutDirty = true;
+		if (root != null) {
+			root.getChildren().clear();
+			root.setSclass("adwindow-form adwindow-form-cssgrid");
+			root.setStyle("");
+		}
+		fieldBindings.clear();
+		headingBindings.clear();
+		rowTrackers.clear();
+		visibilityTargets.clear();
+		collapsibleGroupboxes.clear();
+		exclusiveAccordionSiblings.clear();
+		displayLogicDependencies.clear();
+		focusOrderEditors = Collections.emptyList();
+	}
+
+	@Override
 	public void buildLayout(ADTabpanelLayoutContext context, boolean update) {
 		if (root == null) {
 			init(context);
 		}
-		root.getChildren().clear();
-		root.setSclass("adwindow-form adwindow-form-cssgrid");
-		root.setStyle("");
-		fieldBindings.clear();
-		rowTrackers.clear();
-		sectionTrackers.clear();
-		tabboxTrackers.clear();
-		collapsibleGroupboxes.clear();
+		RebuildUiState previousUiState = update ? captureUiState() : null;
+		clearLayout();
 
 		GridTab gridTab = context.getGridTab();
 		GridField[] fields = context.getFields();
@@ -172,9 +199,81 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		}
 
 		if (jsonConfig != null && jsonConfig.getItems() != null && !jsonConfig.getItems().isEmpty()) {
-			buildJsonLayout(context, displayedFields, jsonConfig, update);
+			buildJsonLayout(context, displayedFields, jsonConfig, update, previousUiState);
 		} else {
-			buildRelationalLayout(context, displayedFields, jsonConfig, update);
+			buildRelationalLayout(context, displayedFields, jsonConfig, update, previousUiState);
+		}
+		this.focusOrderEditors = collectFocusOrderEditors();
+		this.lastLabelAbove = context.isLabelAboveInput();
+		this.rootLabelPlacementExplicit = jsonConfig != null && !Util.isEmpty(jsonConfig.getLabelPlacement());
+		this.layoutDirty = false;
+	}
+
+	@Override
+	public List<WEditor> getFocusOrderEditors(List<WEditor> defaultEditors) {
+		return !focusOrderEditors.isEmpty() ? focusOrderEditors : defaultEditors;
+	}
+
+	private List<WEditor> collectFocusOrderEditors() {
+		if (root == null || fieldBindings.isEmpty()) {
+			return Collections.emptyList();
+		}
+		Map<Component, WEditor> editorByWrapper = new IdentityHashMap<>(fieldBindings.size() * 2);
+		for (FieldBinding fb : fieldBindings) {
+			if (fb.wrapper != null && fb.editor != null) {
+				editorByWrapper.put(fb.wrapper, fb.editor);
+			}
+		}
+		List<WEditor> ordered = new ArrayList<>(fieldBindings.size());
+		collectEditorsInDomOrder(root, editorByWrapper, ordered);
+		return ordered;
+	}
+
+	private void collectEditorsInDomOrder(Component node, Map<Component, WEditor> editorByWrapper, List<WEditor> out) {
+		if (node == null) {
+			return;
+		}
+		WEditor editor = editorByWrapper.get(node);
+		if (editor != null) {
+			out.add(editor);
+			return;
+		}
+		for (Component child : node.getChildren()) {
+			collectEditorsInDomOrder(child, editorByWrapper, out);
+		}
+	}
+
+	private RebuildUiState captureUiState() {
+		RebuildUiState state = new RebuildUiState();
+		for (Groupbox gb : collapsibleGroupboxes) {
+			Object key = gb.getAttribute(ATTR_LAYOUT_STATE_KEY);
+			if (key instanceof String stateKey) {
+				state.groupboxOpenStates.put(stateKey, gb.isOpen());
+			}
+		}
+		for (Object target : visibilityTargets) {
+			if (target instanceof TabboxTracker tt && tt.tabbox != null) {
+				Object tbKey = tt.tabbox.getAttribute(ATTR_LAYOUT_STATE_KEY);
+				org.zkoss.zul.Tab selected = tt.tabbox.getSelectedTab();
+				if (tbKey instanceof String tabboxKey && selected != null) {
+					Object tabKey = selected.getAttribute(ATTR_LAYOUT_STATE_KEY);
+					if (tabKey instanceof String selectedKey) {
+						state.selectedTabs.put(tabboxKey, selectedKey);
+					}
+				}
+			}
+		}
+		return state;
+	}
+
+	@Override
+	public void onClientInfo(ADTabpanelLayoutContext context) {
+		if (root == null || context == null || !context.isMobile() || context.getTabpanel() == null) {
+			return;
+		}
+		if (layoutDirty || (!rootLabelPlacementExplicit && context.isLabelAboveInput() != lastLabelAbove)) {
+			context.getTabpanel().createUI(true);
+			context.refreshDynamicDisplay(0);
 		}
 	}
 
@@ -183,7 +282,7 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 	// =========================================================================
 
 	private void buildRelationalLayout(ADTabpanelLayoutContext context, List<GridField> displayedFields,
-			TabLayoutConfig baseSettings, boolean update) {
+			TabLayoutConfig baseSettings, boolean update, RebuildUiState previousUiState) {
 		int numCols = context.getNumColumns();
 		if (numCols <= 0) {
 			numCols = 6;
@@ -191,8 +290,10 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		if (baseSettings != null && baseSettings.getColumns() != null && baseSettings.getColumns() > 0) {
 			numCols = baseSettings.getColumns();
 		}
+		numCols = Math.min(numCols, TabLayoutValidator.MAX_COLUMNS);
 
 		String defaultLabelPlacement = resolveDefaultLabelPlacement(context, baseSettings);
+		String rootColumnTemplate = baseSettings != null ? baseSettings.getColumnTemplate() : null;
 		applyRootSettings(numCols, baseSettings);
 		LayoutUtils.addSclass("adtab-mode-relational", root);
 
@@ -201,55 +302,72 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 
 		Tabbox activeTabbox = null;
 		TabboxTracker activeTabboxTracker = null;
+		String activeTabboxKey = null;
+		Tab restoredActiveTab = null;
 		Div activeAccordion = null;
 		SectionTracker activeAccordionTracker = null;
 
-		for (RelationalBucket bucket : buckets) {
+		for (int bucketIndex = 0; bucketIndex < buckets.size(); bucketIndex++) {
+			RelationalBucket bucket = buckets.get(bucketIndex);
 			if (X_AD_FieldGroup.FIELDGROUPTYPE_Tab.equals(bucket.groupType)) {
 				activeAccordion = null;
 				activeAccordionTracker = null;
 				if (activeTabbox == null) {
-					activeTabbox = createInFlowTabbox(context);
+					activeTabboxKey = "rel:tabbox:" + bucketIndex;
+					activeTabbox = createInFlowTabbox(context, activeTabboxKey);
 					root.appendChild(activeTabbox);
 					activeTabboxTracker = new TabboxTracker(activeTabbox);
-					tabboxTrackers.add(activeTabboxTracker);
+					visibilityTargets.add(activeTabboxTracker);
+					restoredActiveTab = null;
 				}
 				Tab tab = new Tab(bucket.groupName);
+				String tabKey = "rel:tab:" + bucketIndex;
+				tab.setAttribute(ATTR_LAYOUT_STATE_KEY, tabKey);
 				activeTabbox.getTabs().appendChild(tab);
 				Tabpanel tp = new Tabpanel();
 				tp.setSclass("adtab-fieldgroup-tabpanel");
 				activeTabbox.getTabpanels().appendChild(tp);
 
-				Div grid = createGridContainer(numCols, null, null, null, false);
+				if (previousUiState != null && tabKey.equals(previousUiState.selectedTabs.get(activeTabboxKey))) {
+					restoredActiveTab = tab;
+				}
+
+				Div grid = createGridContainer(numCols, rootColumnTemplate, null, null, false);
 				tp.appendChild(grid);
 
-				SectionTracker tabSection = new SectionTracker(tp, null, null);
+				SectionTracker tabSection = new SectionTracker(grid, null, null, null);
 				populateRelationalGrid(context, grid, bucket.fields, numCols, defaultLabelPlacement, update, tabSection);
-				sectionTrackers.add(tabSection);
+				visibilityTargets.add(tabSection);
 				activeTabboxTracker.tabs.add(new TabTracker(tab, tabSection));
 				continue;
 			}
 
 			// Leaving tab group sequence
+			if (activeTabbox != null && restoredActiveTab != null) {
+				activeTabbox.setSelectedTab(restoredActiveTab);
+			}
 			activeTabbox = null;
 			activeTabboxTracker = null;
+			activeTabboxKey = null;
+			restoredActiveTab = null;
 
 			if (X_AD_FieldGroup.FIELDGROUPTYPE_Accordion.equals(bucket.groupType)) {
 				if (activeAccordion == null) {
 					activeAccordion = new Div();
 					activeAccordion.setSclass("adtab-accordion");
 					root.appendChild(activeAccordion);
-					activeAccordionTracker = new SectionTracker(activeAccordion, null, null);
-					sectionTrackers.add(activeAccordionTracker);
+					activeAccordionTracker = new SectionTracker(activeAccordion, null, null, null);
+					visibilityTargets.add(activeAccordionTracker);
 				}
-				Groupbox gb = createCollapsibleGroupbox(bucket.groupName, bucket.collapsedByDefault, "adtab-section-accordion-item");
+				Groupbox gb = createCollapsibleGroupbox(bucket.groupName, bucket.collapsedByDefault,
+						"adtab-section-accordion-item", "rel:acc:" + bucketIndex, previousUiState);
 				activeAccordion.appendChild(gb);
-				Div grid = createGridContainer(numCols, null, null, null, false);
+				Div grid = createGridContainer(numCols, rootColumnTemplate, null, null, false);
 				gb.appendChild(grid);
 
-				SectionTracker itemTracker = new SectionTracker(gb, gb, null);
+				SectionTracker itemTracker = new SectionTracker(gb, gb, null, activeAccordionTracker);
 				populateRelationalGrid(context, grid, bucket.fields, numCols, defaultLabelPlacement, update, itemTracker);
-				sectionTrackers.add(itemTracker);
+				visibilityTargets.add(itemTracker);
 				activeAccordionTracker.childSections.add(itemTracker);
 				continue;
 			}
@@ -259,11 +377,11 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			activeAccordionTracker = null;
 
 			if (Util.isEmpty(bucket.groupName) || X_AD_FieldGroup.FIELDGROUPTYPE_DoNothing.equals(bucket.groupType)) {
-				Div grid = createGridContainer(numCols, null, null, null, false);
+				Div grid = createGridContainer(numCols, rootColumnTemplate, null, null, false);
 				root.appendChild(grid);
-				SectionTracker tracker = new SectionTracker(grid, null, null);
+				SectionTracker tracker = new SectionTracker(grid, null, null, null);
 				populateRelationalGrid(context, grid, bucket.fields, numCols, defaultLabelPlacement, update, tracker);
-				sectionTrackers.add(tracker);
+				visibilityTargets.add(tracker);
 			} else if (X_AD_FieldGroup.FIELDGROUPTYPE_Label.equals(bucket.groupType)) {
 				Div section = new Div();
 				section.setSclass("adtab-section adtab-section-label");
@@ -276,13 +394,13 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 				sep.setSclass("adtab-section-separator");
 				section.appendChild(sep);
 
-				Div grid = createGridContainer(numCols, null, null, null, false);
+				Div grid = createGridContainer(numCols, rootColumnTemplate, null, null, false);
 				section.appendChild(grid);
 				root.appendChild(section);
 
-				SectionTracker tracker = new SectionTracker(section, null, null);
+				SectionTracker tracker = new SectionTracker(section, null, null, null);
 				populateRelationalGrid(context, grid, bucket.fields, numCols, defaultLabelPlacement, update, tracker);
-				sectionTrackers.add(tracker);
+				visibilityTargets.add(tracker);
 			} else if (X_AD_FieldGroup.FIELDGROUPTYPE_Card.equals(bucket.groupType)) {
 				Div card = new Div();
 				card.setSclass("adtab-section adtab-section-card");
@@ -293,40 +411,47 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 
 				Div body = new Div();
 				body.setSclass("adtab-section-card-body");
-				Div grid = createGridContainer(numCols, null, null, null, false);
+				Div grid = createGridContainer(numCols, rootColumnTemplate, null, null, false);
 				body.appendChild(grid);
 				card.appendChild(body);
 				root.appendChild(card);
 
-				SectionTracker tracker = new SectionTracker(card, null, null);
+				SectionTracker tracker = new SectionTracker(card, null, null, null);
 				populateRelationalGrid(context, grid, bucket.fields, numCols, defaultLabelPlacement, update, tracker);
-				sectionTrackers.add(tracker);
+				visibilityTargets.add(tracker);
 			} else {
 				// Collapse (default)
-				Groupbox gb = createCollapsibleGroupbox(bucket.groupName, bucket.collapsedByDefault, "adtab-section-collapsible");
-				Div grid = createGridContainer(numCols, null, null, null, false);
+				Groupbox gb = createCollapsibleGroupbox(bucket.groupName, bucket.collapsedByDefault,
+						"adtab-section-collapsible", "rel:gb:" + bucketIndex, previousUiState);
+				Div grid = createGridContainer(numCols, rootColumnTemplate, null, null, false);
 				gb.appendChild(grid);
 				root.appendChild(gb);
 
-				SectionTracker tracker = new SectionTracker(gb, gb, null);
+				SectionTracker tracker = new SectionTracker(gb, gb, null, null);
 				populateRelationalGrid(context, grid, bucket.fields, numCols, defaultLabelPlacement, update, tracker);
-				sectionTrackers.add(tracker);
+				visibilityTargets.add(tracker);
 			}
+		}
+
+		if (activeTabbox != null && restoredActiveTab != null) {
+			activeTabbox.setSelectedTab(restoredActiveTab);
 		}
 	}
 
 	private List<RelationalBucket> partitionIntoBuckets(List<GridField> fields) {
 		List<RelationalBucket> buckets = new ArrayList<>();
 		RelationalBucket current = null;
-		String currentGroupName = null;
+		String currentGroupKey = null;
 
 		for (GridField field : fields) {
 			String fg = field.getFieldGroup();
 			String fgType = field.getFieldGroupType();
+			String fgUU = field.getFieldGroupUU();
+			String groupKey = !Util.isEmpty(fgUU, true) ? fgUU.trim().toLowerCase(Locale.ROOT) : fg;
 
-			if (!Util.isEmpty(fg) && !fg.equals(currentGroupName)
+			if (!Util.isEmpty(fg) && !groupKey.equals(currentGroupKey)
 					&& !X_AD_FieldGroup.FIELDGROUPTYPE_DoNothing.equals(fgType)) {
-				currentGroupName = fg;
+				currentGroupKey = groupKey;
 				current = new RelationalBucket(fg, fgType, field.getIsCollapsedByDefault());
 				buckets.add(current);
 			} else if (current == null) {
@@ -353,6 +478,7 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			LayoutUtils.addSclass("adtab-cssgrid-rowspan", grid);
 			int currentRow = 1;
 			int actualxpos = 0;
+			int[] occupiedUntilRow = new int[numCols + 1];
 			for (GridField field : fields) {
 				boolean paintLabel = shouldPaintLabel(field);
 				String placement = resolveFieldLabelPlacement(field, null, defaultLabelPlacement, paintLabel);
@@ -367,7 +493,25 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 				}
 				int colStart = Math.min(xpos, numCols);
 				int clampedSpan = Math.min(totalSpan, Math.max(1, numCols - colStart + 1));
-				actualxpos = colStart + clampedSpan - 1;
+				int colEnd = colStart + clampedSpan - 1;
+
+				int maxOccupied = 0;
+				for (int c = colStart; c <= colEnd; c++) {
+					if (occupiedUntilRow[c] > maxOccupied) {
+						maxOccupied = occupiedUntilRow[c];
+					}
+				}
+				if (maxOccupied >= currentRow) {
+					currentRow = maxOccupied + 1;
+				}
+
+				int rowEnd = currentRow + rowSpan - 1;
+				for (int c = colStart; c <= colEnd; c++) {
+					if (rowEnd > occupiedUntilRow[c]) {
+						occupiedUntilRow[c] = rowEnd;
+					}
+				}
+				actualxpos = colEnd;
 
 				Div fieldWrapper = buildFieldItem(context, field, placement, colStart, clampedSpan, currentRow, rowSpan,
 						numCols, null, update, sectionTracker, null);
@@ -388,10 +532,11 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			boolean paintLabel = shouldPaintLabel(field);
 			String placement = resolveFieldLabelPlacement(field, null, defaultLabelPlacement, paintLabel);
 			int xpos = field.getXPosition() > 0 ? field.getXPosition() : 1;
+			int colStart = Math.min(xpos, numCols);
 			int rawSpan = field.getColumnSpan() > 0 ? field.getColumnSpan() : 2;
 			int totalSpan = computeRelationalSpan(rawSpan, paintLabel, placement, numCols);
 
-			if (currentRowDiv == null || xpos <= actualxpos) {
+			if (currentRowDiv == null || colStart <= actualxpos) {
 				currentRowDiv = new Div();
 				currentRowDiv.setSclass("adtab-row");
 				grid.appendChild(currentRowDiv);
@@ -401,7 +546,6 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 				actualxpos = 0;
 			}
 
-			int colStart = Math.min(xpos, numCols);
 			int clampedSpan = Math.min(totalSpan, Math.max(1, numCols - colStart + 1));
 			actualxpos = colStart + clampedSpan - 1;
 
@@ -426,7 +570,7 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 	// =========================================================================
 
 	private void buildJsonLayout(ADTabpanelLayoutContext context, List<GridField> displayedFields,
-			TabLayoutConfig config, boolean update) {
+			TabLayoutConfig config, boolean update, RebuildUiState previousUiState) {
 		int rootCols = config.getColumns() != null && config.getColumns() > 0 ? config.getColumns() : 12;
 		String defaultLabelPlacement = resolveDefaultLabelPlacement(context, config);
 
@@ -441,18 +585,22 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		for (GridField field : displayedFields) {
 			fieldsByColumn.put(field.getColumnName().toLowerCase(Locale.ROOT), field);
 		}
+		// Pre-collect explicit field placements so fieldGroup expansion yields to explicit positions regardless of order
+		Set<String> explicitColumns = new HashSet<>();
+		collectExplicitFieldColumns(config.getItems(), explicitColumns);
 		Set<String> placedColumns = new HashSet<>();
 		List<RemainingPlaceholder> remainingPlaceholders = new ArrayList<>();
 
 		Div rootGrid = createGridContainer(rootCols, config.getColumnTemplate(), config.getGap(), config.getLabelWidth(), true);
 		root.appendChild(rootGrid);
 
-		SectionTracker rootTracker = new SectionTracker(rootGrid, null, null);
-		sectionTrackers.add(rootTracker);
+		SectionTracker rootTracker = new SectionTracker(rootGrid, null, null, null);
+		visibilityTargets.add(rootTracker);
 
-		for (TabLayoutNode item : config.getItems()) {
-			renderJsonNode(context, rootGrid, item, rootCols, defaultLabelPlacement, config.getLabelWidth(),
-					displayedFields, fieldsByColumn, placedColumns, remainingPlaceholders, update, rootTracker);
+		List<TabLayoutNode> rootItems = config.getItems();
+		for (int i = 0; i < rootItems.size(); i++) {
+			renderJsonNode(context, rootGrid, rootItems.get(i), String.valueOf(i), rootCols, defaultLabelPlacement, config.getLabelWidth(),
+					displayedFields, fieldsByColumn, explicitColumns, placedColumns, remainingPlaceholders, update, rootTracker, previousUiState);
 		}
 
 		// Collect all displayed fields not explicitly placed in the JSON tree
@@ -483,8 +631,8 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 				LayoutUtils.addSclass("adtab-unreferenced-grid", fallbackGrid);
 				setGridSpanStyle(fallbackGrid, null, rootCols, null);
 				rootGrid.appendChild(fallbackGrid);
-				SectionTracker fallbackTracker = new SectionTracker(fallbackGrid, null, null);
-				sectionTrackers.add(fallbackTracker);
+				SectionTracker fallbackTracker = new SectionTracker(fallbackGrid, null, null, rootTracker);
+				visibilityTargets.add(fallbackTracker);
 				rootTracker.childSections.add(fallbackTracker);
 
 				for (GridField field : unplacedFields) {
@@ -501,11 +649,36 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		}
 	}
 
+	/**
+	 * Recursively collect normalized (trimmed, lowercase) column names explicitly placed by
+	 * {@code field} nodes so {@code fieldGroup} expansion and designer warning scans share the
+	 * exact same reservation rules.
+	 * @param nodes layout nodes to inspect
+	 * @param out destination set of normalized column names
+	 */
+	public static void collectExplicitFieldColumns(List<TabLayoutNode> nodes, Set<String> out) {
+		if (nodes == null) {
+			return;
+		}
+		for (TabLayoutNode node : nodes) {
+			if (node == null) {
+				continue;
+			}
+			if (TabLayoutNode.TYPE_FIELD.equals(node.getType()) && !Util.isEmpty(node.getColumnName(), true)) {
+				out.add(node.getColumnName().trim().toLowerCase(Locale.ROOT));
+			}
+			if (node.getItems() != null) {
+				collectExplicitFieldColumns(node.getItems(), out);
+			}
+		}
+	}
+
 	private void renderJsonNode(ADTabpanelLayoutContext context, Component parent, TabLayoutNode node,
-			int parentCols, String inheritedLabelPlacement, String inheritedLabelWidth,
+			String nodePath, int parentCols, String inheritedLabelPlacement, String inheritedLabelWidth,
 			List<GridField> allDisplayedFields, Map<String, GridField> fieldsByColumn,
-			Set<String> placedColumns, List<RemainingPlaceholder> remainingPlaceholders,
-			boolean update, SectionTracker parentSection) {
+			Set<String> explicitColumns, Set<String> placedColumns,
+			List<RemainingPlaceholder> remainingPlaceholders,
+			boolean update, SectionTracker parentSection, RebuildUiState previousUiState) {
 		if (node == null || Util.isEmpty(node.getType())) {
 			return;
 		}
@@ -523,44 +696,57 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 				applyNodeClassesAndSpan(grid, node, parentCols);
 				parent.appendChild(grid);
 
-				SectionTracker tracker = new SectionTracker(grid, null, node.getDisplayLogic());
-				sectionTrackers.add(tracker);
+				SectionTracker tracker = new SectionTracker(grid, null, node.getDisplayLogic(), parentSection);
+				registerDisplayLogicDependencies(node.getDisplayLogic());
+				visibilityTargets.add(tracker);
 				parentSection.childSections.add(tracker);
 
 				if (node.getItems() != null) {
-					for (TabLayoutNode child : node.getItems()) {
-						renderJsonNode(context, grid, child, nodeCols, effectiveLabelPlacement, effectiveLabelWidth,
-								allDisplayedFields, fieldsByColumn, placedColumns, remainingPlaceholders, update, tracker);
+					for (int i = 0; i < node.getItems().size(); i++) {
+						renderJsonNode(context, grid, node.getItems().get(i), nodePath + "." + i, nodeCols, effectiveLabelPlacement, effectiveLabelWidth,
+								allDisplayedFields, fieldsByColumn, explicitColumns, placedColumns, remainingPlaceholders, update, tracker, previousUiState);
 					}
 				}
 				break;
 			}
 			case TabLayoutNode.TYPE_SECTION: {
 				String variant = Util.isEmpty(node.getVariant()) ? TabLayoutNode.VARIANT_PLAIN : node.getVariant();
-				renderJsonSection(context, parent, node, variant, translatedTitle, parentCols, nodeCols,
+				renderJsonSection(context, parent, node, nodePath, variant, translatedTitle, parentCols, nodeCols,
 						effectiveLabelPlacement, effectiveLabelWidth, allDisplayedFields, fieldsByColumn,
-						placedColumns, remainingPlaceholders, update, parentSection);
+						explicitColumns, placedColumns, remainingPlaceholders, update, parentSection, previousUiState);
 				break;
 			}
 			case TabLayoutNode.TYPE_TABS: {
-				Tabbox tb = createInFlowTabbox(context);
+				String tbKey = "json:tabbox:" + nodePath;
+				Tabbox tb = createInFlowTabbox(context, tbKey);
 				applyNodeClassesAndSpan(tb, node, parentCols);
 				parent.appendChild(tb);
 
 				TabboxTracker tbTracker = new TabboxTracker(tb);
 				tbTracker.displayLogic = node.getDisplayLogic();
-				tabboxTrackers.add(tbTracker);
+				registerDisplayLogicDependencies(node.getDisplayLogic());
+				visibilityTargets.add(tbTracker);
+				parentSection.childTabboxes.add(tbTracker);
 
+				Tab restoredTab = null;
 				if (node.getItems() != null) {
-					for (TabLayoutNode child : node.getItems()) {
+					for (int i = 0; i < node.getItems().size(); i++) {
+						TabLayoutNode child = node.getItems().get(i);
 						if (child == null || !TabLayoutNode.TYPE_TAB.equals(child.getType()))
 							continue;
+						String childPath = nodePath + "." + i;
 						String tabTitle = translateTitle(child.getTitle());
 						Tab tab = new Tab(tabTitle != null ? tabTitle : "");
+						String tabKey = "json:tab:" + childPath;
+						tab.setAttribute(ATTR_LAYOUT_STATE_KEY, tabKey);
 						tb.getTabs().appendChild(tab);
 						Tabpanel tp = new Tabpanel();
 						tp.setSclass("adtab-fieldgroup-tabpanel");
 						tb.getTabpanels().appendChild(tp);
+
+						if (previousUiState != null && tabKey.equals(previousUiState.selectedTabs.get(tbKey))) {
+							restoredTab = tab;
+						}
 
 						int tabCols = child.getColumns() != null && child.getColumns() > 0 ? child.getColumns() : nodeCols;
 						String tabLabelPlacement = !Util.isEmpty(child.getLabelPlacement())
@@ -571,42 +757,48 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 						Div tabGrid = createGridContainer(tabCols, child.getColumnTemplate(), child.getGap(), tabLabelWidth, true);
 						tp.appendChild(tabGrid);
 
-						SectionTracker tabSection = new SectionTracker(tp, null, child.getDisplayLogic());
-						sectionTrackers.add(tabSection);
+						SectionTracker tabSection = new SectionTracker(tabGrid, null, child.getDisplayLogic(), parentSection);
+						registerDisplayLogicDependencies(child.getDisplayLogic());
+						visibilityTargets.add(tabSection);
 						tbTracker.tabs.add(new TabTracker(tab, tabSection));
 
 						if (child.getItems() != null) {
-							for (TabLayoutNode tabChild : child.getItems()) {
-								renderJsonNode(context, tabGrid, tabChild, tabCols, tabLabelPlacement, tabLabelWidth,
-										allDisplayedFields, fieldsByColumn, placedColumns, remainingPlaceholders, update, tabSection);
+							for (int j = 0; j < child.getItems().size(); j++) {
+								renderJsonNode(context, tabGrid, child.getItems().get(j), childPath + "." + j, tabCols, tabLabelPlacement, tabLabelWidth,
+										allDisplayedFields, fieldsByColumn, explicitColumns, placedColumns, remainingPlaceholders, update, tabSection, previousUiState);
 							}
 						}
 					}
 				}
+				if (restoredTab != null) {
+					tb.setSelectedTab(restoredTab);
+				}
 				break;
 			}
 			case TabLayoutNode.TYPE_FIELD: {
-				if (Util.isEmpty(node.getColumnName()))
+				if (Util.isEmpty(node.getColumnName(), true))
 					return;
-				String key = node.getColumnName().toLowerCase(Locale.ROOT);
+				String key = node.getColumnName().trim().toLowerCase(Locale.ROOT);
 				GridField field = fieldsByColumn.get(key);
-				if (field == null)
+				if (field == null || !placedColumns.add(key))
 					return;
-				placedColumns.add(key);
 
 				boolean paintLabel = shouldPaintLabel(field);
 				String placement = resolveFieldLabelPlacement(field, node.getLabelPlacement(), effectiveLabelPlacement, paintLabel);
+				Integer rawColStart = node.getColStart();
+				Integer colStart = (rawColStart != null && rawColStart > 0) ? Math.min(rawColStart, parentCols) : null;
+				int maxSpan = colStart != null ? Math.max(1, parentCols - colStart + 1) : parentCols;
 				int span = node.getColSpan() != null && node.getColSpan() > 0
-						? Math.min(node.getColSpan(), parentCols)
-						: Math.min(Math.max(1, field.getColumnSpan() > 0 ? field.getColumnSpan() : 2), parentCols);
+						? Math.min(node.getColSpan(), maxSpan)
+						: Math.min(Math.max(1, field.getColumnSpan() > 0 ? field.getColumnSpan() : 2), maxSpan);
 				int rowSpan = node.getRowSpan() != null && node.getRowSpan() > 0
 						? node.getRowSpan()
 						: field.getRowSpan();
 
-				Div fw = buildFieldItem(context, field, placement, node.getColStart(), span, null, rowSpan,
+				Div fw = buildFieldItem(context, field, placement, colStart, span, null, rowSpan,
 						parentCols, node.getSclass(), update, parentSection, null);
 				if (fw != null) {
-					if (!Util.isEmpty(node.getLabelWidth()) && TabLayoutValidator.isSafeCssLength(node.getLabelWidth())) {
+					if (!Util.isEmpty(node.getLabelWidth()) && TabLayoutValidator.isSafeSingleCssLength(node.getLabelWidth())) {
 						appendInlineStyle(fw, "--adtab-label-width: " + node.getLabelWidth().trim() + ";");
 					}
 					parent.appendChild(fw);
@@ -615,12 +807,13 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			}
 			case TabLayoutNode.TYPE_FIELD_GROUP: {
 				List<GridField> matched = findFieldsForGroup(allDisplayedFields, node.getFieldGroupUU(),
-						node.getFieldGroup(), placedColumns);
+						node.getFieldGroup(), placedColumns, explicitColumns);
 				if (matched.isEmpty())
 					return;
 
 				for (GridField field : matched) {
-					placedColumns.add(field.getColumnName().toLowerCase(Locale.ROOT));
+					if (!placedColumns.add(field.getColumnName().toLowerCase(Locale.ROOT)))
+						continue;
 					boolean paintLabel = shouldPaintLabel(field);
 					String placement = resolveFieldLabelPlacement(field, node.getLabelPlacement(), effectiveLabelPlacement, paintLabel);
 					int rawSpan = field.getColumnSpan() > 0 ? field.getColumnSpan() : 2;
@@ -628,6 +821,9 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 					Div fw = buildFieldItem(context, field, placement, null, span, null, field.getRowSpan(),
 							parentCols, null, update, parentSection, null);
 					if (fw != null) {
+						if (!Util.isEmpty(node.getLabelWidth()) && TabLayoutValidator.isSafeSingleCssLength(node.getLabelWidth())) {
+							appendInlineStyle(fw, "--adtab-label-width: " + node.getLabelWidth().trim() + ";");
+						}
 						parent.appendChild(fw);
 					}
 				}
@@ -657,8 +853,10 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 				applyNodeClassesAndSpan(container, node, parentCols);
 				parent.appendChild(container);
 
-				SectionTracker remTracker = new SectionTracker(container, null, node.getDisplayLogic());
-				sectionTrackers.add(remTracker);
+				SectionTracker remTracker = new SectionTracker(container, null, node.getDisplayLogic(), parentSection);
+				remTracker.hideWhenEmpty = true;
+				registerDisplayLogicDependencies(node.getDisplayLogic());
+				visibilityTargets.add(remTracker);
 				parentSection.childSections.add(remTracker);
 				remainingPlaceholders.add(new RemainingPlaceholder(remGrid, nodeCols, effectiveLabelPlacement, remTracker));
 				break;
@@ -684,11 +882,12 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 	}
 
 	private void renderJsonSection(ADTabpanelLayoutContext context, Component parent, TabLayoutNode node,
-			String variant, String translatedTitle, int parentCols, int nodeCols,
+			String nodePath, String variant, String translatedTitle, int parentCols, int nodeCols,
 			String effectiveLabelPlacement, String effectiveLabelWidth,
 			List<GridField> allDisplayedFields, Map<String, GridField> fieldsByColumn,
-			Set<String> placedColumns, List<RemainingPlaceholder> remainingPlaceholders,
-			boolean update, SectionTracker parentSection) {
+			Set<String> explicitColumns, Set<String> placedColumns,
+			List<RemainingPlaceholder> remainingPlaceholders,
+			boolean update, SectionTracker parentSection, RebuildUiState previousUiState) {
 
 		if (TabLayoutNode.VARIANT_ACCORDION.equals(variant)) {
 			Div accordion = new Div();
@@ -696,20 +895,40 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			applyNodeClassesAndSpan(accordion, node, parentCols);
 			parent.appendChild(accordion);
 
-			SectionTracker accTracker = new SectionTracker(accordion, null, node.getDisplayLogic());
-			sectionTrackers.add(accTracker);
+			if (!Util.isEmpty(translatedTitle)) {
+				Div header = new Div();
+				header.setSclass("adtab-section-label-header");
+				header.appendChild(new Label(translatedTitle));
+				accordion.appendChild(header);
+			}
+
+			SectionTracker accTracker = new SectionTracker(accordion, null, node.getDisplayLogic(), parentSection);
+			registerDisplayLogicDependencies(node.getDisplayLogic());
+			visibilityTargets.add(accTracker);
 			parentSection.childSections.add(accTracker);
 
 			List<Groupbox> siblingPanels = new ArrayList<>();
 			boolean exclusive = Boolean.TRUE.equals(node.getExclusive());
+			boolean hasOpenPanel = false;
 
 			if (node.getItems() != null) {
-				for (TabLayoutNode child : node.getItems()) {
+				for (int i = 0; i < node.getItems().size(); i++) {
+					TabLayoutNode child = node.getItems().get(i);
 					if (child == null)
 						continue;
+					String childPath = nodePath + "." + i;
+					String childKey = "json:acc:" + childPath;
 					String childTitle = translateTitle(child.getTitle());
-					boolean collapsed = Boolean.TRUE.equals(child.getCollapsed());
-					Groupbox gb = createCollapsibleGroupbox(childTitle, collapsed, "adtab-section-accordion-item");
+					Boolean savedOpen = previousUiState != null ? previousUiState.groupboxOpenStates.get(childKey) : null;
+					boolean collapsed = savedOpen != null ? !savedOpen.booleanValue() : Boolean.TRUE.equals(child.getCollapsed());
+					if (exclusive && !collapsed) {
+						if (hasOpenPanel) {
+							collapsed = true;
+						} else {
+							hasOpenPanel = true;
+						}
+					}
+					Groupbox gb = createCollapsibleGroupbox(childTitle, collapsed, "adtab-section-accordion-item", childKey, null);
 					accordion.appendChild(gb);
 					siblingPanels.add(gb);
 
@@ -720,14 +939,15 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 					Div grid = createGridContainer(childCols, child.getColumnTemplate(), child.getGap(), childLW, true);
 					gb.appendChild(grid);
 
-					SectionTracker childTracker = new SectionTracker(gb, gb, child.getDisplayLogic());
-					sectionTrackers.add(childTracker);
+					SectionTracker childTracker = new SectionTracker(gb, gb, child.getDisplayLogic(), accTracker);
+					registerDisplayLogicDependencies(child.getDisplayLogic());
+					visibilityTargets.add(childTracker);
 					accTracker.childSections.add(childTracker);
 
 					if (child.getItems() != null) {
-						for (TabLayoutNode grandChild : child.getItems()) {
-							renderJsonNode(context, grid, grandChild, childCols, childLP, childLW,
-									allDisplayedFields, fieldsByColumn, placedColumns, remainingPlaceholders, update, childTracker);
+						for (int j = 0; j < child.getItems().size(); j++) {
+							renderJsonNode(context, grid, child.getItems().get(j), childPath + "." + j, childCols, childLP, childLW,
+									allDisplayedFields, fieldsByColumn, explicitColumns, placedColumns, remainingPlaceholders, update, childTracker, previousUiState);
 						}
 					}
 				}
@@ -735,13 +955,10 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 
 			if (exclusive && siblingPanels.size() > 1) {
 				for (Groupbox gb : siblingPanels) {
+					exclusiveAccordionSiblings.put(gb, siblingPanels);
 					gb.addEventListener(Events.ON_OPEN, evt -> {
 						if (evt instanceof OpenEvent oe && oe.isOpen()) {
-							for (Groupbox other : siblingPanels) {
-								if (other != gb && other.isOpen()) {
-									other.setOpen(false);
-								}
-							}
+							enforceAccordionExclusivity(gb, siblingPanels);
 						}
 					});
 				}
@@ -751,21 +968,23 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 
 		if (TabLayoutNode.VARIANT_COLLAPSIBLE.equals(variant)) {
 			boolean collapsed = Boolean.TRUE.equals(node.getCollapsed());
-			Groupbox gb = createCollapsibleGroupbox(translatedTitle, collapsed, "adtab-section-collapsible");
+			Groupbox gb = createCollapsibleGroupbox(translatedTitle, collapsed,
+					"adtab-section-collapsible", "json:gb:" + nodePath, previousUiState);
 			applyNodeClassesAndSpan(gb, node, parentCols);
 			parent.appendChild(gb);
 
 			Div grid = createGridContainer(nodeCols, node.getColumnTemplate(), node.getGap(), effectiveLabelWidth, true);
 			gb.appendChild(grid);
 
-			SectionTracker tracker = new SectionTracker(gb, gb, node.getDisplayLogic());
-			sectionTrackers.add(tracker);
+			SectionTracker tracker = new SectionTracker(gb, gb, node.getDisplayLogic(), parentSection);
+			registerDisplayLogicDependencies(node.getDisplayLogic());
+			visibilityTargets.add(tracker);
 			parentSection.childSections.add(tracker);
 
 			if (node.getItems() != null) {
-				for (TabLayoutNode child : node.getItems()) {
-					renderJsonNode(context, grid, child, nodeCols, effectiveLabelPlacement, effectiveLabelWidth,
-							allDisplayedFields, fieldsByColumn, placedColumns, remainingPlaceholders, update, tracker);
+				for (int i = 0; i < node.getItems().size(); i++) {
+					renderJsonNode(context, grid, node.getItems().get(i), nodePath + "." + i, nodeCols, effectiveLabelPlacement, effectiveLabelWidth,
+							allDisplayedFields, fieldsByColumn, explicitColumns, placedColumns, remainingPlaceholders, update, tracker, previousUiState);
 				}
 			}
 			return;
@@ -788,14 +1007,15 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			card.appendChild(body);
 			parent.appendChild(card);
 
-			SectionTracker tracker = new SectionTracker(card, null, node.getDisplayLogic());
-			sectionTrackers.add(tracker);
+			SectionTracker tracker = new SectionTracker(card, null, node.getDisplayLogic(), parentSection);
+			registerDisplayLogicDependencies(node.getDisplayLogic());
+			visibilityTargets.add(tracker);
 			parentSection.childSections.add(tracker);
 
 			if (node.getItems() != null) {
-				for (TabLayoutNode child : node.getItems()) {
-					renderJsonNode(context, grid, child, nodeCols, effectiveLabelPlacement, effectiveLabelWidth,
-							allDisplayedFields, fieldsByColumn, placedColumns, remainingPlaceholders, update, tracker);
+				for (int i = 0; i < node.getItems().size(); i++) {
+					renderJsonNode(context, grid, node.getItems().get(i), nodePath + "." + i, nodeCols, effectiveLabelPlacement, effectiveLabelWidth,
+							allDisplayedFields, fieldsByColumn, explicitColumns, placedColumns, remainingPlaceholders, update, tracker, previousUiState);
 				}
 			}
 			return;
@@ -823,31 +1043,48 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		section.appendChild(grid);
 		parent.appendChild(section);
 
-		SectionTracker tracker = new SectionTracker(section, null, node.getDisplayLogic());
-		sectionTrackers.add(tracker);
+		SectionTracker tracker = new SectionTracker(section, null, node.getDisplayLogic(), parentSection);
+		registerDisplayLogicDependencies(node.getDisplayLogic());
+		visibilityTargets.add(tracker);
 		parentSection.childSections.add(tracker);
 
 		if (node.getItems() != null) {
-			for (TabLayoutNode child : node.getItems()) {
-				renderJsonNode(context, grid, child, nodeCols, effectiveLabelPlacement, effectiveLabelWidth,
-						allDisplayedFields, fieldsByColumn, placedColumns, remainingPlaceholders, update, tracker);
+			for (int i = 0; i < node.getItems().size(); i++) {
+				renderJsonNode(context, grid, node.getItems().get(i), nodePath + "." + i, nodeCols, effectiveLabelPlacement, effectiveLabelWidth,
+						allDisplayedFields, fieldsByColumn, explicitColumns, placedColumns, remainingPlaceholders, update, tracker, previousUiState);
 			}
 		}
 	}
 
+	/**
+	 * Match a {@link GridField} against a JSON {@code fieldGroup} node's UUID or name selector.
+	 * When {@code fieldGroupUU} is provided, UUID matching takes precedence over caption matching.
+	 * @param fieldGroupUU optional AD_FieldGroup_UU selector
+	 * @param fieldGroupName optional AD_FieldGroup display name selector
+	 * @param field candidate GridField
+	 * @return true if the field belongs to the targeted group
+	 */
+	public static boolean matchesFieldGroup(String fieldGroupUU, String fieldGroupName, GridField field) {
+		if (field == null) {
+			return false;
+		}
+		if (!Util.isEmpty(fieldGroupUU, true)) {
+			return fieldGroupUU.trim().equalsIgnoreCase(field.getFieldGroupUU());
+		}
+		if (!Util.isEmpty(fieldGroupName, true)) {
+			return fieldGroupName.trim().equalsIgnoreCase(field.getFieldGroup());
+		}
+		return false;
+	}
+
 	private List<GridField> findFieldsForGroup(List<GridField> allFields, String fieldGroupUU,
-			String fieldGroupName, Set<String> placedColumns) {
+			String fieldGroupName, Set<String> placedColumns, Set<String> explicitColumns) {
 		List<GridField> matched = new ArrayList<>();
 		for (GridField field : allFields) {
-			if (placedColumns.contains(field.getColumnName().toLowerCase(Locale.ROOT)))
+			String key = field.getColumnName().toLowerCase(Locale.ROOT);
+			if (placedColumns.contains(key) || (explicitColumns != null && explicitColumns.contains(key)))
 				continue;
-			boolean match = false;
-			if (!Util.isEmpty(fieldGroupUU) && fieldGroupUU.equals(field.getFieldGroupUU())) {
-				match = true;
-			} else if (!Util.isEmpty(fieldGroupName) && fieldGroupName.equalsIgnoreCase(field.getFieldGroup())) {
-				match = true;
-			}
-			if (match) {
+			if (matchesFieldGroup(fieldGroupUU, fieldGroupName, field)) {
 				matched.add(field);
 			}
 		}
@@ -863,7 +1100,11 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			String extraSclass, boolean update, SectionTracker sectionTracker, RowTracker rowTracker) {
 
 		Div wrapper = new Div();
+		boolean hasLabel = !field.isHeading() && shouldPaintLabel(field);
 		StringBuilder sclass = new StringBuilder("adtab-field");
+		if (hasLabel) {
+			sclass.append(" adtab-has-label");
+		}
 		if (TabLayoutConfig.LABEL_ABOVE.equals(labelPlacement)) {
 			sclass.append(" label-above");
 		} else if (TabLayoutConfig.LABEL_NONE.equals(labelPlacement)) {
@@ -871,7 +1112,9 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		} else {
 			sclass.append(" label-left");
 		}
-		if (colSpan >= Math.max(1, containerCols - 1)) {
+		int safeColSpan = Math.max(1, colSpan);
+		sclass.append(" adtab-span-").append(safeColSpan);
+		if (safeColSpan >= Math.max(1, containerCols - 1)) {
 			sclass.append(" adtab-field-full");
 		}
 		if (field.getNumLines() > 1 || rowSpan > 1) {
@@ -883,21 +1126,24 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		wrapper.setSclass(sclass.toString());
 
 		StringBuilder style = new StringBuilder();
-		if (colStart != null && colStart > 0) {
-			style.append("--adtab-col-start: ").append(colStart).append(";");
-		}
+		style.append("--adtab-col-start: ").append(colStart != null && colStart > 0 ? colStart : "auto").append(";");
 		style.append("--adtab-col-span: ").append(Math.max(1, colSpan)).append(";");
-		if (rowStart != null && rowStart > 0) {
-			style.append("--adtab-row-start: ").append(rowStart).append(";");
-		}
-		if (rowSpan > 1) {
-			style.append("--adtab-row-span: ").append(rowSpan).append(";");
-		}
+		style.append("--adtab-row-start: ").append(rowStart != null && rowStart > 0 ? rowStart : "auto").append(";");
+		style.append("--adtab-row-span: ").append(rowSpan > 1 ? rowSpan : 1).append(";");
 		wrapper.setStyle(style.toString());
 
 		if (field.isHeading()) {
 			LayoutUtils.addSclass("adtab-field-heading", wrapper);
 			wrapper.appendChild(context.createHeadingComponent(field));
+			HeadingBinding hb = new HeadingBinding(wrapper, field);
+			headingBindings.add(hb);
+			registerDisplayLogicDependencies(field.getDisplayLogic());
+			if (rowTracker != null) {
+				rowTracker.headings.add(hb);
+			}
+			if (sectionTracker != null) {
+				sectionTracker.headings.add(hb);
+			}
 			return wrapper;
 		}
 
@@ -910,7 +1156,7 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			LayoutUtils.addSclass("adtab-field-multiline", wrapper);
 		}
 
-		if (!TabLayoutConfig.LABEL_NONE.equals(labelPlacement)) {
+		if (hasLabel) {
 			Div labelDiv = new Div();
 			labelDiv.setSclass("form-label adtab-field-label");
 			Label label = editor.getLabel();
@@ -926,7 +1172,8 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		editorDiv.appendChild(editor.getComponent());
 		wrapper.appendChild(editorDiv);
 
-		FieldBinding binding = new FieldBinding(wrapper, editor, sectionTracker != null ? sectionTracker.groupbox : null);
+		List<Groupbox> ownerGroupboxes = collectEnclosingGroupboxes(sectionTracker);
+		FieldBinding binding = new FieldBinding(wrapper, editor, sectionTracker, ownerGroupboxes);
 		fieldBindings.add(binding);
 		if (rowTracker != null) {
 			rowTracker.fields.add(binding);
@@ -937,18 +1184,37 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		return wrapper;
 	}
 
+	private List<Groupbox> collectEnclosingGroupboxes(SectionTracker sectionTracker) {
+		if (sectionTracker == null) {
+			return Collections.emptyList();
+		}
+		List<Groupbox> result = null;
+		for (SectionTracker cur = sectionTracker; cur != null; cur = cur.parent) {
+			if (cur.groupbox != null) {
+				if (result == null) {
+					result = new ArrayList<>(2);
+				}
+				result.add(cur.groupbox);
+			}
+		}
+		return result != null ? result : Collections.emptyList();
+	}
+
 	private Div createGridContainer(int cols, String columnTemplate, String gap, String labelWidth, boolean flowMode) {
 		Div grid = new Div();
-		grid.setSclass(flowMode ? "adtab-cssgrid adtab-cssgrid-flow" : "adtab-cssgrid");
+		int safeCols = Math.max(1, Math.min(cols, TabLayoutValidator.MAX_COLUMNS));
+		grid.setSclass((flowMode ? "adtab-cssgrid adtab-cssgrid-flow" : "adtab-cssgrid") + " adtab-cols-" + safeCols);
 		StringBuilder style = new StringBuilder();
-		style.append("--adtab-cols: ").append(Math.max(1, cols)).append(";");
+		style.append("--adtab-cols: ").append(safeCols).append(";");
 		if (!Util.isEmpty(columnTemplate) && TabLayoutValidator.isSafeColumnTemplate(columnTemplate)) {
 			style.append("--adtab-col-template: ").append(columnTemplate.trim()).append(";");
+		} else {
+			style.append("--adtab-col-template: initial;");
 		}
 		if (!Util.isEmpty(gap) && TabLayoutValidator.isSafeCssLength(gap)) {
 			appendGapCssVars(style, gap);
 		}
-		if (!Util.isEmpty(labelWidth) && TabLayoutValidator.isSafeCssLength(labelWidth)) {
+		if (!Util.isEmpty(labelWidth) && TabLayoutValidator.isSafeSingleCssLength(labelWidth)) {
 			style.append("--adtab-label-width: ").append(labelWidth.trim()).append(";");
 		}
 		grid.setStyle(style.toString());
@@ -957,19 +1223,29 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 
 	private void appendGapCssVars(StringBuilder style, String gap) {
 		String trimmed = gap.trim();
-		String[] parts = trimmed.split("\\s+");
-		if (parts.length == 2) {
-			style.append("--adtab-row-gap: ").append(parts[0]).append(";--adtab-col-gap: ").append(parts[1]).append(";");
-		} else {
-			style.append("--adtab-row-gap: ").append(trimmed).append(";--adtab-col-gap: ").append(trimmed).append(";");
+		if (trimmed.indexOf('(') < 0) {
+			String[] parts = trimmed.split("\\s+");
+			if (parts.length == 2) {
+				style.append("--adtab-row-gap: ").append(parts[0]).append(";--adtab-col-gap: ").append(parts[1]).append(";");
+				return;
+			}
 		}
+		style.append("--adtab-row-gap: ").append(trimmed).append(";--adtab-col-gap: ").append(trimmed).append(";");
 	}
 
-	private Groupbox createCollapsibleGroupbox(String title, boolean collapsed, String extraSclass) {
+	private Groupbox createCollapsibleGroupbox(String title, boolean collapsed, String extraSclass,
+			String stateKey, RebuildUiState previousUiState) {
 		Groupbox gb = new Groupbox();
 		gb.setMold("default");
 		gb.setClosable(true);
-		gb.setOpen(!collapsed);
+		boolean open = !collapsed;
+		if (stateKey != null) {
+			gb.setAttribute(ATTR_LAYOUT_STATE_KEY, stateKey);
+			if (previousUiState != null && previousUiState.groupboxOpenStates.containsKey(stateKey)) {
+				open = previousUiState.groupboxOpenStates.get(stateKey);
+			}
+		}
+		gb.setOpen(open);
 		gb.setSclass("adtab-section " + extraSclass);
 		Caption caption = new Caption(title != null ? title : "");
 		caption.setSclass("adtab-collapsible-caption");
@@ -978,9 +1254,12 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		return gb;
 	}
 
-	private Tabbox createInFlowTabbox(ADTabpanelLayoutContext context) {
+	private Tabbox createInFlowTabbox(ADTabpanelLayoutContext context, String stateKey) {
 		Tabbox tb = new Tabbox();
 		tb.setSclass("adtab-fieldgroup-tabbox");
+		if (stateKey != null) {
+			tb.setAttribute(ATTR_LAYOUT_STATE_KEY, stateKey);
+		}
 		if (context.isMobile()) {
 			tb.setMold("accordion");
 		}
@@ -1002,19 +1281,144 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			if (!Util.isEmpty(config.getGap()) && TabLayoutValidator.isSafeCssLength(config.getGap())) {
 				appendGapCssVars(style, config.getGap());
 			}
-			if (!Util.isEmpty(config.getLabelWidth()) && TabLayoutValidator.isSafeCssLength(config.getLabelWidth())) {
+			if (!Util.isEmpty(config.getLabelWidth()) && TabLayoutValidator.isSafeSingleCssLength(config.getLabelWidth())) {
 				style.append("--adtab-label-width: ").append(config.getLabelWidth().trim()).append(";");
 			}
 		}
 		root.setStyle(style.toString());
+
+		if (config != null && config.getBreakpoints() != null && !config.getBreakpoints().isEmpty()) {
+			int maxGridCols = Math.max(numCols, findMaxNestedGridColumns(config.getItems()));
+			applyCustomBreakpoints(maxGridCols, config.getBreakpoints());
+		}
+	}
+
+	private int findMaxNestedGridColumns(List<TabLayoutNode> nodes) {
+		int max = 0;
+		if (nodes == null) {
+			return max;
+		}
+		for (TabLayoutNode node : nodes) {
+			if (node == null) {
+				continue;
+			}
+			if (node.getColumns() != null && node.getColumns() > max) {
+				max = Math.min(node.getColumns(), TabLayoutValidator.MAX_COLUMNS);
+			}
+			int childMax = findMaxNestedGridColumns(node.getItems());
+			if (childMax > max) {
+				max = childMax;
+			}
+		}
+		return max;
+	}
+
+	private void applyCustomBreakpoints(int maxGridCols, Map<String, TabLayoutBreakpoint> breakpoints) {
+		List<Map.Entry<String, TabLayoutBreakpoint>> valid = new ArrayList<>();
+		for (Map.Entry<String, TabLayoutBreakpoint> entry : breakpoints.entrySet()) {
+			TabLayoutBreakpoint bp = entry.getValue();
+			if (bp == null || bp.getMaxWidth() == null)
+				continue;
+			int mw = bp.getMaxWidth();
+			if (mw < 100 || mw > 10000)
+				continue;
+			valid.add(entry);
+		}
+		if (valid.isEmpty()) {
+			return;
+		}
+		// Sort largest maxWidth first so narrower breakpoints override wider ones in cascade order,
+		// with key tie-breaker so equal-width breakpoints are deterministic regardless of map/JSONB order.
+		valid.sort(Comparator.<Map.Entry<String, TabLayoutBreakpoint>>comparingInt(e -> e.getValue().getMaxWidth()).reversed()
+				.thenComparing(Map.Entry::getKey, Comparator.nullsLast(Comparator.naturalOrder())));
+
+		String scopeClass = "adtab-bp-" + BREAKPOINT_SCOPE_SEQ.incrementAndGet();
+		LayoutUtils.addSclass("adtab-custom-breakpoints " + scopeClass, root);
+		String prefix = ".adwindow-form-cssgrid." + scopeClass;
+
+		StringBuilder css = new StringBuilder();
+		for (Map.Entry<String, TabLayoutBreakpoint> entry : valid) {
+			TabLayoutBreakpoint bp = entry.getValue();
+			int mw = bp.getMaxWidth();
+			css.append("@container adtab-cssgrid-form (inline-size <= ").append(mw).append("px) {\n");
+			Integer cols = bp.getColumns();
+			if (cols != null && cols >= TabLayoutValidator.MIN_COLUMNS && cols <= TabLayoutValidator.MAX_COLUMNS) {
+				if (cols == 1) {
+					css.append(prefix).append(" .adtab-row { display: contents; }\n");
+					css.append(prefix).append(" .adtab-cssgrid { grid-template-columns: 1fr; }\n");
+					css.append(prefix).append(" .adtab-field { grid-column: 1 / -1; grid-row: auto; }\n");
+					css.append(prefix).append(" .adtab-spacer, ")
+					   .append(prefix).append(" .adtab-divider { grid-column: 1 / -1 !important; grid-row: auto !important; }\n");
+					css.append(prefix).append(" .adtab-cssgrid > .adtab-cssgrid, ")
+					   .append(prefix).append(" .adtab-cssgrid > .adtab-section, ")
+					   .append(prefix).append(" .adtab-cssgrid > .adtab-fieldgroup-tabbox { grid-column: 1 / -1 !important; grid-row: auto !important; }\n");
+				} else if (cols < maxGridCols) {
+					String widerGrids = buildWiderGridWhereSelector(cols);
+					css.append(prefix).append(" ").append(widerGrids).append(" > .adtab-row { display: contents; }\n");
+					css.append(prefix).append(" .adtab-cssgrid").append(widerGrids)
+					   .append(" { grid-template-columns: repeat(").append(cols).append(", minmax(0, 1fr)); }\n");
+					css.append(prefix).append(" ").append(widerGrids)
+					   .append(" > :where(.adtab-spacer, .adtab-divider, .adtab-cssgrid, .adtab-section, .adtab-fieldgroup-tabbox) { grid-column: 1 / -1 !important; grid-row: auto !important; }\n");
+					if (cols <= 3) {
+						css.append(prefix).append(" ").append(widerGrids).append(" > .adtab-field, ")
+						   .append(prefix).append(" ").append(widerGrids).append(" > :where(.adtab-row) > .adtab-field { grid-column: auto / span 1; grid-row: auto; }\n");
+						css.append(prefix).append(" ").append(widerGrids).append(" > .adtab-field:where(.adtab-field-full), ")
+						   .append(prefix).append(" ").append(widerGrids).append(" > :where(.adtab-row) > .adtab-field:where(.adtab-field-full) { grid-column: 1 / -1; }\n");
+					} else {
+						css.append(prefix).append(" ").append(widerGrids).append(" > .adtab-field, ")
+						   .append(prefix).append(" ").append(widerGrids).append(" > :where(.adtab-row) > .adtab-field { grid-column: auto / span var(--adtab-col-span, 1); grid-row: auto; }\n");
+						StringBuilder clampWhere = new StringBuilder(":where(.adtab-field-full");
+						for (int s = cols + 1; s <= TabLayoutValidator.MAX_COLUMNS; s++) {
+							clampWhere.append(", .adtab-span-").append(s);
+						}
+						clampWhere.append(")");
+						css.append(prefix).append(" ").append(widerGrids).append(" > .adtab-field").append(clampWhere).append(", ")
+						   .append(prefix).append(" ").append(widerGrids).append(" > :where(.adtab-row) > .adtab-field").append(clampWhere)
+						   .append(" { grid-column: 1 / -1; }\n");
+					}
+				}
+			}
+			String lp = bp.getLabelPlacement();
+			if (TabLayoutConfig.LABEL_ABOVE.equals(lp)) {
+				css.append(prefix).append(" .adtab-field.adtab-has-label { display: flex; flex-direction: column; align-items: stretch; gap: 0.2rem; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label .adtab-field-label { display: block; text-align: start; padding-inline-end: 0; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label .adtab-field-label > span.z-label { font-weight: 400; font-size: smaller !important; }\n");
+			} else if (TabLayoutConfig.LABEL_NONE.equals(lp)) {
+				css.append(prefix).append(" .adtab-field.adtab-has-label { display: flex; flex-direction: row; align-items: center; gap: 0; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label .adtab-field-label { display: none; }\n");
+			} else if (TabLayoutConfig.LABEL_LEFT.equals(lp)) {
+				css.append(prefix).append(" .adtab-field.adtab-has-label { display: grid; grid-template-columns: var(--adtab-label-width, 150px) minmax(0, 1fr); gap: 0.25rem 0.5rem; align-items: center; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label .adtab-field-label { display: block; text-align: end; padding-inline-end: 0.25rem; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label .adtab-field-label > span.z-label { font-weight: inherit; font-size: inherit !important; }\n");
+			}
+			css.append("}\n");
+		}
+
+		Style styleComp = new Style();
+		styleComp.setContent(css.toString());
+		root.appendChild(styleComp);
+	}
+
+	private String buildWiderGridWhereSelector(int cols) {
+		StringBuilder sb = new StringBuilder(":where(");
+		for (int c = cols + 1; c <= TabLayoutValidator.MAX_COLUMNS; c++) {
+			if (c > cols + 1) {
+				sb.append(", ");
+			}
+			sb.append(".adtab-cols-").append(c);
+		}
+		sb.append(")");
+		return sb.toString();
 	}
 
 	private void applyNodeClassesAndSpan(HtmlBasedComponent comp, TabLayoutNode node, int parentCols) {
 		if (!Util.isEmpty(node.getSclass()) && TabLayoutValidator.isSafeSclass(node.getSclass())) {
 			LayoutUtils.addSclass(node.getSclass().trim(), comp);
 		}
-		Integer colStart = node.getColStart();
-		Integer colSpan = node.getColSpan() != null ? Math.min(node.getColSpan(), parentCols) : null;
+		Integer rawColStart = node.getColStart();
+		Integer colStart = (rawColStart != null && rawColStart > 0) ? Math.min(rawColStart, parentCols) : null;
+		int maxSpan = colStart != null ? Math.max(1, parentCols - colStart + 1) : parentCols;
+		Integer colSpan = node.getColSpan() != null ? Math.min(Math.max(1, node.getColSpan()), maxSpan) : null;
 		Integer rowSpan = node.getRowSpan();
 		if (colStart != null || colSpan != null || rowSpan != null) {
 			setGridSpanStyle(comp, colStart, colSpan, rowSpan);
@@ -1023,20 +1427,13 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 
 	private void setGridSpanStyle(HtmlBasedComponent comp, Integer colStart, Integer colSpan, Integer rowSpan) {
 		StringBuilder sb = new StringBuilder();
-		if (colStart != null && colStart > 0) {
-			sb.append("--adtab-col-start: ").append(colStart).append(";");
-		}
-		if (colSpan != null && colSpan > 0) {
-			sb.append("--adtab-col-span: ").append(colSpan).append(";");
-		}
-		if (rowSpan != null && rowSpan > 1) {
-			sb.append("--adtab-row-span: ").append(rowSpan).append(";");
-		}
 		if (colStart != null || colSpan != null) {
-			sb.append("grid-column: var(--adtab-col-start, auto) / span var(--adtab-col-span, 1);");
+			String start = (colStart != null && colStart > 0) ? String.valueOf(colStart) : "auto";
+			int span = (colSpan != null && colSpan > 0) ? colSpan : 1;
+			sb.append("grid-column: ").append(start).append(" / span ").append(span).append(";");
 		}
 		if (rowSpan != null && rowSpan > 1) {
-			sb.append("grid-row: span var(--adtab-row-span, 1);");
+			sb.append("grid-row: span ").append(rowSpan).append(";");
 		}
 		appendInlineStyle(comp, sb.toString());
 	}
@@ -1089,6 +1486,33 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		return title;
 	}
 
+	private void enforceAccordionExclusivity(Groupbox opened, List<Groupbox> siblings) {
+		for (Groupbox other : siblings) {
+			if (other != opened && other.isOpen()) {
+				other.setOpen(false);
+			}
+		}
+	}
+
+	private void registerDisplayLogicDependencies(String displayLogic) {
+		if (Util.isEmpty(displayLogic, true))
+			return;
+		ArrayList<String> deps = new ArrayList<>();
+		Evaluator.parseDepends(deps, displayLogic);
+		for (String dep : deps) {
+			if (!Util.isEmpty(dep, true)) {
+				displayLogicDependencies.add(dep.trim().toLowerCase(Locale.ROOT));
+			}
+		}
+	}
+
+	@Override
+	public boolean hasDynamicDisplayDependency(String columnName) {
+		if (Util.isEmpty(columnName) || displayLogicDependencies.isEmpty())
+			return false;
+		return displayLogicDependencies.contains(columnName.trim().toLowerCase(Locale.ROOT));
+	}
+
 	// =========================================================================
 	// Dynamic Display (visibility & mandatory auto-expand)
 	// =========================================================================
@@ -1106,21 +1530,25 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			}
 		}
 
-		// 1. Sync each .adtab-field wrapper to its WEditor visibility & expand groupbox if mandatory unfilled
+		// 1. Sync each .adtab-field wrapper to its WEditor visibility
 		for (FieldBinding fb : fieldBindings) {
 			boolean visible = fb.editor.isVisible();
 			if (fb.wrapper.isVisible() != visible) {
 				fb.wrapper.setVisible(visible);
 			}
-			if (visible && fb.ownerGroupbox != null && !fb.ownerGroupbox.isOpen() && fb.editor.isMandatoryStyle()) {
-				fb.ownerGroupbox.setOpen(true);
-				collapsed.remove(fb.ownerGroupbox);
+		}
+
+		// 1b. Sync heading fields (no WEditor) against GridField display logic
+		for (HeadingBinding hb : headingBindings) {
+			boolean visible = hb.field.isDisplayed(true);
+			if (hb.wrapper.isVisible() != visible) {
+				hb.wrapper.setVisible(visible);
 			}
 		}
 
-		// 2. Hide relational rows whose fields are all hidden
+		// 2. Hide relational rows whose fields and headings are all hidden
 		for (RowTracker rt : rowTrackers) {
-			if (rt.fields.isEmpty())
+			if (rt.fields.isEmpty() && rt.headings.isEmpty())
 				continue;
 			boolean anyVisible = false;
 			for (FieldBinding fb : rt.fields) {
@@ -1129,51 +1557,78 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 					break;
 				}
 			}
+			if (!anyVisible) {
+				for (HeadingBinding hb : rt.headings) {
+					if (hb.wrapper.isVisible()) {
+						anyVisible = true;
+						break;
+					}
+				}
+			}
 			if (rt.rowDiv.isVisible() != anyVisible) {
 				rt.rowDiv.setVisible(anyVisible);
 			}
 		}
 
-		// 3. Evaluate sections bottom-up (reverse creation order so children update before parents)
+		// 3. Evaluate sections and tabboxes bottom-up (reverse creation order so nested tabboxes & sections update before parents)
 		Evaluatee evaluatee = context.getTabpanel();
-		for (int i = sectionTrackers.size() - 1; i >= 0; i--) {
-			SectionTracker st = sectionTrackers.get(i);
-			boolean visible = evaluateSectionVisibility(st, evaluatee);
-			if (st.container.isVisible() != visible) {
-				st.container.setVisible(visible);
+		for (int i = visibilityTargets.size() - 1; i >= 0; i--) {
+			Object target = visibilityTargets.get(i);
+			if (target instanceof SectionTracker st) {
+				boolean visible = evaluateSectionVisibility(st, evaluatee);
+				st.evaluatedVisible = visible;
+				if (st.container.isVisible() != visible) {
+					st.container.setVisible(visible);
+				}
+			} else if (target instanceof TabboxTracker tbt) {
+				evaluateTabboxVisibility(tbt, evaluatee);
 			}
 		}
 
-		// 4. Evaluate in-flow tabboxes: hide empty tabs, re-select visible tab if active tab hides
-		for (TabboxTracker tbt : tabboxTrackers) {
-			boolean logicOk = Util.isEmpty(tbt.displayLogic) || evaluatee == null
-					|| Evaluator.evaluateLogic(evaluatee, tbt.displayLogic);
-			Tab firstVisibleTab = null;
-			boolean selectedBecameInvisible = false;
-			boolean anyTabVisible = false;
-
-			for (TabTracker tt : tbt.tabs) {
-				boolean tabVisible = logicOk && evaluateSectionVisibility(tt.section, evaluatee);
-				if (tt.tab.isVisible() != tabVisible) {
-					if (tt.tab.isSelected() && !tabVisible) {
-						selectedBecameInvisible = true;
-					}
-					tt.tab.setVisible(tabVisible);
-				}
-				if (tabVisible) {
-					anyTabVisible = true;
-					if (firstVisibleTab == null) {
-						firstVisibleTab = tt.tab;
-					}
-				}
+		// 4. Expand enclosing groupboxes for visible unfilled mandatory fields in eligible (visible) sections
+		Set<Groupbox> mandatoryGroupboxes = Collections.newSetFromMap(new IdentityHashMap<>());
+		for (FieldBinding fb : fieldBindings) {
+			if (!fb.wrapper.isVisible() || fb.ownerGroupboxes.isEmpty() || !fb.editor.isMandatoryStyle()) {
+				continue;
 			}
-
-			if (selectedBecameInvisible && firstVisibleTab != null) {
-				tbt.tabbox.setSelectedTab(firstVisibleTab);
+			if (!isSectionChainVisible(fb.ownerSection)) {
+				continue;
 			}
-			boolean tbVisible = logicOk && anyTabVisible;
-			if (tbt.tabbox.isVisible() != tbVisible) {
-				tbt.tabbox.setVisible(tbVisible);
+			mandatoryGroupboxes.addAll(fb.ownerGroupboxes);
+		}
+
+		Set<List<Groupbox>> exclusiveAccordionsOpened = Collections.newSetFromMap(new IdentityHashMap<>());
+		for (FieldBinding fb : fieldBindings) {
+			if (!fb.wrapper.isVisible() || fb.ownerGroupboxes.isEmpty() || !fb.editor.isMandatoryStyle()) {
+				continue;
+			}
+			if (!isSectionChainVisible(fb.ownerSection)) {
+				continue;
+			}
+			for (Groupbox gb : fb.ownerGroupboxes) {
+				List<Groupbox> siblings = exclusiveAccordionSiblings.get(gb);
+				if (siblings != null) {
+					if (exclusiveAccordionsOpened.contains(siblings)) {
+						continue;
+					}
+					Groupbox openMandatorySibling = findOpenVisibleMandatorySibling(siblings, mandatoryGroupboxes);
+					if (openMandatorySibling != null) {
+						exclusiveAccordionsOpened.add(siblings);
+						collapsed.remove(openMandatorySibling);
+						continue;
+					}
+					if (!gb.isOpen()) {
+						gb.setOpen(true);
+					}
+					enforceAccordionExclusivity(gb, siblings);
+					exclusiveAccordionsOpened.add(siblings);
+					collapsed.remove(gb);
+				} else {
+					if (!gb.isOpen()) {
+						gb.setOpen(true);
+					}
+					collapsed.remove(gb);
+				}
 			}
 		}
 
@@ -1183,16 +1638,118 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		}
 	}
 
+	@Override
+	public void revealEditor(WEditor editor) {
+		if (editor == null || editor.getComponent() == null || root == null || !editor.isVisible()) {
+			return;
+		}
+		// Pass 1: verify editor and its ancestor chain are eligible to become visible
+		Component parent = editor.getComponent().getParent();
+		while (parent != null && parent != root) {
+			if (parent instanceof Tabpanel tp) {
+				// ZK Tabpanel.isVisible() returns super.isVisible() && isSelected(), so check
+				// the linked tab's visibility instead of rejecting unselected tabs here.
+				org.zkoss.zul.Tab tab = tp.getLinkedTab();
+				if (tab == null || !tab.isVisible()) {
+					return;
+				}
+			} else if (!parent.isVisible()) {
+				return;
+			}
+			parent = parent.getParent();
+		}
+		if (parent != root || !root.isVisible()) {
+			return;
+		}
+		// Pass 2: open collapsed collapsible/accordion groupboxes and select unselected tabs
+		parent = editor.getComponent().getParent();
+		while (parent != null && parent != root) {
+			if (parent instanceof Groupbox gb) {
+				if (!gb.isOpen()) {
+					gb.setOpen(true);
+				}
+				List<Groupbox> siblings = exclusiveAccordionSiblings.get(gb);
+				if (siblings != null) {
+					enforceAccordionExclusivity(gb, siblings);
+				}
+			} else if (parent instanceof Tabpanel tp) {
+				org.zkoss.zul.Tab tab = tp.getLinkedTab();
+				if (tab != null && !tab.isSelected()) {
+					tab.setSelected(true);
+				}
+			}
+			parent = parent.getParent();
+		}
+	}
+
+	private Groupbox findOpenVisibleMandatorySibling(List<Groupbox> siblings, Set<Groupbox> mandatoryGroupboxes) {
+		for (Groupbox sibling : siblings) {
+			if (sibling.isVisible() && sibling.isOpen() && mandatoryGroupboxes.contains(sibling)) {
+				return sibling;
+			}
+		}
+		return null;
+	}
+
+	private boolean isSectionChainVisible(SectionTracker section) {
+		for (SectionTracker cur = section; cur != null; cur = cur.parent) {
+			if (!cur.evaluatedVisible) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private void evaluateTabboxVisibility(TabboxTracker tbt, Evaluatee evaluatee) {
+		boolean logicOk = Util.isEmpty(tbt.displayLogic) || evaluatee == null
+				|| Evaluator.evaluateLogic(evaluatee, tbt.displayLogic);
+		Tab firstVisibleTab = null;
+		boolean selectedTabEligible = false;
+		boolean anyTabVisible = false;
+
+		for (TabTracker tt : tbt.tabs) {
+			boolean tabVisible = logicOk && tt.section.evaluatedVisible;
+			if (!logicOk) {
+				tt.section.evaluatedVisible = false;
+			}
+			if (tt.tab.isVisible() != tabVisible) {
+				tt.tab.setVisible(tabVisible);
+			}
+			if (tabVisible) {
+				anyTabVisible = true;
+				if (firstVisibleTab == null) {
+					firstVisibleTab = tt.tab;
+				}
+				if (tt.tab.isSelected()) {
+					selectedTabEligible = true;
+				}
+			}
+		}
+
+		if (!selectedTabEligible && firstVisibleTab != null) {
+			tbt.tabbox.setSelectedTab(firstVisibleTab);
+		}
+		boolean tbVisible = logicOk && anyTabVisible;
+		if (tbt.tabbox.isVisible() != tbVisible) {
+			tbt.tabbox.setVisible(tbVisible);
+		}
+	}
+
 	private boolean evaluateSectionVisibility(SectionTracker st, Evaluatee evaluatee) {
 		if (!Util.isEmpty(st.displayLogic) && evaluatee != null
 				&& !Evaluator.evaluateLogic(evaluatee, st.displayLogic)) {
 			return false;
 		}
-		if (st.fields.isEmpty() && st.childSections.isEmpty() && st.rows.isEmpty()) {
-			return true;
+		if (st.fields.isEmpty() && st.headings.isEmpty() && st.childSections.isEmpty()
+				&& st.rows.isEmpty() && st.childTabboxes.isEmpty()) {
+			return !st.hideWhenEmpty;
 		}
 		for (FieldBinding fb : st.fields) {
 			if (fb.wrapper.isVisible())
+				return true;
+		}
+		for (HeadingBinding hb : st.headings) {
+			if (hb.wrapper.isVisible())
 				return true;
 		}
 		for (RowTracker rt : st.rows) {
@@ -1200,7 +1757,11 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 				return true;
 		}
 		for (SectionTracker child : st.childSections) {
-			if (child.container.isVisible())
+			if (child.evaluatedVisible)
+				return true;
+		}
+		for (TabboxTracker tbt : st.childTabboxes) {
+			if (tbt.tabbox.isVisible())
 				return true;
 		}
 		return false;
@@ -1226,18 +1787,31 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 	private static class FieldBinding {
 		final Div wrapper;
 		final WEditor editor;
-		final Groupbox ownerGroupbox;
+		final SectionTracker ownerSection;
+		final List<Groupbox> ownerGroupboxes;
 
-		FieldBinding(Div wrapper, WEditor editor, Groupbox ownerGroupbox) {
+		FieldBinding(Div wrapper, WEditor editor, SectionTracker ownerSection, List<Groupbox> ownerGroupboxes) {
 			this.wrapper = wrapper;
 			this.editor = editor;
-			this.ownerGroupbox = ownerGroupbox;
+			this.ownerSection = ownerSection;
+			this.ownerGroupboxes = ownerGroupboxes;
+		}
+	}
+
+	private static class HeadingBinding {
+		final Div wrapper;
+		final GridField field;
+
+		HeadingBinding(Div wrapper, GridField field) {
+			this.wrapper = wrapper;
+			this.field = field;
 		}
 	}
 
 	private static class RowTracker {
 		final Div rowDiv;
 		final List<FieldBinding> fields = new ArrayList<>();
+		final List<HeadingBinding> headings = new ArrayList<>();
 
 		RowTracker(Div rowDiv) {
 			this.rowDiv = rowDiv;
@@ -1248,14 +1822,20 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		final Component container;
 		final Groupbox groupbox;
 		final String displayLogic;
+		final SectionTracker parent;
 		final List<FieldBinding> fields = new ArrayList<>();
+		final List<HeadingBinding> headings = new ArrayList<>();
 		final List<RowTracker> rows = new ArrayList<>();
 		final List<SectionTracker> childSections = new ArrayList<>();
+		final List<TabboxTracker> childTabboxes = new ArrayList<>();
+		boolean evaluatedVisible = true;
+		boolean hideWhenEmpty = false;
 
-		SectionTracker(Component container, Groupbox groupbox, String displayLogic) {
+		SectionTracker(Component container, Groupbox groupbox, String displayLogic, SectionTracker parent) {
 			this.container = container;
 			this.groupbox = groupbox;
 			this.displayLogic = displayLogic;
+			this.parent = parent;
 		}
 	}
 
@@ -1277,6 +1857,11 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		TabboxTracker(Tabbox tabbox) {
 			this.tabbox = tabbox;
 		}
+	}
+
+	private static class RebuildUiState {
+		final Map<String, Boolean> groupboxOpenStates = new HashMap<>();
+		final Map<String, String> selectedTabs = new HashMap<>();
 	}
 
 	private static class RemainingPlaceholder {

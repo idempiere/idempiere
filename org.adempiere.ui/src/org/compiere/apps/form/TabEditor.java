@@ -61,6 +61,10 @@ public class TabEditor
 	private Map<Integer, MField> mapField = new HashMap<Integer, MField>();
 	
 	private Map<Integer, GridField> mapGridField = new HashMap<Integer, GridField>();
+
+	private Map<Integer, Integer> loadedUserDefRowSpan = new HashMap<Integer, Integer>();
+
+	private Map<Integer, String> loadedUserDefLabelPlacement = new HashMap<Integer, String>();
 	
 	protected boolean isBaseLang = Env.isBaseLanguage(Env.getCtx(), null);
 
@@ -98,6 +102,8 @@ public class TabEditor
 			layoutConfig = udt.getLayoutConfig();
 		}
 		layoutChanged = false;
+		loadedUserDefRowSpan.clear();
+		loadedUserDefLabelPlacement.clear();
 		GridField[] l_gridFields = GridField.createFields(Env.getCtx(), windowNo, 0, tabid);
 		for (GridField gridField : l_gridFields) {
 			gridFields.add(gridField);
@@ -132,9 +138,7 @@ public class TabEditor
 					gridField.getVO().RowSpan = field.getRowSpan() > 0 ? field.getRowSpan() : 1;
 					gridField.getVO().LabelPlacement = field.getLabelPlacement();
 					gridField.getVO().IsDisplayed = field.isDisplayed();
-					gridField.getVO().FieldGroup = getFieldGroup(field);
-					gridField.getVO().FieldGroupType = getFieldGroupType(field);
-					gridField.getVO().FieldGroupUU = getFieldGroupUU(field);
+					applyFieldGroupMetadata(gridField, field);
 				} 
 			}
 			
@@ -149,11 +153,21 @@ public class TabEditor
 	}
 
 	public boolean cmd_save() {
-			if (!Util.isEmpty(layoutConfig, true)) {
+			if (layoutChanged && !Util.isEmpty(layoutConfig, true)) {
 				TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(layoutConfig);
 				if (!result.isValid()) {
 					log.saveError("Error", Msg.getMsg(Env.getCtx(), "InvalidLayoutConfig", new Object[] { result.getErrorMessage() }));
 					return false;
+				}
+			}
+			for (MField field : fields) {
+				if (field.isActive()) {
+					if (isSystem) {
+						updateTrl(field);
+						field.saveEx();
+					} else {
+						saveUserDefField(field);
+					}
 				}
 			}
 			if (layoutChanged) {
@@ -168,16 +182,6 @@ public class TabEditor
 					udt.saveEx();
 				}
 				layoutChanged = false;
-			}
-			for (MField field : fields) {
-				if (field.isActive()) {
-					if (isSystem) {
-						updateTrl(field);
-						field.saveEx();
-					} else {
-						saveUserDefField(field);
-					}
-				}
 			}
 		return true;
 	}
@@ -325,10 +329,14 @@ public class TabEditor
 			field.setXPosition(userDefField.getXPosition() > 0 ? userDefField.getXPosition():field.getXPosition());
 			field.setNumLines(userDefField.getNumLines() > 0?userDefField.getNumLines():field.getNumLines());
 			field.setColumnSpan(userDefField.getColumnSpan() > 0?userDefField.getColumnSpan():field.getColumnSpan());
-			if (userDefField.getRowSpan() > 0)
+			if (userDefField.getRowSpan() > 0) {
 				field.setRowSpan(userDefField.getRowSpan());
-			if (userDefField.getLabelPlacement() != null)
+				loadedUserDefRowSpan.putIfAbsent(field.getAD_Field_ID(), userDefField.getRowSpan());
+			}
+			if (userDefField.getLabelPlacement() != null) {
 				field.setLabelPlacement(userDefField.getLabelPlacement());
+				loadedUserDefLabelPlacement.putIfAbsent(field.getAD_Field_ID(), userDefField.getLabelPlacement());
+			}
 			field.setSortNo(BigDecimal.valueOf(userDefField.getSortNo()));
 			field.setReadOnlyLogic(userDefField.getReadOnlyLogic());
 			field.setMandatoryLogic(userDefField.getMandatoryLogic());
@@ -339,6 +347,25 @@ public class TabEditor
 		}
 
 		return field;
+	}
+
+	protected boolean isRowSpanOverrideChanged(MField field) {
+		if (field == null)
+			return false;
+		Integer loadedRowSpan = loadedUserDefRowSpan.get(field.getAD_Field_ID());
+		return loadedRowSpan != null && loadedRowSpan.intValue() != field.getRowSpan();
+	}
+
+	protected boolean isLabelPlacementOverrideChanged(MField field) {
+		if (field == null)
+			return false;
+		String loadedLabelPlacement = loadedUserDefLabelPlacement.get(field.getAD_Field_ID());
+		return loadedLabelPlacement != null && !loadedLabelPlacement.equals(field.getLabelPlacement());
+	}
+
+	protected boolean isFieldModified(MField field) {
+		return field != null
+				&& (field.is_Changed() || isRowSpanOverrideChanged(field) || isLabelPlacementOverrideChanged(field));
 	}
 
 	/**
@@ -360,10 +387,14 @@ public class TabEditor
 		if (field.getPlaceholder() != null && field.getPlaceholder().equals(defaultField.get_Translation(MField.COLUMNNAME_Placeholder, Env.getAD_Language(Env.getCtx()), true)))
 			field.setPlaceholder(defaultField.getPlaceholder());
 				
-		if (!field.is_Changed())
+		boolean rowSpanOverrideChanged = isRowSpanOverrideChanged(field);
+		boolean labelPlacementOverrideChanged = isLabelPlacementOverrideChanged(field);
+
+		if (!isFieldModified(field))
 			return;
 
 		MUserDefField udfield = MUserDefField.get(Env.getCtx(), field.getAD_Field_ID(), m_tab.getAD_Tab_ID(), m_tab.getAD_Window_ID(), true);
+
 		int AD_UserDef_Field_ID = 0;
 		if (udfield != null)
 			AD_UserDef_Field_ID = udfield.getAD_UserDef_Field_ID();
@@ -399,9 +430,11 @@ public class TabEditor
 			udfield.setNumLines(field.getNumLines());
 		if (field.is_ValueChanged(MField.COLUMNNAME_ColumnSpan))
 			udfield.setColumnSpan(field.getColumnSpan());
-		if (field.is_ValueChanged(MField.COLUMNNAME_RowSpan))
+		boolean writeRowSpan = field.is_ValueChanged(MField.COLUMNNAME_RowSpan) || rowSpanOverrideChanged;
+		if (writeRowSpan)
 			udfield.setRowSpan(field.getRowSpan());
-		if (field.is_ValueChanged(MField.COLUMNNAME_LabelPlacement))
+		boolean writeLabelPlacement = field.is_ValueChanged(MField.COLUMNNAME_LabelPlacement) || labelPlacementOverrideChanged;
+		if (writeLabelPlacement)
 			udfield.setLabelPlacement(field.getLabelPlacement());
 		if (field.is_ValueChanged(MField.COLUMNNAME_SortNo))
 			udfield.setSortNo(field.getSortNo().intValue());
@@ -418,6 +451,19 @@ public class TabEditor
 		}
 
 		udfield.saveEx();
+
+		if (writeRowSpan) {
+			if (field.getRowSpan() > 0)
+				loadedUserDefRowSpan.put(field.getAD_Field_ID(), field.getRowSpan());
+			else
+				loadedUserDefRowSpan.remove(field.getAD_Field_ID());
+		}
+		if (writeLabelPlacement) {
+			if (field.getLabelPlacement() != null)
+				loadedUserDefLabelPlacement.put(field.getAD_Field_ID(), field.getLabelPlacement());
+			else
+				loadedUserDefLabelPlacement.remove(field.getAD_Field_ID());
+		}
 
 	}
 
@@ -551,6 +597,25 @@ public class TabEditor
 				lstField.setSortNo(field.getSortNo());
 				mapField.put(lstField.get_ID(), lstField);
 			}
+		}
+	}
+
+	/**
+	 * Populate preview {@link GridField} VO field-group metadata (name, type, UUID)
+	 * from a single {@link MFieldGroup} lookup.
+	 * @param gridField preview GridField
+	 * @param field AD_Field model
+	 */
+	protected void applyFieldGroupMetadata(GridField gridField, MField field) {
+		if (field.getAD_FieldGroup_ID() > 0) {
+			MFieldGroup fg = new MFieldGroup(field.getCtx(), field.getAD_FieldGroup_ID(), field.get_TrxName());
+			gridField.getVO().FieldGroup = isBaseLang ? fg.getName() : fg.get_Translation(MFieldGroup.COLUMNNAME_Name);
+			gridField.getVO().FieldGroupType = fg.getFieldGroupType();
+			gridField.getVO().FieldGroupUU = fg.getAD_FieldGroup_UU();
+		} else {
+			gridField.getVO().FieldGroup = "";
+			gridField.getVO().FieldGroupType = "";
+			gridField.getVO().FieldGroupUU = "";
 		}
 	}
 

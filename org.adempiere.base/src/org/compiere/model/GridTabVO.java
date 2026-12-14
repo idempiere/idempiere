@@ -398,8 +398,8 @@ public class GridTabVO implements Evaluatee, Serializable
 				vo.OrderByClause = userDef.getOrderByClause();
 			if (userDef.getAD_Process_ID() > 0)
 				vo.AD_Process_ID = userDef.getAD_Process_ID();
-			if (!Util.isEmpty(userDef.getFormLayoutType()))
-				vo.FormLayoutType = userDef.getFormLayoutType();
+			if (!Util.isEmpty(userDef.getFormLayoutType(), true))
+				vo.FormLayoutType = userDef.getFormLayoutType().trim();
 			if (!Util.isEmpty(userDef.getLayoutConfig(), true))
 				vo.LayoutConfig = userDef.getLayoutConfig();
 		}

@@ -30,6 +30,10 @@
 }
 
 .adwindow-form-cssgrid .adtab-cssgrid {
+	--adtab-col-start: auto;
+	--adtab-col-span: 1;
+	--adtab-row-start: auto;
+	--adtab-row-span: 1;
 	display: grid;
 	grid-template-columns: var(--adtab-col-template, repeat(var(--adtab-cols, 6), minmax(0, 1fr)));
 	row-gap: var(--adtab-row-gap, 0.55rem);
@@ -99,6 +103,10 @@
 	display: flex;
 	align-items: center;
 	min-block-size: 28px;
+}
+
+.adtab-field.label-none .adtab-field-label {
+	display: none;
 }
 
 .adtab-field-editor {
@@ -324,67 +332,79 @@
 }
 
 @container adtab-cssgrid-form (inline-size < 900px) {
-	.adwindow-form-cssgrid.adtab-mode-relational .adtab-row {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints).adtab-mode-relational .adtab-row {
 		display: contents;
 	}
-	.adwindow-form-cssgrid.adtab-mode-relational .adtab-cssgrid {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints).adtab-mode-relational .adtab-cssgrid {
 		grid-template-columns: repeat(2, minmax(0, 1fr));
 	}
-	.adwindow-form-cssgrid.adtab-mode-relational .adtab-field {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints).adtab-mode-relational .adtab-field {
 		grid-column: auto / span 1;
 		grid-row: auto;
 	}
-	.adwindow-form-cssgrid.adtab-mode-relational .adtab-field.adtab-field-full {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints).adtab-mode-relational .adtab-field.adtab-field-full {
 		grid-column: 1 / -1;
 	}
-	.adwindow-form-cssgrid.adtab-mode-json .adtab-cssgrid > .adtab-cssgrid,
-	.adwindow-form-cssgrid.adtab-mode-json .adtab-cssgrid > .adtab-section,
-	.adwindow-form-cssgrid.adtab-mode-json .adtab-cssgrid > .adtab-fieldgroup-tabbox {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints).adtab-mode-json .adtab-cssgrid > .adtab-cssgrid,
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints).adtab-mode-json .adtab-cssgrid > .adtab-section,
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints).adtab-mode-json .adtab-cssgrid > .adtab-fieldgroup-tabbox {
 		grid-column: 1 / -1 !important;
+		grid-row: auto !important;
 	}
 }
 
 @container adtab-cssgrid-form (inline-size < 600px) {
-	.adwindow-form-cssgrid .adtab-row {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-row {
 		display: contents;
 	}
-	.adwindow-form-cssgrid .adtab-cssgrid {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid {
 		grid-template-columns: 1fr !important;
 	}
-	.adwindow-form-cssgrid .adtab-field {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-field,
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-spacer,
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-divider,
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid > .adtab-cssgrid,
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid > .adtab-section,
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid > .adtab-fieldgroup-tabbox {
 		grid-column: 1 / -1 !important;
 		grid-row: auto !important;
 	}
-	.adwindow-form-cssgrid .adtab-field.label-left {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-field.label-left {
 		display: flex;
 		flex-direction: column;
 		align-items: stretch;
 		gap: 0.2rem;
 	}
-	.adwindow-form-cssgrid .adtab-field.label-left .adtab-field-label {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-field.label-left .adtab-field-label {
 		text-align: start;
 		padding-inline-end: 0;
 	}
-	.adwindow-form-cssgrid .adtab-field.label-left .adtab-field-label > span.z-label {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-field.label-left .adtab-field-label > span.z-label {
 		font-weight: 400;
 		font-size: smaller !important;
 	}
 }
 
 @container adtab-cssgrid-section (inline-size < 420px) {
-	.adwindow-form-cssgrid .adtab-cssgrid {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid {
 		grid-template-columns: 1fr !important;
 	}
-	.adwindow-form-cssgrid .adtab-field {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-field,
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-spacer,
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-divider,
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid > .adtab-cssgrid,
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid > .adtab-section,
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid > .adtab-fieldgroup-tabbox {
 		grid-column: 1 / -1 !important;
+		grid-row: auto !important;
 	}
-	.adwindow-form-cssgrid .adtab-field.label-left {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-field.label-left {
 		display: flex;
 		flex-direction: column;
 		align-items: stretch;
 		gap: 0.2rem;
 	}
-	.adwindow-form-cssgrid .adtab-field.label-left .adtab-field-label {
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-field.label-left .adtab-field-label {
 		text-align: start;
 		padding-inline-end: 0;
 	}

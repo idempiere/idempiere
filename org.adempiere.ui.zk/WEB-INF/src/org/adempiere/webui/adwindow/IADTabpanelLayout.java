@@ -17,6 +17,7 @@ import java.util.List;
 
 import org.adempiere.webui.component.Grid;
 import org.adempiere.webui.component.Group;
+import org.adempiere.webui.editor.WEditor;
 import org.zkoss.zk.ui.Component;
 import org.zkoss.zk.ui.HtmlBasedComponent;
 
@@ -47,6 +48,17 @@ public interface IADTabpanelLayout {
 	HtmlBasedComponent getRootComponent();
 
 	/**
+	 * Clear all components attached by this layout strategy and reset transient layout state
+	 * (used to roll back a partially constructed initial build before a retry).
+	 */
+	default void clearLayout() {
+		HtmlBasedComponent root = getRootComponent();
+		if (root != null) {
+			root.getChildren().clear();
+		}
+	}
+
+	/**
 	 * Build or rebuild the form layout from {@link org.compiere.model.GridTab} fields.
 	 * @param context layout context
 	 * @param update true when rebuilding an existing UI (reusing editors)
@@ -59,6 +71,16 @@ public interface IADTabpanelLayout {
 	 * @param col changed column index (or <= 0 for full refresh)
 	 */
 	void dynamicDisplay(ADTabpanelLayoutContext context, int col);
+
+	/**
+	 * Check whether this layout has dynamic visibility rules (such as JSON container
+	 * {@code displayLogic}) that depend on the given column name.
+	 * @param columnName changed column name
+	 * @return true if {@link #dynamicDisplay(ADTabpanelLayoutContext, int)} must run when this column changes
+	 */
+	default boolean hasDynamicDisplayDependency(String columnName) {
+		return false;
+	}
 
 	/**
 	 * Toggle form layout visibility when switching between form view and list/grid view.
@@ -76,6 +98,24 @@ public interface IADTabpanelLayout {
 	 * @param context layout context
 	 */
 	default void onClientInfo(ADTabpanelLayoutContext context) {
+	}
+
+	/**
+	 * Reveal any collapsed container (such as a collapsible group, accordion panel, or unselected tab)
+	 * enclosing the given editor before focusing it.
+	 * @param editor editor to reveal
+	 */
+	default void revealEditor(WEditor editor) {
+	}
+
+	/**
+	 * Return editors in visual form traversal order for first- and next-editor focus navigation.
+	 * Defaults to the registration order supplied by {@link ADTabpanel}.
+	 * @param defaultEditors editors in registration order
+	 * @return editors in form traversal order
+	 */
+	default List<WEditor> getFocusOrderEditors(List<WEditor> defaultEditors) {
+		return defaultEditors;
 	}
 
 	/**

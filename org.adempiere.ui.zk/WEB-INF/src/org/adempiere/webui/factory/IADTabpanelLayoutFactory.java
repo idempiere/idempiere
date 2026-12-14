@@ -17,7 +17,14 @@ import org.compiere.model.GridTab;
 
 /**
  * OSGi service interface to instantiate {@link IADTabpanelLayout} implementations
- * based on layout type (e.g., G = legacy Grid, C = CSS Grid, or custom plugin keys).
+ * based on layout type (e.g., {@code G} = legacy Grid, {@code C} = CSS Grid, or custom plugin keys).
+ * <p>
+ * Note: {@code AD_Tab.FormLayoutType} and {@code AD_UserDef_Tab.FormLayoutType} are list columns
+ * backed by Reference {@code AD_Tab LayoutType} ({@code AD_Reference_ID=200291}). A plugin that
+ * introduces a custom layout type key must also register a corresponding {@code AD_Ref_List} entry
+ * under Reference {@code 200291} for that key to be selectable and saved on {@code AD_Tab} or
+ * {@code AD_UserDef_Tab} (alternatively, it can be set globally via the {@code ZK_TABPANEL_LAYOUT}
+ * system configuration key).
  */
 public interface IADTabpanelLayoutFactory {
 

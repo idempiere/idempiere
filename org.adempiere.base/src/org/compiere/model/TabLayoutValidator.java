@@ -12,17 +12,22 @@
  *****************************************************************************/
 package org.compiere.model;
 
+import java.io.IOException;
+import java.io.StringReader;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
 import org.compiere.util.Util;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonParser;
-import com.google.gson.JsonSyntaxException;
+import com.google.gson.JsonParseException;
+import com.google.gson.stream.JsonReader;
+import com.google.gson.stream.JsonToken;
 
 /**
  * Validator and CSS-safety sanitizer for {@link TabLayoutConfig} JSON definitions.
@@ -32,6 +37,17 @@ public final class TabLayoutValidator {
 	public static final int MIN_COLUMNS = 1;
 	public static final int MAX_COLUMNS = 24;
 	public static final int MAX_NESTING_DEPTH = 12;
+	/** Maximum raw JSON object/array nesting depth permitted before invoking Gson parser */
+	private static final int MAX_JSON_STRUCTURAL_DEPTH = MAX_NESTING_DEPTH * 4;
+	/** PostgreSQL JSONB numeric limits (131,072 digits before decimal point, 16,383 after, |exp| < INT_MAX/2) */
+	private static final int PG_NUMERIC_MAX_INT_DIGITS = 131072;
+	private static final int PG_NUMERIC_MAX_FRAC_DIGITS = 16383;
+	private static final int PG_NUMERIC_MAX_EXPONENT = Integer.MAX_VALUE / 2 - 1;
+	/** Maximum raw numeric literal length supported (kept safely below Gson JsonReader's 1024-char buffer) */
+	public static final int MAX_JSON_NUMBER_LENGTH = 1000;
+	/** Strict RFC 8259 JSON number grammar */
+	private static final Pattern STRICT_JSON_NUMBER_PATTERN = Pattern.compile(
+			"^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$");
 
 	private static final Set<String> VALID_NODE_TYPES = Set.of(
 			TabLayoutNode.TYPE_GRID,
@@ -43,6 +59,19 @@ public final class TabLayoutValidator {
 			TabLayoutNode.TYPE_REMAINING,
 			TabLayoutNode.TYPE_SPACER,
 			TabLayoutNode.TYPE_DIVIDER);
+
+	private static final Set<String> DISPLAY_LOGIC_NODE_TYPES = Set.of(
+			TabLayoutNode.TYPE_GRID,
+			TabLayoutNode.TYPE_SECTION,
+			TabLayoutNode.TYPE_TABS,
+			TabLayoutNode.TYPE_TAB,
+			TabLayoutNode.TYPE_REMAINING);
+
+	private static final Set<String> CONTAINER_NODE_TYPES = Set.of(
+			TabLayoutNode.TYPE_GRID,
+			TabLayoutNode.TYPE_SECTION,
+			TabLayoutNode.TYPE_TABS,
+			TabLayoutNode.TYPE_TAB);
 
 	private static final Set<String> VALID_VARIANTS = Set.of(
 			TabLayoutNode.VARIANT_PLAIN,
@@ -68,9 +97,13 @@ public final class TabLayoutValidator {
 	/** Safe CSS class token list (e.g. "my-card summary_box") */
 	private static final Pattern SAFE_SCLASS_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]+(\\s+[a-zA-Z0-9_-]+)*$");
 
-	/** Safe CSS length, pair of lengths, or clamp() expression */
+	/** Safe CSS length, pair of lengths, or clamp() expression (for gap) */
 	private static final Pattern SAFE_CSS_LENGTH_PATTERN = Pattern.compile(
 			"^(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))(?:\\s+(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch)))?$|^clamp\\(\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))\\s*,\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch|cqi|vw))\\s*,\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))\\s*\\)$");
+
+	/** Safe single CSS length or clamp() expression (for single-track lengths such as labelWidth) */
+	private static final Pattern SAFE_SINGLE_CSS_LENGTH_PATTERN = Pattern.compile(
+			"^(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))$|^clamp\\(\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))\\s*,\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch|cqi|vw))\\s*,\\s*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))\\s*\\)$");
 
 	/** Safe CSS grid-template-columns track list (rejects ; { } url( expression( /* quotes) */
 	private static final Pattern SAFE_COLUMN_TEMPLATE_PATTERN = Pattern.compile(
@@ -137,21 +170,14 @@ public final class TabLayoutValidator {
 			return new ValidationResult(true, errors, null);
 		}
 
-		try {
-			JsonElement element = JsonParser.parseString(json);
-			if (element == null || !element.isJsonObject()) {
-				errors.add("Root JSON value must be an object");
-				return new ValidationResult(false, errors, null);
-			}
-		} catch (JsonSyntaxException e) {
-			errors.add("Malformed JSON: " + e.getMessage());
+		if (!validateStrictJsonSyntaxAndDepth(json, errors)) {
 			return new ValidationResult(false, errors, null);
 		}
 
 		TabLayoutConfig config;
 		try {
 			config = TabLayoutConfig.fromJson(json);
-		} catch (JsonSyntaxException e) {
+		} catch (JsonParseException e) {
 			errors.add("Invalid layout structure: " + e.getMessage());
 			return new ValidationResult(false, errors, null);
 		}
@@ -163,6 +189,295 @@ public final class TabLayoutValidator {
 
 		validateConfig(config, errors);
 		return new ValidationResult(errors.isEmpty(), errors, errors.isEmpty() ? config : null);
+	}
+
+	/**
+	 * Iteratively validate strict RFC 8259 JSON syntax (matching PostgreSQL JSONB) and
+	 * bound structural nesting depth before invoking Gson's recursive tree/object binding.
+	 */
+	private static boolean validateStrictJsonSyntaxAndDepth(String json, List<String> errors) {
+		if (!validateStrictJsonLexicalRules(json, errors)) {
+			return false;
+		}
+		try (JsonReader reader = new JsonReader(new StringReader(json))) {
+			reader.setLenient(false);
+			if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+				errors.add("Root JSON value must be an object");
+				return false;
+			}
+			int depth = 0;
+			while (true) {
+				JsonToken token = reader.peek();
+				switch (token) {
+					case BEGIN_OBJECT -> {
+						depth++;
+						if (depth > MAX_JSON_STRUCTURAL_DEPTH) {
+							errors.add("JSON exceeds maximum nesting depth (" + MAX_NESTING_DEPTH + ")");
+							return false;
+						}
+						reader.beginObject();
+					}
+					case END_OBJECT -> {
+						reader.endObject();
+						depth--;
+					}
+					case BEGIN_ARRAY -> {
+						depth++;
+						if (depth > MAX_JSON_STRUCTURAL_DEPTH) {
+							errors.add("JSON exceeds maximum nesting depth (" + MAX_NESTING_DEPTH + ")");
+							return false;
+						}
+						reader.beginArray();
+					}
+					case END_ARRAY -> {
+						reader.endArray();
+						depth--;
+					}
+					case NAME -> {
+						if (!validateJsonbSafeString(reader.nextName(), errors)) {
+							return false;
+						}
+					}
+					case STRING -> {
+						if (!validateJsonbSafeString(reader.nextString(), errors)) {
+							return false;
+						}
+					}
+					case NUMBER -> {
+						if (!validateJsonbSafeNumber(reader.nextString(), errors)) {
+							return false;
+						}
+					}
+					case BOOLEAN -> reader.nextBoolean();
+					case NULL -> reader.nextNull();
+					case END_DOCUMENT -> {
+						return true;
+					}
+				}
+			}
+		} catch (IOException | JsonParseException | IllegalStateException | NumberFormatException e) {
+			errors.add("Malformed JSON: " + e.getMessage());
+			return false;
+		}
+	}
+
+	/**
+	 * Validate a raw JSON number token against RFC 8259 grammar and PostgreSQL JSONB
+	 * {@code numeric} range/scale limits without lossy {@code double} conversion.
+	 */
+	private static boolean validateJsonbSafeNumber(String raw, List<String> errors) {
+		if (raw == null || !STRICT_JSON_NUMBER_PATTERN.matcher(raw).matches()) {
+			errors.add("Malformed JSON: invalid number '" + raw + "'");
+			return false;
+		}
+		int eIdx = raw.indexOf('e');
+		if (eIdx < 0) {
+			eIdx = raw.indexOf('E');
+		}
+		String mantissa = eIdx >= 0 ? raw.substring(0, eIdx) : raw;
+		if (mantissa.startsWith("-")) {
+			mantissa = mantissa.substring(1);
+		}
+
+		long exp = 0;
+		if (eIdx >= 0) {
+			String expStr = raw.substring(eIdx + 1);
+			boolean negExp = false;
+			int expPos = 0;
+			if (expStr.charAt(0) == '-') {
+				negExp = true;
+				expPos = 1;
+			} else if (expStr.charAt(0) == '+') {
+				expPos = 1;
+			}
+			while (expPos < expStr.length() && expStr.charAt(expPos) == '0') {
+				expPos++;
+			}
+			if (expPos < expStr.length()) {
+				String sigExp = expStr.substring(expPos);
+				if (sigExp.length() > 10) {
+					errors.add("Malformed JSON: numeric exponent out of range in '" + raw + "'");
+					return false;
+				}
+				exp = Long.parseLong(sigExp);
+				if (negExp) {
+					exp = -exp;
+				}
+				if (exp < -PG_NUMERIC_MAX_EXPONENT || exp > PG_NUMERIC_MAX_EXPONENT) {
+					errors.add("Malformed JSON: numeric exponent out of range in '" + raw + "'");
+					return false;
+				}
+			}
+		}
+
+		int dotIdx = mantissa.indexOf('.');
+		String intPart = dotIdx >= 0 ? mantissa.substring(0, dotIdx) : mantissa;
+		String fracPart = dotIdx >= 0 ? mantissa.substring(dotIdx + 1) : "";
+
+		long dscale = fracPart.length() - exp;
+		if (dscale > PG_NUMERIC_MAX_FRAC_DIGITS) {
+			errors.add("Malformed JSON: numeric scale exceeds PostgreSQL JSONB limit (" + PG_NUMERIC_MAX_FRAC_DIGITS + ")");
+			return false;
+		}
+
+		long digitsBeforeDecimal = 0;
+		int firstNonZero = -1;
+		for (int i = 0; i < intPart.length(); i++) {
+			if (intPart.charAt(i) != '0') {
+				firstNonZero = i;
+				break;
+			}
+		}
+		if (firstNonZero >= 0) {
+			digitsBeforeDecimal = (intPart.length() - firstNonZero) + exp;
+		} else {
+			for (int i = 0; i < fracPart.length(); i++) {
+				if (fracPart.charAt(i) != '0') {
+					firstNonZero = i;
+					break;
+				}
+			}
+			if (firstNonZero >= 0) {
+				digitsBeforeDecimal = -firstNonZero + exp;
+			}
+		}
+		if (digitsBeforeDecimal > PG_NUMERIC_MAX_INT_DIGITS) {
+			errors.add("Malformed JSON: numeric magnitude exceeds PostgreSQL JSONB limit (" + PG_NUMERIC_MAX_INT_DIGITS + " digits)");
+			return false;
+		}
+		return true;
+	}
+
+	/**
+	 * Reject decoded strings that PostgreSQL JSONB cannot store ({@code \u0000} and unpaired UTF-16 surrogates).
+	 */
+	private static boolean validateJsonbSafeString(String value, List<String> errors) {
+		if (value == null) {
+			return true;
+		}
+		int len = value.length();
+		for (int i = 0; i < len; i++) {
+			char c = value.charAt(i);
+			if (c == '\u0000') {
+				errors.add("Malformed JSON: string contains unsupported null character (\\u0000)");
+				return false;
+			}
+			if (Character.isHighSurrogate(c)) {
+				if (i + 1 >= len || !Character.isLowSurrogate(value.charAt(i + 1))) {
+					errors.add("Malformed JSON: string contains unpaired UTF-16 high surrogate");
+					return false;
+				}
+				i++; // consume valid low surrogate pair
+			} else if (Character.isLowSurrogate(c)) {
+				errors.add("Malformed JSON: string contains unpaired UTF-16 low surrogate");
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Enforce RFC 8259 / PostgreSQL JSONB lexical rules that Gson 2.9's {@code setLenient(false)}
+	 * does not reject:
+	 * <ul>
+	 *   <li>No unescaped control characters (U+0000–U+001F) inside strings</li>
+	 *   <li>Only RFC 8259 escape sequences inside strings</li>
+	 *   <li>Only lowercase {@code true}, {@code false}, {@code null} keywords outside strings</li>
+	 * </ul>
+	 */
+	private static boolean validateStrictJsonLexicalRules(String json, List<String> errors) {
+		int len = json.length();
+		int i = 0;
+		while (i < len) {
+			char c = json.charAt(i);
+			if (c == '"') {
+				i++;
+				boolean closed = false;
+				while (i < len) {
+					char sc = json.charAt(i);
+					if (sc < 0x20) {
+						errors.add("Malformed JSON: unescaped control character in string");
+						return false;
+					}
+					if (sc == '\\') {
+						if (i + 1 >= len) {
+							errors.add("Malformed JSON: unterminated escape sequence in string");
+							return false;
+						}
+						char esc = json.charAt(i + 1);
+						switch (esc) {
+							case '"', '\\', '/', 'b', 'f', 'n', 'r', 't' -> i += 2;
+							case 'u' -> {
+								if (i + 5 >= len
+										|| !isHexDigit(json.charAt(i + 2))
+										|| !isHexDigit(json.charAt(i + 3))
+										|| !isHexDigit(json.charAt(i + 4))
+										|| !isHexDigit(json.charAt(i + 5))) {
+									errors.add("Malformed JSON: invalid unicode escape in string");
+									return false;
+								}
+								i += 6;
+							}
+							default -> {
+								errors.add("Malformed JSON: invalid escape sequence '\\" + esc + "' in string");
+								return false;
+							}
+						}
+					} else if (sc == '"') {
+						i++;
+						closed = true;
+						break;
+					} else {
+						i++;
+					}
+				}
+				if (!closed) {
+					errors.add("Malformed JSON: unterminated string literal");
+					return false;
+				}
+			} else if (c == '-' || (c >= '0' && c <= '9')) {
+				int start = i;
+				i++;
+				while (i < len) {
+					char nc = json.charAt(i);
+					if ((nc >= '0' && nc <= '9') || nc == '.' || nc == 'e' || nc == 'E' || nc == '+' || nc == '-') {
+						i++;
+					} else {
+						break;
+					}
+				}
+				if (i - start > MAX_JSON_NUMBER_LENGTH) {
+					String numToken = json.substring(start, i);
+					if (STRICT_JSON_NUMBER_PATTERN.matcher(numToken).matches()) {
+						errors.add("Numeric literal exceeds maximum supported length (" + MAX_JSON_NUMBER_LENGTH + " characters)");
+					} else {
+						errors.add("Malformed JSON: invalid number");
+					}
+					return false;
+				}
+			} else if (Character.isLetter(c)) {
+				int start = i;
+				while (i < len && Character.isLetter(json.charAt(i))) {
+					i++;
+				}
+				String keyword = json.substring(start, i);
+				if (!"true".equals(keyword) && !"false".equals(keyword) && !"null".equals(keyword)) {
+					errors.add("Malformed JSON: invalid keyword '" + keyword + "' (must be lowercase true, false, or null)");
+					return false;
+				}
+			} else if (c == ' ' || c == '\t' || c == '\n' || c == '\r'
+					|| c == '{' || c == '}' || c == '[' || c == ']' || c == ':' || c == ',') {
+				i++;
+			} else {
+				errors.add("Malformed JSON: unexpected character outside string");
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static boolean isHexDigit(char c) {
+		return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 	}
 
 	/**
@@ -198,7 +513,7 @@ public final class TabLayoutValidator {
 		if (!Util.isEmpty(config.getLabelPlacement()) && !VALID_LABEL_PLACEMENTS.contains(config.getLabelPlacement())) {
 			errors.add("Invalid labelPlacement: " + config.getLabelPlacement());
 		}
-		if (!Util.isEmpty(config.getLabelWidth()) && !isSafeCssLength(config.getLabelWidth())) {
+		if (!Util.isEmpty(config.getLabelWidth()) && !isSafeSingleCssLength(config.getLabelWidth())) {
 			errors.add("Invalid labelWidth CSS value: " + config.getLabelWidth());
 		}
 		if (!Util.isEmpty(config.getUnreferencedFields()) && !VALID_UNREFERENCED.contains(config.getUnreferencedFields())) {
@@ -206,31 +521,90 @@ public final class TabLayoutValidator {
 		}
 
 		if (config.getBreakpoints() != null) {
+			List<Map.Entry<String, TabLayoutBreakpoint>> columnBreakpoints = new ArrayList<>();
+			List<Map.Entry<String, TabLayoutBreakpoint>> labelPlacementBreakpoints = new ArrayList<>();
 			for (Map.Entry<String, TabLayoutBreakpoint> entry : config.getBreakpoints().entrySet()) {
 				String key = entry.getKey();
+				if (Util.isEmpty(key, true)) {
+					errors.add("breakpoints key must not be empty");
+					continue;
+				}
 				TabLayoutBreakpoint bp = entry.getValue();
 				if (bp == null)
 					continue;
+				boolean validWidth = true;
 				if (bp.getMaxWidth() != null && (bp.getMaxWidth() < 100 || bp.getMaxWidth() > 10000)) {
 					errors.add("breakpoints." + key + ".maxWidth must be between 100 and 10000");
+					validWidth = false;
 				}
+				boolean validCols = true;
 				if (bp.getColumns() != null && (bp.getColumns() < MIN_COLUMNS || bp.getColumns() > MAX_COLUMNS)) {
 					errors.add("breakpoints." + key + ".columns must be between " + MIN_COLUMNS + " and " + MAX_COLUMNS);
+					validCols = false;
 				}
+				boolean validLabelPlacement = true;
 				if (!Util.isEmpty(bp.getLabelPlacement()) && !VALID_LABEL_PLACEMENTS.contains(bp.getLabelPlacement())) {
 					errors.add("breakpoints." + key + ".labelPlacement is invalid: " + bp.getLabelPlacement());
+					validLabelPlacement = false;
+				}
+				if (validWidth && validCols && bp.getMaxWidth() != null && bp.getColumns() != null) {
+					columnBreakpoints.add(entry);
+				}
+				if (validWidth && validLabelPlacement && bp.getMaxWidth() != null && !Util.isEmpty(bp.getLabelPlacement())) {
+					labelPlacementBreakpoints.add(entry);
+				}
+			}
+			// Column caps must be non-increasing as maxWidth decreases
+			columnBreakpoints.sort(Comparator.<Map.Entry<String, TabLayoutBreakpoint>>comparingInt(e -> e.getValue().getMaxWidth()).reversed()
+					.thenComparing(Map.Entry::getKey));
+			String prevKey = null;
+			int prevWidth = Integer.MAX_VALUE;
+			int prevCols = Integer.MAX_VALUE;
+			for (Map.Entry<String, TabLayoutBreakpoint> entry : columnBreakpoints) {
+				String key = entry.getKey();
+				int width = entry.getValue().getMaxWidth();
+				int cols = entry.getValue().getColumns();
+				if (prevKey != null) {
+					if (width == prevWidth && cols != prevCols) {
+						errors.add("breakpoints." + key + " has duplicate maxWidth " + width + " with conflicting columns");
+					} else if (width < prevWidth && cols > prevCols) {
+						errors.add("breakpoints." + key + ".columns (" + cols + ") must not exceed wider breakpoint "
+								+ prevKey + ".columns (" + prevCols + ")");
+					}
+				}
+				if (cols <= prevCols) {
+					prevKey = key;
+					prevWidth = width;
+					prevCols = cols;
+				}
+			}
+			// Equal-width breakpoints must not specify conflicting labelPlacement values
+			labelPlacementBreakpoints.sort(Comparator.<Map.Entry<String, TabLayoutBreakpoint>>comparingInt(e -> e.getValue().getMaxWidth()).reversed()
+					.thenComparing(Map.Entry::getKey));
+			int prevLpWidth = Integer.MAX_VALUE;
+			String prevLp = null;
+			for (Map.Entry<String, TabLayoutBreakpoint> entry : labelPlacementBreakpoints) {
+				int width = entry.getValue().getMaxWidth();
+				String lp = entry.getValue().getLabelPlacement();
+				if (width == prevLpWidth && !lp.equals(prevLp)) {
+					errors.add("breakpoints." + entry.getKey() + " has duplicate maxWidth " + width + " with conflicting labelPlacement");
+				} else if (width != prevLpWidth) {
+					prevLpWidth = width;
+					prevLp = lp;
 				}
 			}
 		}
 
 		if (config.getItems() != null) {
+			Set<String> seenFieldColumns = new HashSet<>();
 			for (int i = 0; i < config.getItems().size(); i++) {
-				validateNode(config.getItems().get(i), "items[" + i + "]", 1, errors);
+				validateNode(config.getItems().get(i), null, "items[" + i + "]", 1, seenFieldColumns, errors);
 			}
 		}
 	}
 
-	private static void validateNode(TabLayoutNode node, String path, int depth, List<String> errors) {
+	private static void validateNode(TabLayoutNode node, String parentType, String path, int depth,
+			Set<String> seenFieldColumns, List<String> errors) {
 		if (node == null) {
 			errors.add(path + " must not be null");
 			return;
@@ -243,14 +617,24 @@ public final class TabLayoutValidator {
 			errors.add(path + ".type is invalid: " + node.getType());
 			return;
 		}
+		if (TabLayoutNode.TYPE_TAB.equals(node.getType()) && !TabLayoutNode.TYPE_TABS.equals(parentType)) {
+			errors.add(path + " of type 'tab' must be a direct child of a 'tabs' node");
+		}
 
 		if (TabLayoutNode.TYPE_SECTION.equals(node.getType())
 				&& !Util.isEmpty(node.getVariant())
 				&& !VALID_VARIANTS.contains(node.getVariant())) {
 			errors.add(path + ".variant is invalid: " + node.getVariant());
 		}
-		if (TabLayoutNode.TYPE_FIELD.equals(node.getType()) && Util.isEmpty(node.getColumnName(), true)) {
-			errors.add(path + ".columnName is required for field nodes");
+		if (TabLayoutNode.TYPE_FIELD.equals(node.getType())) {
+			if (Util.isEmpty(node.getColumnName(), true)) {
+				errors.add(path + ".columnName is required for field nodes");
+			} else {
+				String key = node.getColumnName().trim().toLowerCase(Locale.ROOT);
+				if (!seenFieldColumns.add(key)) {
+					errors.add(path + ".columnName is duplicated: " + node.getColumnName());
+				}
+			}
 		}
 		if (TabLayoutNode.TYPE_FIELD_GROUP.equals(node.getType())
 				&& Util.isEmpty(node.getFieldGroupUU(), true)
@@ -278,22 +662,41 @@ public final class TabLayoutValidator {
 		if (!Util.isEmpty(node.getLabelPlacement()) && !VALID_LABEL_PLACEMENTS.contains(node.getLabelPlacement())) {
 			errors.add(path + ".labelPlacement is invalid: " + node.getLabelPlacement());
 		}
-		if (!Util.isEmpty(node.getLabelWidth()) && !isSafeCssLength(node.getLabelWidth())) {
+		if (!Util.isEmpty(node.getLabelWidth()) && !isSafeSingleCssLength(node.getLabelWidth())) {
 			errors.add(path + ".labelWidth is not a safe CSS length: " + node.getLabelWidth());
 		}
 		if (!Util.isEmpty(node.getSclass()) && !isSafeSclass(node.getSclass())) {
 			errors.add(path + ".sclass contains invalid CSS class characters: " + node.getSclass());
 		}
+		if (!Util.isEmpty(node.getDisplayLogic(), true) && !DISPLAY_LOGIC_NODE_TYPES.contains(node.getType())) {
+			errors.add(path + ".displayLogic is not supported on '" + node.getType()
+					+ "' nodes (use AD_Field Display Logic for fields)");
+		}
 
 		if (node.getItems() != null) {
-			for (int i = 0; i < node.getItems().size(); i++) {
-				TabLayoutNode child = node.getItems().get(i);
-				if (TabLayoutNode.TYPE_TABS.equals(node.getType())
-						&& child != null
-						&& !TabLayoutNode.TYPE_TAB.equals(child.getType())) {
-					errors.add(path + ".items[" + i + "] inside tabs must have type 'tab'");
+			if (!CONTAINER_NODE_TYPES.contains(node.getType())) {
+				if (!node.getItems().isEmpty()) {
+					errors.add(path + ".items is not supported on '" + node.getType() + "' nodes");
 				}
-				validateNode(child, path + ".items[" + i + "]", depth + 1, errors);
+			} else {
+				boolean isAccordion = TabLayoutNode.TYPE_SECTION.equals(node.getType())
+						&& TabLayoutNode.VARIANT_ACCORDION.equals(node.getVariant());
+				for (int i = 0; i < node.getItems().size(); i++) {
+					TabLayoutNode child = node.getItems().get(i);
+					if (TabLayoutNode.TYPE_TABS.equals(node.getType())
+							&& child != null
+							&& !TabLayoutNode.TYPE_TAB.equals(child.getType())) {
+						errors.add(path + ".items[" + i + "] inside tabs must have type 'tab'");
+					}
+					if (isAccordion && child != null) {
+						if (!TabLayoutNode.TYPE_SECTION.equals(child.getType())) {
+							errors.add(path + ".items[" + i + "] inside an accordion must have type 'section'");
+						} else if (TabLayoutNode.VARIANT_ACCORDION.equals(child.getVariant())) {
+							errors.add(path + ".items[" + i + "] inside an accordion cannot have variant 'accordion'");
+						}
+					}
+					validateNode(child, node.getType(), path + ".items[" + i + "]", depth + 1, seenFieldColumns, errors);
+				}
 			}
 		}
 	}
@@ -310,7 +713,7 @@ public final class TabLayoutValidator {
 	}
 
 	/**
-	 * Check whether a CSS length or clamp() value is safe to emit into a CSS custom property.
+	 * Check whether a CSS length, pair of lengths, or clamp() value is safe to emit into a CSS custom property.
 	 * @param value CSS length string
 	 * @return true if safe
 	 */
@@ -321,6 +724,21 @@ public final class TabLayoutValidator {
 		if (FORBIDDEN_CSS_TOKENS.matcher(trimmed).find())
 			return false;
 		return SAFE_CSS_LENGTH_PATTERN.matcher(trimmed).matches();
+	}
+
+	/**
+	 * Check whether a single CSS length or clamp() value (excluding whitespace-separated pairs)
+	 * is safe to emit into a single-track CSS custom property such as {@code --adtab-label-width}.
+	 * @param value CSS length string
+	 * @return true if safe
+	 */
+	public static boolean isSafeSingleCssLength(String value) {
+		if (Util.isEmpty(value, true))
+			return false;
+		String trimmed = value.trim();
+		if (FORBIDDEN_CSS_TOKENS.matcher(trimmed).find())
+			return false;
+		return SAFE_SINGLE_CSS_LENGTH_PATTERN.matcher(trimmed).matches();
 	}
 
 	/**

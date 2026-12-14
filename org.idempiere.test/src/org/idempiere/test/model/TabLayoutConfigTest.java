@@ -31,6 +31,9 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 
 import java.util.Arrays;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 
 import org.adempiere.exceptions.AdempiereException;
 import org.compiere.model.GridField;
@@ -45,11 +48,14 @@ import org.compiere.model.MUserDefField;
 import org.compiere.model.MUserDefTab;
 import org.compiere.model.MUserDefWin;
 import org.compiere.model.PO;
+import org.compiere.model.Query;
+import org.compiere.model.TabLayoutBreakpoint;
 import org.compiere.model.TabLayoutConfig;
 import org.compiere.model.TabLayoutNode;
 import org.compiere.model.TabLayoutValidator;
 import org.compiere.model.X_AD_Field;
 import org.compiere.model.X_AD_Tab;
+import org.compiere.util.CacheMgt;
 import org.compiere.util.Env;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
@@ -151,7 +157,32 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 		String serialized = config.toJson();
 		TabLayoutValidator.ValidationResult reparsed = TabLayoutValidator.validate(serialized);
 		assertTrue(reparsed.isValid(), () -> "Round-trip JSON invalid: " + reparsed.getErrorMessage());
-		assertEquals(2, reparsed.getConfig().getItems().size());
+		TabLayoutConfig rt = reparsed.getConfig();
+		assertEquals(2, rt.getItems().size());
+		TabLayoutNode rtGrid = rt.getItems().get(0);
+		assertEquals(TabLayoutNode.TYPE_GRID, rtGrid.getType());
+		assertEquals(2, rtGrid.getItems().size());
+		TabLayoutNode rtHeaderCard = rtGrid.getItems().get(0);
+		assertEquals(TabLayoutNode.VARIANT_CARD, rtHeaderCard.getVariant());
+		assertEquals(4, rtHeaderCard.getItems().size());
+		TabLayoutNode rtDocNo = rtHeaderCard.getItems().get(0);
+		assertEquals(TabLayoutNode.TYPE_FIELD, rtDocNo.getType());
+		assertEquals("DocumentNo", rtDocNo.getColumnName());
+		assertEquals(4, rtDocNo.getColSpan());
+		TabLayoutNode rtDesc = rtHeaderCard.getItems().get(1);
+		assertEquals("Description", rtDesc.getColumnName());
+		assertEquals(8, rtDesc.getColSpan());
+		assertEquals(2, rtDesc.getRowSpan());
+		assertEquals(TabLayoutConfig.LABEL_ABOVE, rtDesc.getLabelPlacement());
+		TabLayoutNode rtTabs = rt.getItems().get(1);
+		assertEquals(TabLayoutNode.TYPE_TABS, rtTabs.getType());
+		assertEquals(2, rtTabs.getItems().size());
+		assertNotNull(rt.getBreakpoints());
+		assertEquals(900, rt.getBreakpoints().get("md").getMaxWidth());
+		assertEquals(6, rt.getBreakpoints().get("md").getColumns());
+		assertEquals(600, rt.getBreakpoints().get("sm").getMaxWidth());
+		assertEquals(1, rt.getBreakpoints().get("sm").getColumns());
+		assertEquals(TabLayoutConfig.LABEL_ABOVE, rt.getBreakpoints().get("sm").getLabelPlacement());
 	}
 
 	@Test
@@ -172,6 +203,23 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 	@Test
 	void testValidationRejectsInvalidStructures() {
 		assertFalse(TabLayoutValidator.validate("{not valid json").isValid());
+		// Strict JSON syntax required (matches PostgreSQL JSONB: rejects unquoted keys, single quotes, trailing commas/tokens, uppercase keywords, NUL, lone surrogates, raw control chars)
+		assertFalse(TabLayoutValidator.validate("{columns:6}").isValid());
+		assertFalse(TabLayoutValidator.validate("{'columns':6}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"columns\":6,}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"reflowHidden\":TRUE}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"reflowHidden\":FALSE}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"columns\":NULL}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"items\":[{\"type\":\"section\",\"title\":\"\\u0000\"}]}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"items\":[{\"type\":\"section\",\"title\":\"\\uD800\"}]}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"items\":[{\"type\":\"section\",\"title\":\"\\uDC00\"}]}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"items\":[{\"type\":\"section\",\"title\":\"line1\nline2\"}]}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"items\":[{\"type\":\"section\",\"title\":\"bad\\'escape\"}]}").isValid());
+		assertFalse(TabLayoutValidator.validate("\uFEFF{}").isValid());
+		assertTrue(TabLayoutValidator.validate("{\"items\":[{\"type\":\"section\",\"title\":\"\uFEFFTitle\"}]}").isValid());
+		assertTrue(TabLayoutValidator.validate("{\"reflowHidden\":true,\"items\":[{\"type\":\"section\",\"title\":\"TRUE \\\\u0000 line1\\nline2 \\uD83D\\uDE00\"}]}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"columns\":6} trailing").isValid());
+		assertTrue(TabLayoutValidator.validate("{\"columns\":6}").isValid());
 		assertFalse(TabLayoutValidator.validate("[1, 2, 3]").isValid());
 		assertFalse(TabLayoutValidator.validate("{\"version\": 99}").isValid());
 		assertFalse(TabLayoutValidator.validate("{\"columns\": 0}").isValid());
@@ -195,10 +243,141 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 		assertFalse(TabLayoutValidator.validate("{\"items\": [{\"type\": \"field\", \"columnName\": \"Name\", \"rowSpan\": 0}]}").isValid());
 		// Non-tab child inside tabs
 		assertFalse(TabLayoutValidator.validate("{\"items\": [{\"type\": \"tabs\", \"items\": [{\"type\": \"section\"}]}]}").isValid());
+		// Nested accordion or non-section child inside accordion
+		assertFalse(TabLayoutValidator.validate("{\"items\": [{\"type\": \"section\", \"variant\": \"accordion\", \"items\": [{\"type\": \"section\", \"variant\": \"accordion\", \"exclusive\": true}]}]}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"items\": [{\"type\": \"section\", \"variant\": \"accordion\", \"items\": [{\"type\": \"field\", \"columnName\": \"Name\"}]}]}").isValid());
+		assertTrue(TabLayoutValidator.validate("{\"items\": [{\"type\": \"section\", \"variant\": \"accordion\", \"exclusive\": true, \"items\": [{\"type\": \"section\", \"variant\": \"collapsible\", \"title\": \"P1\"}]}]}").isValid());
+		// Standalone tab outside tabs (at root or inside non-tabs parent)
+		assertFalse(TabLayoutValidator.validate("{\"unreferencedFields\": \"hide\", \"items\": [{\"type\": \"tab\", \"items\": [{\"type\": \"field\", \"columnName\": \"DocumentNo\"}]}]}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"items\": [{\"type\": \"grid\", \"items\": [{\"type\": \"tab\", \"title\": \"Orphan\"}]}]}").isValid());
+		// Duplicate field columnName (case-insensitive) across containers
+		assertFalse(TabLayoutValidator.validate("{\"items\": [{\"type\": \"section\", \"variant\": \"card\", \"items\": [{\"type\": \"field\", \"columnName\": \"Name\"}]}, {\"type\": \"section\", \"variant\": \"card\", \"items\": [{\"type\": \"field\", \"columnName\": \"name\"}]}]}").isValid());
+		// Non-empty items rejected on leaf node types (field, fieldGroup, remaining, spacer, divider)
+		TabLayoutValidator.ValidationResult fieldWithItems = TabLayoutValidator.validate(
+				"{\"unreferencedFields\":\"hide\",\"items\":[{\"type\":\"field\",\"columnName\":\"Name\",\"items\":[{\"type\":\"field\",\"columnName\":\"IsActive\"}]}]}");
+		assertFalse(fieldWithItems.isValid());
+		assertTrue(fieldWithItems.getErrorMessage().contains("items is not supported"));
+		assertFalse(TabLayoutValidator.validate(
+				"{\"items\":[{\"type\":\"fieldGroup\",\"fieldGroup\":\"Delivery\",\"items\":[{\"type\":\"field\",\"columnName\":\"Name\"}]}]}").isValid());
+		assertFalse(TabLayoutValidator.validate(
+				"{\"items\":[{\"type\":\"remaining\",\"items\":[{\"type\":\"field\",\"columnName\":\"Name\"}]}]}").isValid());
+		assertFalse(TabLayoutValidator.validate(
+				"{\"items\":[{\"type\":\"spacer\",\"items\":[{\"type\":\"field\",\"columnName\":\"Name\"}]}]}").isValid());
+		assertFalse(TabLayoutValidator.validate(
+				"{\"items\":[{\"type\":\"divider\",\"items\":[{\"type\":\"field\",\"columnName\":\"Name\"}]}]}").isValid());
+		assertTrue(TabLayoutValidator.validate(
+				"{\"items\":[{\"type\":\"field\",\"columnName\":\"Name\",\"items\":[]}]}").isValid());
 		// Invalid breakpoint maxWidth
 		assertFalse(TabLayoutValidator.validate("{\"breakpoints\": {\"sm\": {\"maxWidth\": 50, \"columns\": 1}}}").isValid());
+		// Non-monotonic breakpoint columns (narrower breakpoint must not have more columns than wider one)
+		TabLayoutValidator.ValidationResult nonMonotonic = TabLayoutValidator.validate(
+				"{\"breakpoints\": {\"md\": {\"maxWidth\": 900, \"columns\": 3}, \"sm\": {\"maxWidth\": 500, \"columns\": 8}}}");
+		assertFalse(nonMonotonic.isValid());
+		assertTrue(nonMonotonic.getErrorMessage().contains("must not exceed wider breakpoint"));
+		// Duplicate breakpoint maxWidth with conflicting columns
+		assertFalse(TabLayoutValidator.validate(
+				"{\"breakpoints\": {\"a\": {\"maxWidth\": 600, \"columns\": 2}, \"b\": {\"maxWidth\": 600, \"columns\": 4}}}").isValid());
+		// Duplicate breakpoint maxWidth with conflicting labelPlacement
+		TabLayoutValidator.ValidationResult conflictLp = TabLayoutValidator.validate(
+				"{\"breakpoints\": {\"a\": {\"maxWidth\": 600, \"labelPlacement\": \"above\"}, \"b\": {\"maxWidth\": 600, \"labelPlacement\": \"left\"}}}");
+		assertFalse(conflictLp.isValid());
+		assertTrue(conflictLp.getErrorMessage().contains("conflicting labelPlacement"));
+		// Duplicate breakpoint maxWidth with identical labelPlacement is valid
+		assertTrue(TabLayoutValidator.validate(
+				"{\"breakpoints\": {\"a\": {\"maxWidth\": 600, \"labelPlacement\": \"above\"}, \"b\": {\"maxWidth\": 600, \"labelPlacement\": \"above\"}}}").isValid());
+		// Monotonic (non-increasing) breakpoints are valid
+		assertTrue(TabLayoutValidator.validate(
+				"{\"breakpoints\": {\"md\": {\"maxWidth\": 900, \"columns\": 4}, \"sm\": {\"maxWidth\": 600, \"columns\": 2}, \"xs\": {\"maxWidth\": 420, \"columns\": 1}}}").isValid());
 
-		// Exceeding max nesting depth (> 12)
+		// Null or blank breakpoint names must return validation errors instead of throwing NPE during sort
+		TabLayoutConfig nullKeyBpConfig = new TabLayoutConfig();
+		Map<String, TabLayoutBreakpoint> bpsWithNull = new LinkedHashMap<>();
+		bpsWithNull.put(null, new TabLayoutBreakpoint(600, 1, null));
+		bpsWithNull.put("sm", new TabLayoutBreakpoint(600, 1, null));
+		nullKeyBpConfig.setBreakpoints(bpsWithNull);
+		TabLayoutValidator.ValidationResult nullKeyBpResult = TabLayoutValidator.validate(nullKeyBpConfig);
+		assertFalse(nullKeyBpResult.isValid());
+		assertTrue(nullKeyBpResult.getErrorMessage().contains("breakpoints key"));
+		assertFalse(TabLayoutValidator.validate("{\"breakpoints\": {\"\": {\"maxWidth\": 600, \"columns\": 1}}}").isValid());
+
+		// Fractional schema integers (e.g. 24.00000000000000001 that rounds to 24 in double) must be rejected
+		assertFalse(TabLayoutValidator.validate("{\"columns\": 24.00000000000000001}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"columns\": 12.5}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"columns\": \"12\"}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"columns\": 1e1000000}").isValid());
+		// Zero with exponent exceeding PostgreSQL numeric parser bound (|exp| >= INT_MAX/2) must be rejected
+		assertFalse(TabLayoutValidator.validate("{\"extension\": 0e2147483647}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"extension\": 0e1073741823}").isValid());
+		assertTrue(TabLayoutValidator.validate("{\"extension\": 0e3}").isValid());
+		// Overlong numeric literal (> MAX_JSON_NUMBER_LENGTH) must report explicit length limit error
+		String overlongTwelve = "{\"columns\": 12." + "0".repeat(1100) + "}";
+		TabLayoutValidator.ValidationResult overlongRes = TabLayoutValidator.validate(overlongTwelve);
+		assertFalse(overlongRes.isValid());
+		assertTrue(overlongRes.getErrorMessage().contains("maximum supported length"), overlongRes.getErrorMessage());
+		assertTrue(TabLayoutValidator.validate("{\"columns\": 24}").isValid());
+		assertTrue(TabLayoutValidator.validate("{\"columns\": 12}").isValid());
+
+		// String/number values in Boolean flags (reflowHidden, collapsed, exclusive) must be rejected
+		assertFalse(TabLayoutValidator.validate("{\"reflowHidden\": \"treu\"}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"reflowHidden\": \"true\"}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"reflowHidden\": 1}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"items\": [{\"type\": \"section\", \"variant\": \"collapsible\", \"collapsed\": \"yes\"}]}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"items\": [{\"type\": \"section\", \"variant\": \"accordion\", \"exclusive\": \"true\"}]}").isValid());
+		assertTrue(TabLayoutValidator.validate("{\"reflowHidden\": true, \"items\": [{\"type\": \"section\", \"variant\": \"accordion\", \"exclusive\": true, \"items\": [{\"type\": \"section\", \"variant\": \"collapsible\", \"collapsed\": false}]}]}").isValid());
+		assertTrue(TabLayoutValidator.validate("{\"reflowHidden\": null}").isValid());
+
+		// JSONB numeric preflight: accept 1e400 (valid PG JSONB numeric), reject 1e-20000 (scale > 16383) and 1e200000 (digits > 131072)
+		assertTrue(TabLayoutValidator.validate("{\"metadata\": 1e400}").isValid());
+		assertTrue(TabLayoutValidator.validate("{\"metadata\": 1e-16383}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"metadata\": 1e-20000}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"metadata\": 1e-16384}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"metadata\": 1e200000}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"metadata\": 1e999999999999999999}").isValid());
+
+		// setItems with immutable List.of(...) remains appendable via addItem, while null stays null until addItem
+		TabLayoutNode fieldA = new TabLayoutNode(TabLayoutNode.TYPE_FIELD);
+		fieldA.setColumnName("Name");
+		TabLayoutNode fieldB = new TabLayoutNode(TabLayoutNode.TYPE_FIELD);
+		fieldB.setColumnName("Description");
+		TabLayoutNode gridNode = new TabLayoutNode(TabLayoutNode.TYPE_GRID);
+		gridNode.setItems(List.of(fieldA));
+		gridNode.addItem(fieldB);
+		assertEquals(2, gridNode.getItems().size());
+		gridNode.setItems(null);
+		assertNull(gridNode.getItems());
+		gridNode.addItem(fieldA);
+		assertEquals(1, gridNode.getItems().size());
+
+		TabLayoutConfig mutableItemsConfig = new TabLayoutConfig();
+		mutableItemsConfig.setItems(List.of(gridNode));
+		mutableItemsConfig.addItem(new TabLayoutNode(TabLayoutNode.TYPE_DIVIDER));
+		assertEquals(2, mutableItemsConfig.getItems().size());
+		mutableItemsConfig.setItems(null);
+		assertNull(mutableItemsConfig.getItems());
+		mutableItemsConfig.addItem(gridNode);
+		assertEquals(1, mutableItemsConfig.getItems().size());
+
+		// displayLogic rejected on unsupported node types (field, fieldGroup, spacer, divider)
+		TabLayoutValidator.ValidationResult fieldDl = TabLayoutValidator.validate(
+				"{\"items\": [{\"type\": \"field\", \"columnName\": \"Name\", \"displayLogic\": \"@IsActive@='Y'\"}]}");
+		assertFalse(fieldDl.isValid());
+		assertTrue(fieldDl.getErrorMessage().contains("displayLogic"));
+		assertFalse(TabLayoutValidator.validate(
+				"{\"items\": [{\"type\": \"fieldGroup\", \"fieldGroup\": \"Delivery\", \"displayLogic\": \"@IsActive@='Y'\"}]}").isValid());
+		assertFalse(TabLayoutValidator.validate(
+				"{\"items\": [{\"type\": \"spacer\", \"displayLogic\": \"@IsActive@='Y'\"}]}").isValid());
+		assertFalse(TabLayoutValidator.validate(
+				"{\"items\": [{\"type\": \"divider\", \"displayLogic\": \"@IsActive@='Y'\"}]}").isValid());
+		// displayLogic accepted on section, grid, tabs, tab, remaining
+		assertTrue(TabLayoutValidator.validate(
+				"{\"items\": [{\"type\": \"grid\", \"displayLogic\": \"@IsActive@='Y'\", \"items\": ["
+				+ "{\"type\": \"section\", \"variant\": \"card\", \"displayLogic\": \"@IsActive@='Y'\", \"items\": ["
+				+ "{\"type\": \"tabs\", \"displayLogic\": \"@IsActive@='Y'\", \"items\": ["
+				+ "{\"type\": \"tab\", \"title\": \"T1\", \"displayLogic\": \"@IsActive@='Y'\", \"items\": ["
+				+ "{\"type\": \"remaining\", \"displayLogic\": \"@IsActive@='Y'\"}"
+				+ "]}]}]}]}]}").isValid());
+
+		// Exceeding max nesting depth (> 12) via object model
 		TabLayoutNode root = new TabLayoutNode(TabLayoutNode.TYPE_GRID);
 		TabLayoutNode current = root;
 		for (int i = 0; i < TabLayoutValidator.MAX_NESTING_DEPTH + 1; i++) {
@@ -211,6 +390,20 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 		TabLayoutValidator.ValidationResult deepResult = TabLayoutValidator.validate(deepConfig);
 		assertFalse(deepResult.isValid());
 		assertTrue(deepResult.getErrorMessage().contains("nesting depth"));
+
+		// Deeply nested JSON string (20,000 nested grid nodes) must return invalid ValidationResult without stack overflow
+		StringBuilder hugeNested = new StringBuilder(20000 * 30);
+		hugeNested.append("{\"items\":[");
+		for (int i = 0; i < 20000; i++) {
+			hugeNested.append("{\"type\":\"grid\",\"items\":[");
+		}
+		for (int i = 0; i < 20000; i++) {
+			hugeNested.append("]}");
+		}
+		hugeNested.append("]}");
+		TabLayoutValidator.ValidationResult hugeResult = TabLayoutValidator.validate(hugeNested.toString());
+		assertFalse(hugeResult.isValid());
+		assertTrue(hugeResult.getErrorMessage().contains("nesting depth"));
 	}
 
 	@Test
@@ -224,12 +417,23 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 		assertTrue(TabLayoutValidator.isSafeCssLength("8px 12px"));
 		assertTrue(TabLayoutValidator.isSafeCssLength("clamp(110px, 28%, 170px)"));
 
+		assertTrue(TabLayoutValidator.isSafeSingleCssLength("8rem"));
+		assertTrue(TabLayoutValidator.isSafeSingleCssLength("150px"));
+		assertTrue(TabLayoutValidator.isSafeSingleCssLength("clamp(110px, 28%, 170px)"));
+		assertFalse(TabLayoutValidator.isSafeSingleCssLength("8rem 2rem"));
+		assertFalse(TabLayoutValidator.isSafeSingleCssLength("8px 12px"));
+
 		assertFalse(TabLayoutValidator.isSafeColumnTemplate("1fr; } body { display: none"));
 		assertFalse(TabLayoutValidator.isSafeColumnTemplate("url(evil.png) 1fr"));
 		assertTrue(TabLayoutValidator.isSafeColumnTemplate("repeat(12, minmax(0, 1fr))"));
 
 		assertFalse(TabLayoutValidator.validate("{\"gap\": \"8px; color: red\"}").isValid());
+		assertTrue(TabLayoutValidator.validate("{\"gap\": \"8px 12px\"}").isValid());
 		assertFalse(TabLayoutValidator.validate("{\"labelWidth\": \"url(http://evil)\"}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"labelWidth\": \"8rem 2rem\"}").isValid());
+		assertTrue(TabLayoutValidator.validate("{\"labelWidth\": \"8rem\"}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"items\": [{\"type\": \"fieldGroup\", \"fieldGroup\": \"Delivery\", \"labelWidth\": \"8rem 2rem\"}]}").isValid());
+		assertTrue(TabLayoutValidator.validate("{\"items\": [{\"type\": \"fieldGroup\", \"fieldGroup\": \"Delivery\", \"labelWidth\": \"12rem\"}]}").isValid());
 		assertFalse(TabLayoutValidator.validate("{\"columnTemplate\": \"1fr; } body {}\"}").isValid());
 		assertFalse(TabLayoutValidator.validate("{\"items\": [{\"type\": \"section\", \"sclass\": \"bad;class\"}]}").isValid());
 	}
@@ -319,6 +523,38 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 		assertFalse(generated.getItems().isEmpty());
 		TabLayoutValidator.ValidationResult genValidation = TabLayoutValidator.validate(generated.toJson());
 		assertTrue(genValidation.isValid(), () -> "Generated JSON invalid: " + genValidation.getErrorMessage());
+
+		// Verify GridTab.computeNumColumns matches GridTab.getNumColumns() and handles YesNo/fieldOnly
+		assertEquals(gridTab.getNumColumns(), GridTab.computeNumColumns(Arrays.asList(gridTab.getFields())));
+		GridField labeledField = Mockito.mock(GridField.class);
+		Mockito.when(labeledField.isDisplayed()).thenReturn(true);
+		Mockito.when(labeledField.isToolbarOnlyButton()).thenReturn(false);
+		Mockito.when(labeledField.getXPosition()).thenReturn(1);
+		Mockito.when(labeledField.getColumnSpan()).thenReturn(1);
+		Mockito.when(labeledField.isFieldOnly()).thenReturn(false);
+		Mockito.when(labeledField.getDisplayType()).thenReturn(org.compiere.util.DisplayType.String);
+		Mockito.when(labeledField.getColumnName()).thenReturn("Name");
+		Mockito.when(labeledField.getRowSpan()).thenReturn(2);
+
+		GridField yesNoField = Mockito.mock(GridField.class);
+		Mockito.when(yesNoField.isDisplayed()).thenReturn(true);
+		Mockito.when(yesNoField.isToolbarOnlyButton()).thenReturn(false);
+		Mockito.when(yesNoField.getXPosition()).thenReturn(2);
+		Mockito.when(yesNoField.getColumnSpan()).thenReturn(2);
+		Mockito.when(yesNoField.isFieldOnly()).thenReturn(false);
+		Mockito.when(yesNoField.getDisplayType()).thenReturn(org.compiere.util.DisplayType.YesNo);
+		Mockito.when(yesNoField.getColumnName()).thenReturn("IsActive");
+		Mockito.when(yesNoField.getRowSpan()).thenReturn(25);
+
+		assertEquals(3, GridTab.computeNumColumns(Arrays.asList(labeledField, yesNoField)));
+
+		// Verify generateFromGridFields clamps rowSpan > 24 to MAX_COLUMNS while preserving valid values like 2
+		TabLayoutConfig clampedGen = TabLayoutConfig.generateFromGridFields(Arrays.asList(labeledField, yesNoField), 6);
+		TabLayoutValidator.ValidationResult clampedValidation = TabLayoutValidator.validate(clampedGen.toJson());
+		assertTrue(clampedValidation.isValid(), () -> "Clamped generated JSON invalid: " + clampedValidation.getErrorMessage());
+		TabLayoutNode topGrid = clampedGen.getItems().get(0);
+		assertEquals(2, topGrid.getItems().get(0).getRowSpan());
+		assertEquals(TabLayoutValidator.MAX_COLUMNS, topGrid.getItems().get(1).getRowSpan());
 	}
 
 	@Test
@@ -366,7 +602,58 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 
 	@Test
 	void testSysConfigDefaultLayoutIsLegacyGrid() {
-		String defaultLayout = MSysConfig.getValue(MSysConfig.ZK_TABPANEL_LAYOUT, X_AD_Tab.FORMLAYOUTTYPE_GridLegacy);
-		assertEquals(X_AD_Tab.FORMLAYOUTTYPE_GridLegacy, defaultLayout);
+		// Verify seeded System-level AD_SysConfig default is Grid (Legacy)
+		MSysConfig systemDefault = new Query(Env.getCtx(), MSysConfig.Table_Name,
+				"Name=? AND AD_Client_ID=0 AND AD_Org_ID=0", null)
+				.setOnlyActiveRecords(true)
+				.setParameters(MSysConfig.ZK_TABPANEL_LAYOUT)
+				.first();
+		assertNotNull(systemDefault, "Seeded System AD_SysConfig for ZK_TABPANEL_LAYOUT should exist");
+		assertEquals(X_AD_Tab.FORMLAYOUTTYPE_GridLegacy, systemDefault.getValue());
+		assertEquals(X_AD_Tab.FORMLAYOUTTYPE_GridLegacy,
+				MSysConfig.getValue(MSysConfig.ZK_TABPANEL_LAYOUT, null, 0, 0));
+
+		// Verify client-level override read/update with deterministic fixture & cleanup
+		MSysConfig existing = new Query(Env.getCtx(), MSysConfig.Table_Name,
+				"Name=? AND AD_Client_ID=? AND AD_Org_ID=0", null)
+				.setParameters(MSysConfig.ZK_TABPANEL_LAYOUT, getAD_Client_ID())
+				.first();
+		String originalValue = existing != null ? existing.getValue() : null;
+		boolean originalActive = existing != null && existing.isActive();
+		MSysConfig config = existing;
+		boolean created = false;
+		try {
+			if (config == null) {
+				config = new MSysConfig(Env.getCtx(), 0, null);
+				config.setName(MSysConfig.ZK_TABPANEL_LAYOUT);
+				config.setAD_Org_ID(0);
+				created = true;
+			}
+			config.setIsActive(true);
+			config.setValue(X_AD_Tab.FORMLAYOUTTYPE_GridLegacy);
+			config.saveEx(null);
+			CacheMgt.get().reset(MSysConfig.Table_Name);
+
+			assertEquals(X_AD_Tab.FORMLAYOUTTYPE_GridLegacy,
+					MSysConfig.getValue(MSysConfig.ZK_TABPANEL_LAYOUT, X_AD_Tab.FORMLAYOUTTYPE_GridLegacy,
+							getAD_Client_ID(), 0));
+
+			config.setValue(X_AD_Tab.FORMLAYOUTTYPE_CSSGrid);
+			config.saveEx(null);
+			CacheMgt.get().reset(MSysConfig.Table_Name);
+
+			assertEquals(X_AD_Tab.FORMLAYOUTTYPE_CSSGrid,
+					MSysConfig.getValue(MSysConfig.ZK_TABPANEL_LAYOUT, X_AD_Tab.FORMLAYOUTTYPE_GridLegacy,
+							getAD_Client_ID(), 0));
+		} finally {
+			if (created && config != null && config.get_ID() > 0) {
+				config.deleteEx(true, null);
+			} else if (!created && existing != null) {
+				existing.setValue(originalValue);
+				existing.setIsActive(originalActive);
+				existing.saveEx(null);
+			}
+			CacheMgt.get().reset(MSysConfig.Table_Name);
+		}
 	}
 }
