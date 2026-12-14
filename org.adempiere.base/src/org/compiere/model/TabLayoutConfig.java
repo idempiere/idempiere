@@ -103,11 +103,36 @@ public class TabLayoutConfig implements Serializable {
 		}
 	};
 
+	/**
+	 * Strict string adapter that accepts only JSON strings and {@code null},
+	 * rejecting numbers and booleans that Gson would otherwise coerce to strings.
+	 */
+	private static final TypeAdapter<String> STRICT_STRING_ADAPTER = new TypeAdapter<>() {
+		@Override
+		public void write(JsonWriter out, String value) throws IOException {
+			out.value(value);
+		}
+
+		@Override
+		public String read(JsonReader in) throws IOException {
+			JsonToken token = in.peek();
+			if (token == JsonToken.NULL) {
+				in.nextNull();
+				return null;
+			}
+			if (token != JsonToken.STRING) {
+				throw new JsonSyntaxException("Expected a string value but was " + token + " at " + in.getPath());
+			}
+			return in.nextString();
+		}
+	};
+
 	private static final Gson GSON = new GsonBuilder()
 			.registerTypeAdapter(Integer.class, STRICT_INTEGER_ADAPTER)
 			.registerTypeAdapter(int.class, STRICT_INTEGER_ADAPTER)
 			.registerTypeAdapter(Boolean.class, STRICT_BOOLEAN_ADAPTER)
 			.registerTypeAdapter(boolean.class, STRICT_BOOLEAN_ADAPTER)
+			.registerTypeAdapter(String.class, STRICT_STRING_ADAPTER)
 			.setPrettyPrinting()
 			.create();
 

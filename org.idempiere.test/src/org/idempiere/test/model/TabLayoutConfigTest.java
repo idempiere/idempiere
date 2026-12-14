@@ -361,6 +361,11 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 		mutableItemsConfig.addItem(gridNode);
 		assertEquals(1, mutableItemsConfig.getItems().size());
 
+		// Strict string parsing: reject numbers/booleans coerced to strings
+		assertFalse(TabLayoutValidator.validate("{\"gap\": 0}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"columnTemplate\": true}").isValid());
+		assertFalse(TabLayoutValidator.validate("{\"items\": [{\"type\": \"field\", \"columnName\": 123}]}").isValid());
+
 		// displayLogic rejected on unsupported node types (field, fieldGroup, spacer, divider)
 		TabLayoutValidator.ValidationResult fieldDl = TabLayoutValidator.validate(
 				"{\"items\": [{\"type\": \"field\", \"columnName\": \"Name\", \"displayLogic\": \"@IsActive@='Y'\"}]}");
