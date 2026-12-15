@@ -41,6 +41,8 @@ import org.adempiere.webui.component.Button;
 import org.adempiere.webui.component.Checkbox;
 import org.adempiere.webui.component.Combobox;
 import org.adempiere.webui.component.Label;
+import org.adempiere.webui.component.ListItem;
+import org.adempiere.webui.component.Listbox;
 import org.adempiere.webui.component.Tab.DecorateInfo;
 import org.adempiere.webui.component.Textbox;
 import org.adempiere.webui.component.ToolBarButton;
@@ -98,6 +100,7 @@ import org.zkoss.zk.ui.sys.ComponentCtrl;
 import org.zkoss.zul.Comboitem;
 import org.zkoss.zul.Div;
 import org.zkoss.zul.Intbox;
+import org.zkoss.zul.Listitem;
 import org.zkoss.zul.Span;
 import org.zkoss.zul.Tabpanel;
 import org.zkoss.zul.Toolbarbutton;
@@ -293,7 +296,7 @@ public class WUISettingsWindow extends Window {
 	private Div sidebarDiv;
 	private Textbox searchBox;
 	private ToolBarButton clearSearchBtn;
-	private Combobox mobileCategoryCombo;
+	private Listbox mobileCategoryCombo;
 	private Div reloadBanner;
 	private Label reloadBannerLabel;
 	private Button reloadNowBtn;
@@ -448,19 +451,17 @@ public class WUISettingsWindow extends Window {
 
 		// Mobile category dropdown
 		if (ClientInfo.isMobile()) {
-			mobileCategoryCombo = new Combobox();
+			mobileCategoryCombo = new Listbox();
+			mobileCategoryCombo.setMold("select");
 			mobileCategoryCombo.setSclass("ui-settings-mobile-nav");
-			mobileCategoryCombo.setReadonly(true);
 			for (UISettingCategory cat : visibleCategories) {
-				Comboitem item = new Comboitem(getCategoryLabel(cat));
-				item.setValue(cat.getId());
-				mobileCategoryCombo.appendChild(item);
+				ListItem item = mobileCategoryCombo.appendItem(getCategoryLabel(cat), cat.getId());
 				if (cat.getId().equals(selectedCategoryId)) {
 					mobileCategoryCombo.setSelectedItem(item);
 				}
 			}
 			mobileCategoryCombo.addEventListener(Events.ON_SELECT, evt -> {
-				Comboitem sel = mobileCategoryCombo.getSelectedItem();
+				Listitem sel = mobileCategoryCombo.getSelectedItem();
 				if (sel != null) {
 					selectCategory(sel.getValue());
 				}
@@ -573,7 +574,7 @@ public class WUISettingsWindow extends Window {
 			}
 		}
 		if (mobileCategoryCombo != null) {
-			for (Comboitem item : mobileCategoryCombo.getItems()) {
+			for (Listitem item : mobileCategoryCombo.getItems()) {
 				if (categoryId.equals(item.getValue())) {
 					mobileCategoryCombo.setSelectedItem(item);
 					break;
@@ -921,19 +922,17 @@ public class WUISettingsWindow extends Window {
 		Label savedPill = createSavedPill();
 		controlWrap.appendChild(savedPill);
 
-		Combobox combo = new Combobox();
-		combo.setReadonly(true);
-		combo.setSclass("ui-settings-combo");
+		Listbox select = new Listbox();
+		select.setMold("select");
+		select.setSclass("ui-settings-combo");
 		for (ValueNamePair pair : choices) {
-			Comboitem item = new Comboitem(pair.getName());
-			item.setValue(pair.getValue());
-			combo.appendChild(item);
+			ListItem item = select.appendItem(pair.getName(), pair.getValue());
 			if (pair.getValue().equals(initialValue)) {
-				combo.setSelectedItem(item);
+				select.setSelectedItem(item);
 			}
 		}
-		combo.addEventListener(Events.ON_SELECT, evt -> {
-			Comboitem sel = combo.getSelectedItem();
+		select.addEventListener(Events.ON_SELECT, evt -> {
+			Listitem sel = select.getSelectedItem();
 			if (sel != null) {
 				try {
 					onSave.accept(sel.getValue());
@@ -944,7 +943,7 @@ public class WUISettingsWindow extends Window {
 				}
 			}
 		});
-		controlWrap.appendChild(combo);
+		controlWrap.appendChild(select);
 		row.appendChild(controlWrap);
 		return row;
 	}
@@ -1287,32 +1286,30 @@ public class WUISettingsWindow extends Window {
 			sysBadge.setSclass("ui-settings-source-badge source-system");
 			bar.appendChild(sysBadge);
 		} else {
-			Combobox scopeCombo = new Combobox();
-			scopeCombo.setReadonly(true);
-			scopeCombo.setSclass("ui-settings-scope-combo");
+			Listbox scopeSelect = new Listbox();
+			scopeSelect.setMold("select");
+			scopeSelect.setSclass("ui-settings-scope-combo");
 			List<KeyNamePair> orgs = sysConfigService.getAccessibleOrganizations(ctx);
 			boolean matched = false;
 			for (KeyNamePair org : orgs) {
-				Comboitem item = new Comboitem(org.getName());
-				item.setValue(org.getKey());
-				scopeCombo.appendChild(item);
+				ListItem item = scopeSelect.appendItem(org.getName(), Integer.valueOf(org.getKey()));
 				if (org.getKey() == targetOrgId) {
-					scopeCombo.setSelectedItem(item);
+					scopeSelect.setSelectedItem(item);
 					matched = true;
 				}
 			}
-			if (!matched && !scopeCombo.getItems().isEmpty()) {
+			if (!matched && !scopeSelect.getItems().isEmpty()) {
 				targetOrgId = 0;
-				scopeCombo.setSelectedIndex(0);
+				scopeSelect.setSelectedIndex(0);
 			}
-			scopeCombo.addEventListener(Events.ON_SELECT, evt -> {
-				Comboitem sel = scopeCombo.getSelectedItem();
+			scopeSelect.addEventListener(Events.ON_SELECT, evt -> {
+				Listitem sel = scopeSelect.getSelectedItem();
 				if (sel != null && sel.getValue() instanceof Integer orgId) {
 					targetOrgId = orgId;
 					renderCurrentView();
 				}
 			});
-			bar.appendChild(scopeCombo);
+			bar.appendChild(scopeSelect);
 		}
 
 		contentBody.appendChild(bar);
@@ -1465,10 +1462,39 @@ public class WUISettingsWindow extends Window {
 			box.addEventListener(Events.ON_OK, evt -> commit.run());
 			return box;
 		}
-		if (type == ValueType.CHOICE || type == ValueType.EDITABLE_CHOICE) {
+		if (type == ValueType.CHOICE) {
+			Listbox select = new Listbox();
+			select.setMold("select");
+			select.setSclass("ui-settings-combo");
+			select.setDisabled(disabled);
+			boolean matched = false;
+			for (ValueNamePair choice : desc.getChoices()) {
+				ListItem item = select.appendItem(choice.getName(), choice.getValue());
+				if (choice.getValue().equals(value)) {
+					select.setSelectedItem(item);
+					matched = true;
+				}
+			}
+			if (!matched && !Util.isEmpty(value, true)) {
+				ListItem legacy = select.appendItem(value, value);
+				select.setSelectedItem(legacy);
+			}
+			final Listitem[] previousSel = new Listitem[] { select.getSelectedItem() };
+			select.addEventListener(Events.ON_SELECT, evt -> {
+				Listitem sel = select.getSelectedItem();
+				if (sel != null) {
+					if (onSave.test(sel.getValue())) {
+						previousSel[0] = sel;
+					} else if (previousSel[0] != null) {
+						select.setSelectedItem(previousSel[0]);
+					}
+				}
+			});
+			return select;
+		}
+		if (type == ValueType.EDITABLE_CHOICE) {
 			Combobox combo = new Combobox();
 			combo.setSclass("ui-settings-combo");
-			combo.setReadonly(type == ValueType.CHOICE);
 			combo.setDisabled(disabled);
 			boolean matched = false;
 			for (ValueNamePair choice : desc.getChoices()) {
@@ -1489,13 +1515,11 @@ public class WUISettingsWindow extends Window {
 					onSave.test(sel.getValue());
 				}
 			});
-			if (type == ValueType.EDITABLE_CHOICE) {
-				combo.addEventListener(Events.ON_CHANGE, evt -> {
-					Comboitem sel = combo.getSelectedItem();
-					String v = sel != null ? sel.getValue() : combo.getValue();
-					onSave.test(v != null ? v.trim() : "");
-				});
-			}
+			combo.addEventListener(Events.ON_CHANGE, evt -> {
+				Comboitem sel = combo.getSelectedItem();
+				String v = sel != null ? sel.getValue() : combo.getValue();
+				onSave.test(v != null ? v.trim() : "");
+			});
 			return combo;
 		}
 		if (type == ValueType.MULTI_CHOICE) {
