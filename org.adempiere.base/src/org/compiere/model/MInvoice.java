@@ -256,6 +256,14 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 		int C_DocTypeTarget_ID, boolean isSOTrx, boolean counter,
 		String trxName, boolean setOrder, String documentNo)
 	{
+		return copyFrom(from, dateDoc, dateAcct, C_DocTypeTarget_ID, isSOTrx,
+				counter, trxName, setOrder, documentNo, false);
+	}
+
+	private static MInvoice copyFrom (MInvoice from, Timestamp dateDoc, Timestamp dateAcct,
+		int C_DocTypeTarget_ID, boolean isSOTrx, boolean counter,
+		String trxName, boolean setOrder, String documentNo, boolean reversal)
+	{
 		MInvoice to = new MInvoice (from.getCtx(), 0, trxName);
 		PO.copyValues (from, to, from.getAD_Client_ID(), from.getAD_Org_ID());
 		to.set_ValueNoCheck ("C_Invoice_ID", I_ZERO);
@@ -288,6 +296,7 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 		to.setProcessed (false);
 		//[ 1633721 ] Reverse Documents- Processing=Y
 		to.setProcessing(false);
+		to.setReversal(reversal);
 		//	delete references
 		to.setIsSelfService(false);
 		if (!setOrder)
@@ -2721,16 +2730,15 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 
 		//	Deep Copy
 		MInvoice reversal = null;
-		if (MSysConfig.getBooleanValue(MSysConfig.Invoice_ReverseUseNewNumber, true, getAD_Client_ID()))
-			reversal = copyFrom (this, reversalDateInvoiced, reversalDate, getC_DocType_ID(), isSOTrx(), false, get_TrxName(), true);
-		else 
-			reversal = copyFrom (this, reversalDateInvoiced, reversalDate, getC_DocType_ID(), isSOTrx(), false, get_TrxName(), true, getDocumentNo()+"^");
+		String documentNo = MSysConfig.getBooleanValue(MSysConfig.Invoice_ReverseUseNewNumber, true, getAD_Client_ID())
+				? null : getDocumentNo() + "^";
+		reversal = copyFrom (this, reversalDateInvoiced, reversalDate, getC_DocType_ID(),
+				isSOTrx(), false, get_TrxName(), true, documentNo, true);
 		if (reversal == null)
 		{
 			m_processMsg = "Could not create Invoice Reversal";
 			return null;
 		}
-		reversal.setReversal(true);
 
 		//	Reverse Line Qty
 		MInvoiceLine[] oLines = getLines(false);

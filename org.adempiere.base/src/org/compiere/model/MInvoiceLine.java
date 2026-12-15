@@ -961,13 +961,16 @@ public class MInvoiceLine extends X_C_InvoiceLine
 			}
 	    }
 
-		MTax tax = MTax.get(getCtx(), getC_Tax_ID());
-		if (tax != null
-			&& ((getParent().isSOTrx() && MTax.SOPOTYPE_PurchaseTax.equals(tax.getSOPOType()))
-				|| (!getParent().isSOTrx() && MTax.SOPOTYPE_SalesTax.equals(tax.getSOPOType()))))
+		if (!isReversal && (newRecord || is_ValueChanged(COLUMNNAME_C_Tax_ID)))
 		{
-			log.saveError("Error", Msg.parseTranslation(getCtx(), "@Invalid@ @C_Tax_ID@ (@SOPOType@)"));
-			return false;
+			MTax tax = MTax.get(getCtx(), getC_Tax_ID());
+			if (tax != null
+				&& ((getParent().isSOTrx() && MTax.SOPOTYPE_PurchaseTax.equals(tax.getSOPOType()))
+					|| (!getParent().isSOTrx() && MTax.SOPOTYPE_SalesTax.equals(tax.getSOPOType()))))
+			{
+				log.saveError("Error", Msg.parseTranslation(getCtx(), "@Invalid@ @C_Tax_ID@ (@SOPOType@)"));
+				return false;
+			}
 		}
 
 	    // See IDEMPIERE-6749 - price list including taxes combined with summary taxes are wrongly calculated
