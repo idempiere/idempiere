@@ -1387,7 +1387,7 @@ public class WUISettingsWindow extends Window {
 
 		boolean disabled = !res.isEditableAtScope();
 		final ToolBarButton[] resetBtnRef = new ToolBarButton[1];
-		java.util.function.Consumer<String> saveHandler = newVal -> {
+		java.util.function.Predicate<String> saveHandler = newVal -> {
 			try {
 				sysConfigService.saveValue(ctx, desc, clientId, effectiveOrgId, newVal, null);
 				showSavedPill(savedPill);
@@ -1398,9 +1398,11 @@ public class WUISettingsWindow extends Window {
 				if (resetBtnRef[0] != null) {
 					resetBtnRef[0].setVisible(updated.isCanResetToInherited());
 				}
+				return true;
 			} catch (Exception e) {
 				log.log(Level.WARNING, e.getMessage(), e);
 				Dialog.error(0, e.getLocalizedMessage());
+				return false;
 			}
 		};
 
@@ -1430,14 +1432,18 @@ public class WUISettingsWindow extends Window {
 	}
 
 	private Component createSysConfigEditor(UISettingDescriptor desc, String value, boolean disabled,
-			java.util.function.Consumer<String> onSave) {
+			java.util.function.Predicate<String> onSave) {
 		ValueType type = desc.getValueType();
 		if (type == ValueType.BOOLEAN) {
 			Checkbox cb = new Checkbox();
 			cb.setSclass("ui-settings-checkbox");
 			cb.setChecked("Y".equalsIgnoreCase(value) || "true".equalsIgnoreCase(value));
 			cb.setDisabled(disabled);
-			cb.addEventListener(Events.ON_CHECK, evt -> onSave.accept(cb.isChecked() ? "Y" : "N"));
+			cb.addEventListener(Events.ON_CHECK, evt -> {
+				if (!onSave.test(cb.isChecked() ? "Y" : "N")) {
+					cb.setChecked(!cb.isChecked());
+				}
+			});
 			return cb;
 		}
 		if (type == ValueType.INTEGER) {
@@ -1453,7 +1459,7 @@ public class WUISettingsWindow extends Window {
 			box.setDisabled(disabled);
 			Runnable commit = () -> {
 				String strVal = box.getValue() != null ? Integer.toString(box.getValue()) : "";
-				onSave.accept(strVal);
+				onSave.test(strVal);
 			};
 			box.addEventListener(Events.ON_CHANGE, evt -> commit.run());
 			box.addEventListener(Events.ON_OK, evt -> commit.run());
@@ -1480,17 +1486,48 @@ public class WUISettingsWindow extends Window {
 			combo.addEventListener(Events.ON_SELECT, evt -> {
 				Comboitem sel = combo.getSelectedItem();
 				if (sel != null) {
-					onSave.accept(sel.getValue());
+					onSave.test(sel.getValue());
 				}
 			});
 			if (type == ValueType.EDITABLE_CHOICE) {
 				combo.addEventListener(Events.ON_CHANGE, evt -> {
 					Comboitem sel = combo.getSelectedItem();
 					String v = sel != null ? sel.getValue() : combo.getValue();
-					onSave.accept(v != null ? v.trim() : "");
+					onSave.test(v != null ? v.trim() : "");
 				});
 			}
 			return combo;
+		}
+		if (type == ValueType.MULTI_CHOICE) {
+			Div group = new Div();
+			group.setSclass("ui-settings-multichoice");
+			Set<String> selected = SysConfigSettingService.parseMultiChoiceValues(desc, value);
+			List<Checkbox> checkboxes = new ArrayList<>();
+			for (ValueNamePair choice : desc.getChoices()) {
+				Checkbox cb = new Checkbox();
+				cb.setLabel(choice.getName());
+				cb.setSclass("ui-settings-multichoice-item");
+				cb.setAttribute("choiceValue", choice.getValue());
+				cb.setChecked(selected.contains(choice.getValue()));
+				cb.setDisabled(disabled);
+				checkboxes.add(cb);
+				group.appendChild(cb);
+			}
+			for (Checkbox cb : checkboxes) {
+				cb.addEventListener(Events.ON_CHECK, evt -> {
+					List<String> chosen = new ArrayList<>();
+					for (Checkbox item : checkboxes) {
+						if (item.isChecked()) {
+							chosen.add((String) item.getAttribute("choiceValue"));
+						}
+					}
+					String joined = String.join(desc.getMultiChoiceDelimiter(), chosen);
+					if (!onSave.test(joined)) {
+						cb.setChecked(!cb.isChecked());
+					}
+				});
+			}
+			return group;
 		}
 		if (type == ValueType.COLOR) {
 			Div colorWrap = new Div();
@@ -1510,7 +1547,7 @@ public class WUISettingsWindow extends Window {
 			Runnable commitText = () -> {
 				String v = text.getValue() != null ? text.getValue().trim() : "";
 				swatch.setStyle((!v.isEmpty() && isSafeCssColor(v)) ? "background-color: " + v + ";" : "");
-				onSave.accept(v);
+				onSave.test(v);
 			};
 			text.addEventListener(Events.ON_CHANGE, evt -> commitText.run());
 			text.addEventListener(Events.ON_OK, evt -> commitText.run());
@@ -1524,8 +1561,8 @@ public class WUISettingsWindow extends Window {
 		Textbox tb = new Textbox(value != null ? value : "");
 		tb.setSclass("ui-settings-textbox");
 		tb.setDisabled(disabled);
-		tb.addEventListener(Events.ON_CHANGE, evt -> onSave.accept(tb.getValue()));
-		tb.addEventListener(Events.ON_OK, evt -> onSave.accept(tb.getValue()));
+		tb.addEventListener(Events.ON_CHANGE, evt -> onSave.test(tb.getValue()));
+		tb.addEventListener(Events.ON_OK, evt -> onSave.test(tb.getValue()));
 		return tb;
 	}
 

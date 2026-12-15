@@ -336,4 +336,125 @@ public class UISettingsServiceTest extends AbstractTestCase {
 			Env.setContext(ctx, Env.AD_ROLE_ID, originalRoleId);
 		}
 	}
+
+	@Test
+	public void testSysConfigValidationAndMultiChoice() {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		int clientId = getAD_Client_ID();
+		SysConfigSettingService service = new SysConfigSettingService();
+
+		// 1. Verify ZK_DASHBOARD_CALENDAR_REQUEST_DISPLAY_MODE is registered as MULTI_CHOICE with validator
+		UISettingDescriptor calMode = UISettingRegistry.search(MSysConfig.ZK_DASHBOARD_CALENDAR_REQUEST_DISPLAY_MODE)
+				.stream()
+				.filter(d -> MSysConfig.ZK_DASHBOARD_CALENDAR_REQUEST_DISPLAY_MODE.equals(d.getKey()))
+				.findFirst()
+				.orElseThrow();
+		assertEquals(ValueType.MULTI_CHOICE, calMode.getValueType());
+		assertEquals("", calMode.getMultiChoiceDelimiter());
+		assertEquals(Set.of("C", "S", "U"), SysConfigSettingService.parseMultiChoiceValues(calMode, "CSU"));
+		assertEquals(Set.of("C", "S"), SysConfigSettingService.parseMultiChoiceValues(calMode, "CSX"));
+
+		// Seed a synthetic multi-choice key (empty delimiter, like CSU) editable at Tenant level
+		String flagKey = "TEST_MULTI_FLAG_" + System.nanoTime();
+		seedClientLevelSysConfig(ctx, flagKey, "CSU", trxName);
+		UISettingDescriptor flagDesc = UISettingDescriptor.builder(
+				flagKey, UISettingCategory.ID_DASHBOARD, ValueType.MULTI_CHOICE)
+				.label("Calendar Mode Test")
+				.choice("C", "Created By (C)")
+				.choice("S", "Sales Rep (S)")
+				.choice("U", "User/Contact (U)")
+				.multiChoiceDelimiter("")
+				.validator(val -> val.isEmpty() ? "At least one option is required" : null)
+				.defaultValue("CSU")
+				.build();
+
+		// Canonical ordering & deduplication
+		service.saveValue(ctx, flagDesc, clientId, 0, "UCC", trxName);
+		assertEquals("CU", service.resolve(ctx, flagDesc, clientId, 0, trxName).getEffectiveValue());
+
+		// Invalid character rejected
+		assertThrows(AdempiereException.class,
+				() -> service.saveValue(ctx, flagDesc, clientId, 0, "CSX", trxName),
+				"Invalid flag character should be rejected");
+
+		// Empty selection rejected by custom validator
+		AdempiereException emptyEx = assertThrows(AdempiereException.class,
+				() -> service.saveValue(ctx, flagDesc, clientId, 0, "", trxName),
+				"Empty selection should be rejected by custom validator");
+		assertTrue(emptyEx.getMessage().contains("At least one option is required"));
+
+		// 2. Comma-delimited MULTI_CHOICE (default delimiter)
+		String csvKey = "TEST_MULTI_CSV_" + System.nanoTime();
+		seedClientLevelSysConfig(ctx, csvKey, "PDF", trxName);
+		UISettingDescriptor csvDesc = UISettingDescriptor.builder(
+				csvKey, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.MULTI_CHOICE)
+				.label("Allowed Formats")
+				.choice("PDF", "PDF")
+				.choice("HTML", "HTML")
+				.choice("CSV", "CSV")
+				.defaultValue("PDF")
+				.build();
+
+		service.saveValue(ctx, csvDesc, clientId, 0, "CSV, PDF", trxName);
+		assertEquals("PDF,CSV", service.resolve(ctx, csvDesc, clientId, 0, trxName).getEffectiveValue());
+		assertEquals(Set.of("PDF", "CSV"), SysConfigSettingService.parseMultiChoiceValues(csvDesc, "PDF,CSV"));
+
+		assertThrows(AdempiereException.class,
+				() -> service.saveValue(ctx, csvDesc, clientId, 0, "PDF,DOCX", trxName),
+				"Unlisted multi-choice token should be rejected");
+
+		// Empty multi-choice is rejected cleanly because AD_SysConfig.Value is NOT NULL
+		assertThrows(AdempiereException.class,
+				() -> service.saveValue(ctx, csvDesc, clientId, 0, "", trxName),
+				"Empty multi-choice value should be rejected");
+
+		// 3. CHOICE validation
+		String choiceKey = "TEST_CHOICE_" + System.nanoTime();
+		seedClientLevelSysConfig(ctx, choiceKey, "A", trxName);
+		UISettingDescriptor choiceDesc = UISettingDescriptor.builder(
+				choiceKey, UISettingCategory.ID_APPEARANCE, ValueType.CHOICE)
+				.label("Choice Test")
+				.choice("A", "Option A")
+				.choice("B", "Option B")
+				.defaultValue("A")
+				.build();
+
+		service.saveValue(ctx, choiceDesc, clientId, 0, "B", trxName);
+		assertEquals("B", service.resolve(ctx, choiceDesc, clientId, 0, trxName).getEffectiveValue());
+		assertThrows(AdempiereException.class,
+				() -> service.saveValue(ctx, choiceDesc, clientId, 0, "Z", trxName),
+				"Unlisted CHOICE value should be rejected");
+
+		// 4. Pattern and custom ValueValidator hooks
+		String patternKey = "TEST_PATTERN_" + System.nanoTime();
+		seedClientLevelSysConfig(ctx, patternKey, "AB-12", trxName);
+		UISettingDescriptor patternDesc = UISettingDescriptor.builder(
+				patternKey, UISettingCategory.ID_APPEARANCE, ValueType.STRING)
+				.label("Pattern Test")
+				.pattern("^[A-Z]{2}-\\d{2}$", "Expected format AA-99")
+				.build();
+
+		service.saveValue(ctx, patternDesc, clientId, 0, "XY-99", trxName);
+		assertEquals("XY-99", service.resolve(ctx, patternDesc, clientId, 0, trxName).getEffectiveValue());
+		AdempiereException patEx = assertThrows(AdempiereException.class,
+				() -> service.saveValue(ctx, patternDesc, clientId, 0, "invalid", trxName),
+				"Non-matching pattern value should be rejected");
+		assertTrue(patEx.getMessage().contains("Expected format AA-99"));
+	}
+
+	private void seedClientLevelSysConfig(Properties ctx, String key, String value, String trxName) {
+		PO.setCrossTenantSafe();
+		try {
+			MSysConfig row = new MSysConfig(ctx, 0, trxName);
+			row.set_ValueNoCheck(MSysConfig.COLUMNNAME_AD_Client_ID, 0);
+			row.setAD_Org_ID(0);
+			row.setName(key);
+			row.setValue(value);
+			row.setConfigurationLevel(MSysConfig.CONFIGURATIONLEVEL_Client);
+			row.saveEx(trxName);
+		} finally {
+			PO.clearCrossTenantSafe();
+		}
+	}
 }

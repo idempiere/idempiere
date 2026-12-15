@@ -277,10 +277,15 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.reload(ReloadBehavior.RELOAD_PAGE)
 				.sequence(seq += 10).build());
 
-		list.add(UISettingDescriptor.builder(MSysConfig.ZK_DASHBOARD_CALENDAR_REQUEST_DISPLAY_MODE, UISettingCategory.ID_DASHBOARD, ValueType.STRING)
+		list.add(UISettingDescriptor.builder(MSysConfig.ZK_DASHBOARD_CALENDAR_REQUEST_DISPLAY_MODE, UISettingCategory.ID_DASHBOARD, ValueType.MULTI_CHOICE)
 				.group("Dashboard Layout & Refresh")
 				.label("Calendar Request Display Mode")
-				.description("Combination of C (Created By), S (Sales Rep), U (User/Contact) controlling which requests appear on the Calendar gadget.")
+				.description("Select which requests appear on the Calendar gadget (combination of C, S, and U).")
+				.choice("C", "Created By (C)")
+				.choice("S", "Sales Rep (S)")
+				.choice("U", "User/Contact (U)")
+				.multiChoiceDelimiter("")
+				.validator(val -> val.isEmpty() ? "At least one Calendar Request Display Mode (C, S, or U) must be selected." : null)
 				.defaultValue("CSU")
 				.reload(ReloadBehavior.RELOAD_PAGE)
 				.sequence(seq += 10).build());

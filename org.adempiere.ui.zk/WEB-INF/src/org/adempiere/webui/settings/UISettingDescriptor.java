@@ -25,6 +25,9 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
+import java.util.Properties;
+import java.util.function.Function;
+import java.util.regex.Pattern;
 
 import org.compiere.util.ValueNamePair;
 
@@ -42,7 +45,22 @@ public final class UISettingDescriptor {
 		STRING,
 		CHOICE,
 		EDITABLE_CHOICE,
+		MULTI_CHOICE,
 		COLOR
+	}
+
+	/**
+	 * Custom validation hook for a setting value before persistence.
+	 */
+	@FunctionalInterface
+	public interface ValueValidator {
+		/**
+		 * Validate a normalized setting value.
+		 * @param ctx context (for translations or dictionary lookups if needed)
+		 * @param value normalized value to validate
+		 * @return {@code null} (or empty string) if valid, or a user-facing error message if invalid
+		 */
+		String validate(Properties ctx, String value);
 	}
 
 	/**
@@ -63,10 +81,12 @@ public final class UISettingDescriptor {
 	private final String defaultDescription;
 	private final ValueType valueType;
 	private final List<ValueNamePair> choices;
+	private final String multiChoiceDelimiter;
 	private final String defaultValue;
 	private final ReloadBehavior reloadBehavior;
 	private final Integer minInt;
 	private final Integer maxInt;
+	private final ValueValidator validator;
 	private final int sequence;
 
 	private UISettingDescriptor(Builder builder) {
@@ -81,10 +101,12 @@ public final class UISettingDescriptor {
 		this.choices = builder.choices != null
 				? Collections.unmodifiableList(new ArrayList<>(builder.choices))
 				: List.of();
+		this.multiChoiceDelimiter = builder.multiChoiceDelimiter != null ? builder.multiChoiceDelimiter : ",";
 		this.defaultValue = builder.defaultValue;
 		this.reloadBehavior = builder.reloadBehavior != null ? builder.reloadBehavior : ReloadBehavior.IMMEDIATE;
 		this.minInt = builder.minInt;
 		this.maxInt = builder.maxInt;
+		this.validator = builder.validator;
 		this.sequence = builder.sequence;
 	}
 
@@ -135,6 +157,14 @@ public final class UISettingDescriptor {
 		return choices;
 	}
 
+	/**
+	 * @return delimiter used to join and split {@link ValueType#MULTI_CHOICE} values (defaults to {@code ","};
+	 *         empty string {@code ""} means single-character/concatenated flags such as {@code "CSU"})
+	 */
+	public String getMultiChoiceDelimiter() {
+		return multiChoiceDelimiter;
+	}
+
 	public String getDefaultValue() {
 		return defaultValue;
 	}
@@ -149,6 +179,13 @@ public final class UISettingDescriptor {
 
 	public Integer getMaxInt() {
 		return maxInt;
+	}
+
+	/**
+	 * @return optional custom validator invoked before persisting a value, or {@code null}
+	 */
+	public ValueValidator getValidator() {
+		return validator;
 	}
 
 	public int getSequence() {
@@ -187,10 +224,12 @@ public final class UISettingDescriptor {
 		private String descriptionKey;
 		private String defaultDescription = "";
 		private List<ValueNamePair> choices;
+		private String multiChoiceDelimiter = ",";
 		private String defaultValue;
 		private ReloadBehavior reloadBehavior = ReloadBehavior.IMMEDIATE;
 		private Integer minInt;
 		private Integer maxInt;
+		private ValueValidator validator;
 		private int sequence = 100;
 
 		private Builder(String key, String categoryId, ValueType valueType) {
@@ -244,6 +283,17 @@ public final class UISettingDescriptor {
 			return this;
 		}
 
+		/**
+		 * Set the delimiter used to join and split {@link ValueType#MULTI_CHOICE} values.
+		 * Use {@code ""} for concatenated flag characters (e.g. {@code "CSU"}).
+		 * @param delimiter delimiter string (defaults to {@code ","})
+		 * @return this builder
+		 */
+		public Builder multiChoiceDelimiter(String delimiter) {
+			this.multiChoiceDelimiter = delimiter != null ? delimiter : "";
+			return this;
+		}
+
 		public Builder reload(ReloadBehavior reloadBehavior) {
 			this.reloadBehavior = reloadBehavior;
 			return this;
@@ -253,6 +303,39 @@ public final class UISettingDescriptor {
 			this.minInt = minInt;
 			this.maxInt = maxInt;
 			return this;
+		}
+
+		/**
+		 * Register a custom validation hook evaluated before persisting a value.
+		 * @param validator validator returning {@code null} when valid or an error message when invalid
+		 * @return this builder
+		 */
+		public Builder validator(ValueValidator validator) {
+			this.validator = validator;
+			return this;
+		}
+
+		/**
+		 * Convenience overload for a context-free validation hook.
+		 * @param validator function returning {@code null} when valid or an error message when invalid
+		 * @return this builder
+		 */
+		public Builder validator(Function<String, String> validator) {
+			this.validator = validator != null ? (ctx, value) -> validator.apply(value) : null;
+			return this;
+		}
+
+		/**
+		 * Register a regular-expression validation rule.
+		 * @param regex full-match regular expression
+		 * @param errorMessage user-facing error message when the value does not match
+		 * @return this builder
+		 */
+		public Builder pattern(String regex, String errorMessage) {
+			Objects.requireNonNull(regex, "regex must not be null");
+			Pattern compiled = Pattern.compile(regex);
+			String msg = errorMessage != null ? errorMessage : ("Invalid format (must match " + regex + ")");
+			return validator((ctx, value) -> compiled.matcher(value != null ? value : "").matches() ? null : msg);
 		}
 
 		public Builder sequence(int sequence) {

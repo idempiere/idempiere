@@ -22,12 +22,17 @@
 package org.adempiere.webui.settings;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.webui.settings.UISettingDescriptor.ValueType;
+import org.adempiere.webui.settings.UISettingDescriptor.ValueValidator;
 import org.compiere.model.MOrg;
 import org.compiere.model.MRole;
 import org.compiere.model.MSysConfig;
@@ -41,6 +46,7 @@ import org.compiere.util.Env;
 import org.compiere.util.KeyNamePair;
 import org.compiere.util.Msg;
 import org.compiere.util.Util;
+import org.compiere.util.ValueNamePair;
 
 /**
  * Service encapsulating role-based permission checks, System / Tenant / Organization
@@ -316,7 +322,7 @@ public class SysConfigSettingService {
 					targetOrgId > 0 ? "ThisIsSystemOrTenantParameter" : "ThisIsSystemParameter"));
 		}
 
-		String normalized = normalizeAndValidate(desc, newValue);
+		String normalized = normalizeAndValidate(ctx, desc, newValue);
 
 		MSysConfig record = new Query(ctx, MSysConfig.Table_Name,
 				"Name=? AND AD_Client_ID=? AND AD_Org_ID=?", trxName)
@@ -385,14 +391,71 @@ public class SysConfigSettingService {
 	}
 
 	/**
-	 * Validate and normalize a user-supplied value against the descriptor's {@link ValueType}.
+	 * Parse a {@link ValueType#MULTI_CHOICE} value string into the set of selected choice values.
+	 * Unrecognized tokens are ignored so that legacy or manually edited database values
+	 * can still be rendered safely in the UI.
+	 * @param desc setting descriptor
+	 * @param rawValue stored or user-supplied value
+	 * @return ordered set of matched choice values
 	 */
-	private String normalizeAndValidate(UISettingDescriptor desc, String rawValue) {
-		String val = rawValue != null ? rawValue.trim() : "";
-		if (desc.getValueType() == ValueType.BOOLEAN) {
-			return ("Y".equalsIgnoreCase(val) || "true".equalsIgnoreCase(val)) ? "Y" : "N";
+	public static Set<String> parseMultiChoiceValues(UISettingDescriptor desc, String rawValue) {
+		Set<String> selected = new LinkedHashSet<>();
+		if (desc == null || Util.isEmpty(rawValue, true)) {
+			return selected;
 		}
-		if (desc.getValueType() == ValueType.INTEGER) {
+		String val = rawValue.trim();
+		String delimiter = desc.getMultiChoiceDelimiter();
+		List<ValueNamePair> choices = desc.getChoices();
+		if (delimiter.isEmpty()) {
+			List<String> keysByLength = new ArrayList<>();
+			for (ValueNamePair choice : choices) {
+				if (!Util.isEmpty(choice.getValue(), false)) {
+					keysByLength.add(choice.getValue());
+				}
+			}
+			keysByLength.sort(Comparator.comparingInt(String::length).reversed());
+			int idx = 0;
+			while (idx < val.length()) {
+				String matched = null;
+				for (String key : keysByLength) {
+					if (val.startsWith(key, idx)) {
+						matched = key;
+						break;
+					}
+				}
+				if (matched != null) {
+					selected.add(matched);
+					idx += matched.length();
+				} else {
+					idx++;
+				}
+			}
+		} else {
+			Set<String> allowed = new LinkedHashSet<>();
+			for (ValueNamePair choice : choices) {
+				allowed.add(choice.getValue());
+			}
+			String[] tokens = val.split(Pattern.quote(delimiter));
+			for (String token : tokens) {
+				String t = token.trim();
+				if (!t.isEmpty() && (allowed.isEmpty() || allowed.contains(t))) {
+					selected.add(t);
+				}
+			}
+		}
+		return selected;
+	}
+
+	/**
+	 * Validate and normalize a user-supplied value against the descriptor's {@link ValueType}
+	 * and optional {@link ValueValidator}.
+	 */
+	private String normalizeAndValidate(Properties ctx, UISettingDescriptor desc, String rawValue) {
+		String val = rawValue != null ? rawValue.trim() : "";
+		String normalized;
+		if (desc.getValueType() == ValueType.BOOLEAN) {
+			normalized = ("Y".equalsIgnoreCase(val) || "true".equalsIgnoreCase(val)) ? "Y" : "N";
+		} else if (desc.getValueType() == ValueType.INTEGER) {
 			if (val.isEmpty()) {
 				val = desc.getDefaultValue() != null ? desc.getDefaultValue() : "0";
 			}
@@ -408,9 +471,104 @@ public class SysConfigSettingService {
 			if (desc.getMaxInt() != null && parsed > desc.getMaxInt()) {
 				throw new AdempiereException(desc.getDefaultLabel() + " must be at most " + desc.getMaxInt());
 			}
-			return Integer.toString(parsed);
+			normalized = Integer.toString(parsed);
+		} else if (desc.getValueType() == ValueType.CHOICE) {
+			List<ValueNamePair> choices = desc.getChoices();
+			if (!choices.isEmpty()) {
+				boolean matched = false;
+				for (ValueNamePair choice : choices) {
+					if (choice.getValue().equals(val)) {
+						matched = true;
+						break;
+					}
+				}
+				if (!matched) {
+					throw new AdempiereException("Invalid value for " + desc.getDefaultLabel() + ": " + val);
+				}
+			}
+			normalized = val;
+		} else if (desc.getValueType() == ValueType.MULTI_CHOICE) {
+			normalized = normalizeAndValidateMultiChoice(desc, val);
+		} else {
+			normalized = val;
 		}
-		return val;
+
+		ValueValidator validator = desc.getValidator();
+		if (validator != null) {
+			String error = validator.validate(ctx, normalized);
+			if (!Util.isEmpty(error, true)) {
+				throw new AdempiereException(error);
+			}
+		}
+		if (desc.getValueType() == ValueType.MULTI_CHOICE && normalized.isEmpty()) {
+			throw new AdempiereException(desc.getDefaultLabel() + ": at least one option must be selected");
+		}
+		return normalized;
+	}
+
+	private String normalizeAndValidateMultiChoice(UISettingDescriptor desc, String val) {
+		if (val.isEmpty()) {
+			return "";
+		}
+		List<ValueNamePair> choices = desc.getChoices();
+		String delimiter = desc.getMultiChoiceDelimiter();
+		Set<String> selected = new LinkedHashSet<>();
+
+		if (delimiter.isEmpty()) {
+			if (choices.isEmpty()) {
+				return val;
+			}
+			List<String> keysByLength = new ArrayList<>();
+			for (ValueNamePair choice : choices) {
+				if (!Util.isEmpty(choice.getValue(), false)) {
+					keysByLength.add(choice.getValue());
+				}
+			}
+			keysByLength.sort(Comparator.comparingInt(String::length).reversed());
+			int idx = 0;
+			while (idx < val.length()) {
+				String matched = null;
+				for (String key : keysByLength) {
+					if (val.startsWith(key, idx)) {
+						matched = key;
+						break;
+					}
+				}
+				if (matched == null) {
+					throw new AdempiereException("Invalid option '" + val.charAt(idx) + "' for " + desc.getDefaultLabel());
+				}
+				selected.add(matched);
+				idx += matched.length();
+			}
+		} else {
+			Set<String> allowed = new LinkedHashSet<>();
+			for (ValueNamePair choice : choices) {
+				allowed.add(choice.getValue());
+			}
+			String[] tokens = val.split(Pattern.quote(delimiter));
+			for (String token : tokens) {
+				String t = token.trim();
+				if (t.isEmpty()) {
+					continue;
+				}
+				if (!allowed.isEmpty() && !allowed.contains(t)) {
+					throw new AdempiereException("Invalid option '" + t + "' for " + desc.getDefaultLabel());
+				}
+				selected.add(t);
+			}
+		}
+
+		if (choices.isEmpty()) {
+			return String.join(delimiter, selected);
+		}
+		// Preserve canonical choice order and deduplicate
+		List<String> ordered = new ArrayList<>();
+		for (ValueNamePair choice : choices) {
+			if (selected.contains(choice.getValue())) {
+				ordered.add(choice.getValue());
+			}
+		}
+		return String.join(delimiter, ordered);
 	}
 
 	private void resetSysConfigCache() {

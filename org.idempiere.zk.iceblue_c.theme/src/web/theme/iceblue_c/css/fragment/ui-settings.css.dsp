@@ -420,6 +420,19 @@
 	width: 220px;
 }
 
+.ui-settings-multichoice {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 8px 14px;
+}
+
+.ui-settings-multichoice-item {
+	font-size: 12.5px;
+	color: #334155;
+	white-space: nowrap;
+}
+
 .ui-settings-color-wrap {
 	display: flex;
 	align-items: center;
