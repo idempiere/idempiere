@@ -963,8 +963,8 @@ public class MInvoiceLine extends X_C_InvoiceLine
 
 		if (!isReversal && (newRecord || is_ValueChanged(COLUMNNAME_C_Tax_ID)))
 		{
-			MTax tax = MTax.get(getCtx(), getC_Tax_ID());
-			if (tax != null
+			MTax tax = new MTax(getCtx(), getC_Tax_ID(), get_TrxName());
+			if (tax.get_ID() > 0
 				&& ((getParent().isSOTrx() && MTax.SOPOTYPE_PurchaseTax.equals(tax.getSOPOType()))
 					|| (!getParent().isSOTrx() && MTax.SOPOTYPE_SalesTax.equals(tax.getSOPOType()))))
 			{

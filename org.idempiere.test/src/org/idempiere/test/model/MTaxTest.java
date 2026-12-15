@@ -27,6 +27,7 @@ package org.idempiere.test.model;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
@@ -182,6 +183,96 @@ public class MTaxTest extends AbstractTestCase {
 		}
 	}
 
+	@Test
+	public void testTaxValidationUsesCurrentTransaction() {
+		MTax tax = null;
+		try {
+			tax = createTaxForSOPOTypeTest("testTaxValidationUsesCurrentTransaction", MTax.SOPOTYPE_PurchaseTax);
+			CacheMgt.get().reset();
+			assertEquals(MTax.SOPOTYPE_PurchaseTax, MTax.get(Env.getCtx(), tax.get_ID()).getSOPOType());
+
+			MTax taxInTrx = new MTax(Env.getCtx(), tax.get_ID(), getTrxName());
+			taxInTrx.setSOPOType(MTax.SOPOTYPE_Both);
+			taxInTrx.saveEx();
+
+			assertTrue(saveOrderLineWithTax(true, tax.get_ID()), "Sales order should see the uncommitted tax type");
+			assertTrue(saveInvoiceLineWithTax(true, tax.get_ID()), "Sales invoice should see the uncommitted tax type");
+		} finally {
+			rollback();
+			if (tax != null)
+				tax.deleteEx(true);
+			CacheMgt.get().reset();
+		}
+	}
+
+	@Test
+	public void testCopyFromRollsBackWhenTaxValidationFails() {
+		MTax bothTax = null;
+		MTax salesTax = null;
+		try {
+			bothTax = createTaxForSOPOTypeTest("testCopyFromTaxBoth", MTax.SOPOTYPE_Both);
+			salesTax = createTaxForSOPOTypeTest("testCopyFromTaxSales", MTax.SOPOTYPE_SalesTax);
+			CacheMgt.get().reset();
+
+			String orderDescription = "testCopyFromOrderTaxFailure";
+			MOrder sourceOrder = new MOrder(Env.getCtx(), 0, getTrxName());
+			sourceOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			sourceOrder.setC_DocTypeTarget_ID();
+			sourceOrder.setDateOrdered(getLoginDate());
+			sourceOrder.setDatePromised(getLoginDate());
+			sourceOrder.setDescription(orderDescription);
+			sourceOrder.saveEx();
+			saveOrderCopyTestLine(sourceOrder, 10, bothTax.get_ID());
+			saveOrderCopyTestLine(sourceOrder, 20, salesTax.get_ID());
+
+			String invoiceDescription = "testCopyFromInvoiceTaxFailure";
+			MInvoice sourceInvoice = new MInvoice(Env.getCtx(), 0, getTrxName());
+			sourceInvoice.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			sourceInvoice.setIsSOTrx(true);
+			sourceInvoice.setC_DocTypeTarget_ID();
+			sourceInvoice.setDateInvoiced(getLoginDate());
+			sourceInvoice.setDateAcct(getLoginDate());
+			sourceInvoice.setDescription(invoiceDescription);
+			sourceInvoice.saveEx();
+			saveInvoiceCopyTestLine(sourceInvoice, 10, bothTax.get_ID());
+			saveInvoiceCopyTestLine(sourceInvoice, 20, salesTax.get_ID());
+
+			MTax salesTaxInTrx = new MTax(Env.getCtx(), salesTax.get_ID(), getTrxName());
+			salesTaxInTrx.setSOPOType(MTax.SOPOTYPE_PurchaseTax);
+			salesTaxInTrx.saveEx();
+			CacheMgt.get().reset();
+
+			int orderCount = new Query(Env.getCtx(), MOrder.Table_Name, "Description=?", getTrxName())
+					.setParameters(orderDescription)
+					.setClient_ID()
+					.count();
+			assertThrows(IllegalStateException.class, () -> MOrder.copyFrom(sourceOrder, getLoginDate(),
+					sourceOrder.getC_DocTypeTarget_ID(), true, false, false, getTrxName()));
+			assertEquals(orderCount, new Query(Env.getCtx(), MOrder.Table_Name, "Description=?", getTrxName())
+					.setParameters(orderDescription)
+					.setClient_ID()
+					.count(), "Failed order copy must not leave a partial document");
+
+			int invoiceCount = new Query(Env.getCtx(), MInvoice.Table_Name, "Description=?", getTrxName())
+					.setParameters(invoiceDescription)
+					.setClient_ID()
+					.count();
+			assertThrows(IllegalStateException.class, () -> MInvoice.copyFrom(sourceInvoice, getLoginDate(),
+					getLoginDate(), sourceInvoice.getC_DocTypeTarget_ID(), true, false, getTrxName(), true));
+			assertEquals(invoiceCount, new Query(Env.getCtx(), MInvoice.Table_Name, "Description=?", getTrxName())
+					.setParameters(invoiceDescription)
+					.setClient_ID()
+					.count(), "Failed invoice copy must not leave a partial document");
+		} finally {
+			rollback();
+			if (bothTax != null)
+				bothTax.deleteEx(true);
+			if (salesTax != null)
+				salesTax.deleteEx(true);
+			CacheMgt.get().reset();
+		}
+	}
+
 	private MTax createTaxForSOPOTypeTest(String name, String soPoType) {
 		MTax tax = new MTax(Env.getCtx(), 0, null);
 		tax.setName(name);
@@ -190,6 +281,16 @@ public class MTaxTest extends AbstractTestCase {
 		tax.setSOPOType(soPoType);
 		tax.saveEx();
 		return tax;
+	}
+
+	private void saveOrderCopyTestLine(MOrder order, int lineNo, int taxId) {
+		MOrderLine line = new MOrderLine(order);
+		line.setLine(lineNo);
+		line.setC_Charge_ID(DictionaryIDs.C_Charge.FREIGHT.id);
+		line.setQty(Env.ONE);
+		line.setPriceEntered(Env.ONE);
+		line.setC_Tax_ID(taxId);
+		line.saveEx();
 	}
 
 	private boolean saveOrderLineWithTax(boolean isSOTrx, int taxId) {
@@ -217,6 +318,16 @@ public class MTaxTest extends AbstractTestCase {
 		line.setPriceEntered(Env.ONE);
 		line.setC_Tax_ID(taxId);
 		return line;
+	}
+
+	private void saveInvoiceCopyTestLine(MInvoice invoice, int lineNo, int taxId) {
+		MInvoiceLine line = new MInvoiceLine(invoice);
+		line.setLine(lineNo);
+		line.setC_Charge_ID(DictionaryIDs.C_Charge.FREIGHT.id);
+		line.setQty(Env.ONE);
+		line.setPriceEntered(Env.ONE);
+		line.setC_Tax_ID(taxId);
+		line.saveEx();
 	}
 
 	private boolean saveInvoiceLineWithTax(boolean isSOTrx, int taxId) {

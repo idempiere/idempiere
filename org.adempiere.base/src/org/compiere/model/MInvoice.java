@@ -22,6 +22,7 @@ import java.math.RoundingMode;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -54,6 +55,7 @@ import org.compiere.util.Env;
 import org.compiere.util.KeyNamePair;
 import org.compiere.util.Msg;
 import org.compiere.util.TimeUtil;
+import org.compiere.util.Trx;
 import org.compiere.util.Util;
 import org.idempiere.print.ReportContentRequest;
 import org.eevolution.model.MPPProductBOM;
@@ -264,6 +266,29 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 		int C_DocTypeTarget_ID, boolean isSOTrx, boolean counter,
 		String trxName, boolean setOrder, String documentNo, boolean reversal)
 	{
+		String copyTrxName = trxName;
+		if (copyTrxName == null || copyTrxName.isEmpty())
+			copyTrxName = from.get_TrxName();
+		Trx trx = getCopyTrx(copyTrxName);
+		Savepoint savepoint = setCopySavepoint(trx);
+		try
+		{
+			MInvoice invoice = copyFromInternal(from, dateDoc, dateAcct, C_DocTypeTarget_ID, isSOTrx,
+					counter, copyTrxName, setOrder, documentNo, reversal);
+			releaseCopySavepoint(trx, savepoint);
+			return invoice;
+		}
+		catch (RuntimeException e)
+		{
+			rollbackCopy(trx, savepoint, e);
+			throw e;
+		}
+	}
+
+	private static MInvoice copyFromInternal (MInvoice from, Timestamp dateDoc, Timestamp dateAcct,
+		int C_DocTypeTarget_ID, boolean isSOTrx, boolean counter,
+		String trxName, boolean setOrder, String documentNo, boolean reversal)
+	{
 		MInvoice to = new MInvoice (from.getCtx(), 0, trxName);
 		PO.copyValues (from, to, from.getAD_Client_ID(), from.getAD_Org_ID());
 		to.set_ValueNoCheck ("C_Invoice_ID", I_ZERO);
@@ -333,10 +358,68 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 			from.setRef_Invoice_ID(to.getC_Invoice_ID());
 
 		//	Lines
-		if (to.copyLinesFrom(from, counter, setOrder) == 0)
+		int expectedLineCount = from.getLines(false).length;
+		int copiedLineCount = to.copyLinesFrom(from, counter, setOrder);
+		if (expectedLineCount == 0 || copiedLineCount != expectedLineCount)
 			throw new IllegalStateException("Could not create Invoice Lines");
 
 		return to;
+	}
+
+	private static Trx getCopyTrx(String trxName)
+	{
+		return trxName == null || trxName.isEmpty() ? null : Trx.get(trxName, true);
+	}
+
+	private static Savepoint setCopySavepoint(Trx trx)
+	{
+		if (trx == null)
+			return null;
+		try
+		{
+			Savepoint savepoint = trx.setSavepoint(null);
+			if (savepoint == null)
+				throw new IllegalStateException("Could not create savepoint for invoice copy");
+			return savepoint;
+		}
+		catch (SQLException e)
+		{
+			throw new DBException(e);
+		}
+	}
+
+	private static void releaseCopySavepoint(Trx trx, Savepoint savepoint)
+	{
+		if (trx == null || savepoint == null)
+			return;
+		try
+		{
+			trx.releaseSavepoint(savepoint);
+		}
+		catch (SQLException e)
+		{
+			s_log.log(Level.WARNING, "Could not release invoice copy savepoint", e);
+		}
+	}
+
+	private static void rollbackCopy(Trx trx, Savepoint savepoint, RuntimeException exception)
+	{
+		if (trx == null || savepoint == null)
+			return;
+		try
+		{
+			if (!trx.rollback(savepoint))
+			{
+				IllegalStateException rollbackError = new IllegalStateException("Could not roll back failed invoice copy");
+				exception.addSuppressed(rollbackError);
+				s_log.log(Level.SEVERE, rollbackError.getMessage(), rollbackError);
+			}
+		}
+		catch (SQLException e)
+		{
+			exception.addSuppressed(e);
+			s_log.log(Level.SEVERE, "Could not roll back failed invoice copy", e);
+		}
 	}
 	
 	/** 
@@ -1007,6 +1090,8 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 			line.setProcessed(false);
 			if (line.save(get_TrxName()))
 				count++;
+			else
+				throw new IllegalStateException("Could not copy Invoice Line " + fromLine.getLine());
 			//	Cross Link
 			if (counter)
 			{
@@ -1019,7 +1104,7 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 			line.allocateLandedCosts();
 		}
 		if (fromLines.length != count)
-			log.log(Level.SEVERE, "Line difference - From=" + fromLines.length + " <> Saved=" + count);
+			throw new IllegalStateException("Could not copy all Invoice Lines");
 		return count;
 	}	//	copyLinesFrom
 
