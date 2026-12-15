@@ -52,11 +52,13 @@ import org.adempiere.webui.settings.WUISettingsWindow.ActiveTargetType;
 import org.adempiere.webui.settings.WUISettingsWindow.ActiveWindowContext;
 import org.compiere.model.MPreference;
 import org.compiere.model.MSysConfig;
+import org.compiere.model.MUserDefWin;
 import org.compiere.model.MUserPreference;
 import org.compiere.model.SystemIDs;
 import org.compiere.util.Env;
 import org.compiere.util.KeyNamePair;
 import org.idempiere.test.AbstractTestCase;
+import org.idempiere.test.DictionaryIDs;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -272,5 +274,41 @@ public class UISettingsServiceTest extends AbstractTestCase {
 		assertEquals(0, formCtx.getAD_Window_ID());
 
 		assertNull(ActiveWindowContext.from((org.zkoss.zk.ui.Component) null));
+	}
+
+	@Test
+	public void testNotAdvancedRoleCannotManageSysConfig() {
+		Properties ctx = Env.getCtx();
+		int originalRoleId = Env.getAD_Role_ID(ctx);
+		int clientId = getAD_Client_ID();
+		String trxName = getTrxName();
+
+		try {
+			Env.setContext(ctx, Env.AD_ROLE_ID, DictionaryIDs.AD_Role.GARDEN_WORLD_ADMIN_NOT_ADVANCED.id);
+
+			SysConfigSettingService sysConfigService = new SysConfigSettingService();
+			assertFalse(sysConfigService.canManageSysConfig(ctx),
+					"GardenWorld Admin Not Advanced role should not have SysConfig write access");
+
+			UISettingDescriptor desc = UISettingDescriptor.builder(
+					"TEST_NOT_ADVANCED_" + System.nanoTime(), UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
+					.label("Test Not Advanced")
+					.defaultValue("N")
+					.build();
+
+			assertThrows(AdempiereException.class,
+					() -> sysConfigService.saveValue(ctx, desc, clientId, 0, "Y", trxName),
+					"Not-Advanced role should be blocked from saving AD_SysConfig");
+			assertThrows(AdempiereException.class,
+					() -> sysConfigService.resetOverride(ctx, desc, clientId, 0, trxName),
+					"Not-Advanced role should be blocked from resetting AD_SysConfig");
+
+			UserCustomizationService customizationService = new UserCustomizationService();
+			List<AdminHubItem> hubItems = customizationService.listAdminHubTargets(ctx);
+			assertTrue(hubItems.stream().noneMatch(i -> MUserDefWin.Table_Name.equals(i.getTableName())),
+					"Not-Advanced role should not see advanced Window Customization hub item");
+		} finally {
+			Env.setContext(ctx, Env.AD_ROLE_ID, originalRoleId);
+		}
 	}
 }

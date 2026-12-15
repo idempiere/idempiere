@@ -31,6 +31,10 @@ import org.adempiere.webui.settings.UISettingDescriptor.ValueType;
 import org.compiere.model.MOrg;
 import org.compiere.model.MRole;
 import org.compiere.model.MSysConfig;
+import org.compiere.model.MTab;
+import org.compiere.model.MTable;
+import org.compiere.model.MUserDefTab;
+import org.compiere.model.MWindow;
 import org.compiere.model.Query;
 import org.compiere.util.CacheMgt;
 import org.compiere.util.Env;
@@ -130,7 +134,27 @@ public class SysConfigSettingService {
 		if (windowId <= 0)
 			return false;
 		Boolean access = role.getWindowAccess(windowId);
-		return Boolean.TRUE.equals(access);
+		if (!Boolean.TRUE.equals(access))
+			return false;
+		MWindow window = MWindow.get(ctx, windowId);
+		if (window == null || !window.isActive() || MWindow.WINDOWTYPE_QueryOnly.equals(window.getWindowType()))
+			return false;
+		MTable table = MTable.get(ctx, MSysConfig.Table_ID);
+		if (table != null && !role.canView(ctx, table.getAccessLevel()))
+			return false;
+		for (MTab tab : window.getTabs(false, null)) {
+			if (!tab.isActive() || tab.getAD_Table_ID() != MSysConfig.Table_ID)
+				continue;
+			if (tab.isAdvancedTab() && !role.isAccessAdvanced())
+				continue;
+			boolean readOnly = tab.isReadOnly();
+			MUserDefTab userDef = MUserDefTab.get(ctx, tab.getAD_Tab_ID(), windowId);
+			if (userDef != null && userDef.getIsReadOnly() != null)
+				readOnly = MUserDefTab.ISREADONLY_Yes.equals(userDef.getIsReadOnly());
+			if (!readOnly)
+				return true;
+		}
+		return false;
 	}
 
 	/**

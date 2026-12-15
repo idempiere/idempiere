@@ -45,6 +45,7 @@ import org.compiere.model.MRole;
 import org.compiere.model.MStatusLine;
 import org.compiere.model.MStyle;
 import org.compiere.model.MTab;
+import org.compiere.model.MTable;
 import org.compiere.model.MToolBarButtonRestrict;
 import org.compiere.model.MUserDefForm;
 import org.compiere.model.MUserDefInfo;
@@ -601,13 +602,46 @@ public class UserCustomizationService {
 		return items;
 	}
 
+	/**
+	 * Check whether the current role can open the given window for the specified table,
+	 * taking window access, table access, and advanced tab restrictions into account.
+	 * @param ctx context
+	 * @param windowId AD_Window_ID
+	 * @param tableId AD_Table_ID (or &lt;= 0 to check any top-level tab)
+	 * @return true if the role can open the window
+	 */
+	public boolean canAccessWindow(Properties ctx, int windowId, int tableId) {
+		if (windowId <= 0)
+			return false;
+		MRole role = MRole.getDefault(ctx, false);
+		if (role == null || role.getWindowAccess(windowId) == null)
+			return false;
+		MWindow window = MWindow.get(ctx, windowId);
+		if (window == null || !window.isActive())
+			return false;
+		for (MTab tab : window.getTabs(false, null)) {
+			if (!tab.isActive())
+				continue;
+			if (tableId > 0 && tab.getAD_Table_ID() != tableId)
+				continue;
+			if (tableId <= 0 && tab.getTabLevel() != 0)
+				continue;
+			if (tab.isAdvancedTab() && !role.isAccessAdvanced())
+				continue;
+			if (!role.isTableAccess(tab.getAD_Table_ID(), true))
+				continue;
+			MTable table = MTable.get(ctx, tab.getAD_Table_ID());
+			if (table != null && !role.canView(ctx, table.getAccessLevel()))
+				continue;
+			return true;
+		}
+		return false;
+	}
+
 	private void addHubItem(Properties ctx, List<AdminHubItem> items, int tableId, String tableName,
 			String fallbackTitle, String description, String iconSclass) {
 		int windowId = Env.getZoomWindowID(tableId, 0);
-		if (windowId <= 0)
-			return;
-		MRole role = MRole.getDefault(ctx, false);
-		if (role == null || role.getWindowAccess(windowId) == null)
+		if (!canAccessWindow(ctx, windowId, tableId))
 			return;
 
 		MWindow win = MWindow.get(ctx, windowId);

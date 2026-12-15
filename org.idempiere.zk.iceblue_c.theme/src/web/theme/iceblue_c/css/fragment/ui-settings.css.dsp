@@ -120,8 +120,9 @@
 .ui-settings-nav-item.z-toolbarbutton {
 	display: flex !important;
 	align-items: center !important;
-	gap: 8px;
+	justify-content: flex-start !important;
 	width: 100% !important;
+	box-sizing: border-box;
 	padding: 8px 10px !important;
 	border-radius: 6px !important;
 	border: none !important;
@@ -131,6 +132,21 @@
 	font-size: 12.5px !important;
 	font-weight: 500;
 	transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.ui-settings-nav-item.z-toolbarbutton .z-toolbarbutton-content {
+	display: flex !important;
+	align-items: center !important;
+	justify-content: flex-start !important;
+	gap: 8px;
+	width: 100%;
+	text-align: left !important;
+}
+
+.ui-settings-nav-item.z-toolbarbutton [class^="z-icon-"] {
+	width: 16px;
+	text-align: center;
+	flex-shrink: 0;
 }
 
 .ui-settings-nav-item.z-toolbarbutton:hover {

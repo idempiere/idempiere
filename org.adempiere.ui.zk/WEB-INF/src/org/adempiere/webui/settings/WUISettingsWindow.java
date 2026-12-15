@@ -100,6 +100,7 @@ import org.zkoss.zul.Div;
 import org.zkoss.zul.Intbox;
 import org.zkoss.zul.Span;
 import org.zkoss.zul.Tabpanel;
+import org.zkoss.zul.Toolbarbutton;
 
 /**
  * Unified, role-aware UI Settings and Customization Center displayed as an embedded desktop tab.
@@ -277,7 +278,7 @@ public class WUISettingsWindow extends Window {
 	private final boolean canManageSysConfig;
 	private final List<AdminHubItem> adminHubItems;
 	private final List<UISettingCategory> visibleCategories = new ArrayList<>();
-	private final Map<String, ToolBarButton> navButtons = new LinkedHashMap<>();
+	private final Map<String, Toolbarbutton> navButtons = new LinkedHashMap<>();
 
 	private ActiveWindowContext activeWindowContext;
 	private String selectedCategoryId;
@@ -541,7 +542,7 @@ public class WUISettingsWindow extends Window {
 		navContainer.appendChild(header);
 
 		for (UISettingCategory cat : cats) {
-			ToolBarButton btn = new ToolBarButton(getCategoryLabel(cat));
+			Toolbarbutton btn = new Toolbarbutton(getCategoryLabel(cat));
 			btn.setSclass("ui-settings-nav-item");
 			if (!Util.isEmpty(cat.getIconSclass(), true)) {
 				btn.setIconSclass(cat.getIconSclass());
@@ -564,7 +565,7 @@ public class WUISettingsWindow extends Window {
 
 	private void selectCategory(String categoryId) {
 		this.selectedCategoryId = categoryId;
-		for (Map.Entry<String, ToolBarButton> entry : navButtons.entrySet()) {
+		for (Map.Entry<String, Toolbarbutton> entry : navButtons.entrySet()) {
 			if (entry.getKey().equals(categoryId)) {
 				LayoutUtils.addSclass("active", entry.getValue());
 			} else {
@@ -1577,11 +1578,10 @@ public class WUISettingsWindow extends Window {
 			Div ctxActions = new Div();
 			ctxActions.setSclass("ui-settings-context-actions");
 
-			MRole role = MRole.getDefault(ctx, false);
 			switch (activeWindowContext.getTargetType()) {
 			case WINDOW: {
 				int userDefWinId = Env.getZoomWindowID(MUserDefWin.Table_ID, 0);
-				if (userDefWinId > 0 && role.getWindowAccess(userDefWinId) != null) {
+				if (customizationService.canAccessWindow(ctx, userDefWinId, MUserDefWin.Table_ID)) {
 					Button custWinBtn = new Button("Customize Window");
 					custWinBtn.setSclass("ui-settings-btn-primary");
 					custWinBtn.addEventListener(Events.ON_CLICK, evt ->
@@ -1591,7 +1591,7 @@ public class WUISettingsWindow extends Window {
 				}
 
 				int toolbarRestrictWinId = Env.getZoomWindowID(MToolBarButtonRestrict.Table_ID, 0);
-				if (toolbarRestrictWinId > 0 && role.getWindowAccess(toolbarRestrictWinId) != null) {
+				if (customizationService.canAccessWindow(ctx, toolbarRestrictWinId, MToolBarButtonRestrict.Table_ID)) {
 					Button restrictBtn = new Button("Toolbar Restrictions");
 					restrictBtn.setSclass("ui-settings-btn-secondary");
 					restrictBtn.addEventListener(Events.ON_CLICK, evt ->
@@ -1608,7 +1608,7 @@ public class WUISettingsWindow extends Window {
 			}
 			case INFO_WINDOW: {
 				int userDefInfoWinId = Env.getZoomWindowID(MUserDefInfo.Table_ID, 0);
-				if (userDefInfoWinId > 0 && role.getWindowAccess(userDefInfoWinId) != null) {
+				if (customizationService.canAccessWindow(ctx, userDefInfoWinId, MUserDefInfo.Table_ID)) {
 					Button custInfoBtn = new Button("Customize Info Window");
 					custInfoBtn.setSclass("ui-settings-btn-primary");
 					custInfoBtn.addEventListener(Events.ON_CLICK, evt ->
@@ -1625,7 +1625,7 @@ public class WUISettingsWindow extends Window {
 			}
 			case PROCESS: {
 				int userDefProcWinId = Env.getZoomWindowID(MUserDefProc.Table_ID, 0);
-				if (userDefProcWinId > 0 && role.getWindowAccess(userDefProcWinId) != null) {
+				if (customizationService.canAccessWindow(ctx, userDefProcWinId, MUserDefProc.Table_ID)) {
 					Button custProcBtn = new Button(activeWindowContext.isReport() ? "Customize Report" : "Customize Process");
 					custProcBtn.setSclass("ui-settings-btn-primary");
 					custProcBtn.addEventListener(Events.ON_CLICK, evt ->
@@ -1635,7 +1635,7 @@ public class WUISettingsWindow extends Window {
 				}
 
 				int toolbarRestrictWinId = Env.getZoomWindowID(MToolBarButtonRestrict.Table_ID, 0);
-				if (toolbarRestrictWinId > 0 && role.getWindowAccess(toolbarRestrictWinId) != null) {
+				if (customizationService.canAccessWindow(ctx, toolbarRestrictWinId, MToolBarButtonRestrict.Table_ID)) {
 					Button restrictBtn = new Button("Toolbar Restrictions");
 					restrictBtn.setSclass("ui-settings-btn-secondary");
 					restrictBtn.addEventListener(Events.ON_CLICK, evt ->
@@ -1647,7 +1647,7 @@ public class WUISettingsWindow extends Window {
 			}
 			case FORM: {
 				int userDefFormWinId = Env.getZoomWindowID(MUserDefForm.Table_ID, 0);
-				if (userDefFormWinId > 0 && role.getWindowAccess(userDefFormWinId) != null) {
+				if (customizationService.canAccessWindow(ctx, userDefFormWinId, MUserDefForm.Table_ID)) {
 					Button custFormBtn = new Button("Customize Form");
 					custFormBtn.setSclass("ui-settings-btn-primary");
 					custFormBtn.addEventListener(Events.ON_CLICK, evt ->
