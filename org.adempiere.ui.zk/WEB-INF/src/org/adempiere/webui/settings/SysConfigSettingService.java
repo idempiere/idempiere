@@ -237,7 +237,7 @@ public class SysConfigSettingService {
 			source = ValueSource.DEFAULT;
 		}
 
-		// Determine ConfigurationLevel (System record dictates, then Tenant, fallback Client)
+		// Determine ConfigurationLevel (System record dictates, then Tenant, fallback System)
 		String configLevel = null;
 		if (sysRow != null && !Util.isEmpty(sysRow.getConfigurationLevel(), true)) {
 			configLevel = sysRow.getConfigurationLevel();
@@ -246,7 +246,7 @@ public class SysConfigSettingService {
 		} else if (orgRow != null && !Util.isEmpty(orgRow.getConfigurationLevel(), true)) {
 			configLevel = orgRow.getConfigurationLevel();
 		} else {
-			configLevel = MSysConfig.CONFIGURATIONLEVEL_Client;
+			configLevel = MSysConfig.CONFIGURATIONLEVEL_System;
 		}
 
 		boolean editable;

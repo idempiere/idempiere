@@ -23,7 +23,6 @@ package org.idempiere.test.ui;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -54,6 +53,7 @@ import org.compiere.model.MPreference;
 import org.compiere.model.MSysConfig;
 import org.compiere.model.MUserDefWin;
 import org.compiere.model.MUserPreference;
+import org.compiere.model.PO;
 import org.compiere.model.SystemIDs;
 import org.compiere.util.Env;
 import org.compiere.util.KeyNamePair;
@@ -118,19 +118,44 @@ public class UISettingsServiceTest extends AbstractTestCase {
 				.range(1, 500)
 				.build();
 
-		// 1. Default resolution (no DB rows yet)
+		// 1. Default resolution (no DB rows yet -> System level, not editable at Tenant scope)
 		SysConfigResolution resDefault = service.resolve(ctx, desc, clientId, 0, trxName);
 		assertEquals("42", resDefault.getEffectiveValue());
 		assertEquals(ValueSource.DEFAULT, resDefault.getValueSource());
-		assertTrue(resDefault.isEditableAtScope());
+		assertEquals(MSysConfig.CONFIGURATIONLEVEL_System, resDefault.getConfigurationLevel());
+		assertFalse(resDefault.isEditableAtScope(), "Missing AD_SysConfig key should default to System level");
 		assertFalse(resDefault.isHasDirectOverride());
+		assertThrows(AdempiereException.class,
+				() -> service.saveValue(ctx, desc, clientId, 0, "100", trxName),
+				"Saving missing AD_SysConfig key at Tenant scope should be rejected");
+
+		// Seed a System-level record with ConfigurationLevel = 'C' so Tenant scope can override it
+		MSysConfig sysRow;
+		PO.setCrossTenantSafe();
+		try {
+			sysRow = new MSysConfig(ctx, 0, trxName);
+			sysRow.set_ValueNoCheck(MSysConfig.COLUMNNAME_AD_Client_ID, 0);
+			sysRow.setAD_Org_ID(0);
+			sysRow.setName(syntheticKey);
+			sysRow.setValue("42");
+			sysRow.setConfigurationLevel(MSysConfig.CONFIGURATIONLEVEL_Client);
+			sysRow.saveEx(trxName);
+		} finally {
+			PO.clearCrossTenantSafe();
+		}
+
+		SysConfigResolution resSystem = service.resolve(ctx, desc, clientId, 0, trxName);
+		assertEquals("42", resSystem.getEffectiveValue());
+		assertEquals(ValueSource.SYSTEM, resSystem.getValueSource());
+		assertTrue(resSystem.isEditableAtScope());
+		assertFalse(resSystem.isHasDirectOverride());
 
 		// 2. Out-of-range integer validation
 		assertThrows(AdempiereException.class,
 				() -> service.saveValue(ctx, desc, clientId, 0, "999", trxName),
 				"Value above maxInt should be rejected");
 
-		// 3. Save at Tenant level (defaults to ConfigurationLevel = 'C')
+		// 3. Save at Tenant level (inherits ConfigurationLevel = 'C' from System row)
 		service.saveValue(ctx, desc, clientId, 0, "100", trxName);
 		SysConfigResolution resTenant = service.resolve(ctx, desc, clientId, 0, trxName);
 		assertEquals("100", resTenant.getEffectiveValue());
@@ -147,14 +172,14 @@ public class UISettingsServiceTest extends AbstractTestCase {
 				() -> service.saveValue(ctx, desc, clientId, orgId, "150", trxName),
 				"Saving C-level parameter at Org scope should throw");
 
-		// 5. Promote synthetic tenant row to ConfigurationLevel 'O' and save an Org override
-		MSysConfig tenantRow = new org.compiere.model.Query(ctx, MSysConfig.Table_Name,
-				"Name=? AND AD_Client_ID=? AND AD_Org_ID=0", trxName)
-				.setParameters(syntheticKey, clientId)
-				.firstOnly();
-		assertNotNull(tenantRow);
-		tenantRow.setConfigurationLevel(MSysConfig.CONFIGURATIONLEVEL_Organization);
-		tenantRow.saveEx(trxName);
+		// 5. Promote System row to ConfigurationLevel 'O' and save an Org override
+		PO.setCrossTenantSafe();
+		try {
+			sysRow.setConfigurationLevel(MSysConfig.CONFIGURATIONLEVEL_Organization);
+			sysRow.saveEx(trxName);
+		} finally {
+			PO.clearCrossTenantSafe();
+		}
 
 		service.saveValue(ctx, desc, clientId, orgId, "200", trxName);
 		SysConfigResolution resOrg = service.resolve(ctx, desc, clientId, orgId, trxName);
@@ -170,11 +195,11 @@ public class UISettingsServiceTest extends AbstractTestCase {
 		assertEquals(ValueSource.TENANT, resAfterOrgReset.getValueSource());
 		assertFalse(resAfterOrgReset.isHasDirectOverride());
 
-		// 7. Reset Tenant override -> falls back to code Default
+		// 7. Reset Tenant override -> falls back to System value
 		assertTrue(service.resetOverride(ctx, desc, clientId, 0, trxName));
 		SysConfigResolution resAfterTenantReset = service.resolve(ctx, desc, clientId, 0, trxName);
 		assertEquals("42", resAfterTenantReset.getEffectiveValue());
-		assertEquals(ValueSource.DEFAULT, resAfterTenantReset.getValueSource());
+		assertEquals(ValueSource.SYSTEM, resAfterTenantReset.getValueSource());
 	}
 
 	@Test
