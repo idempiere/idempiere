@@ -57,6 +57,7 @@ import org.zkoss.zul.Hlayout;
 import org.zkoss.zul.Html;
 import org.zkoss.zul.Menuitem;
 import org.zkoss.zul.Popup;
+import org.zkoss.zul.Span;
 import org.zkoss.zul.Window;
 
 /**
@@ -92,7 +93,7 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 	/**
 	 * generated serial id 
 	 */
-	private static final long serialVersionUID = 5841279034182756392L;
+	private static final long serialVersionUID = 7219483610529418374L;
 	
 	private static final String BTNPREFIX = "Btn";
 	
@@ -135,6 +136,9 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 	/** parent entry currently shown in {@link #parentContextPopup} **/
 	private ParentPathEntry activePopupEntry;
 
+	/** active (non-clickable) tab label in breadcrumb path **/
+	private Label currentPathLabel;
+
 	/** monotonic counters to cancel stale hover/close timers **/
 	private int parentHoverSeq = 0;
 	private int parentCloseSeq = 0;
@@ -153,6 +157,7 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 		this.windowNo = windowNo;
 		layout = new Hlayout();
 		layout.setValign("middle");
+		layout.setSpacing("0px");
 		this.appendChild(layout);
 		layout.setSclass("adwindow-breadcrumb-paths");
 
@@ -219,17 +224,22 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 	 */
 	public void addPath(String label, String id, boolean clickable, GridTab gridTab) {
 		if (clickable) {
+			Span segment = new Span();
+			segment.setSclass("adwindow-breadcrumb-segment");
+			if (layout.getChildren().size() > 0) {
+				Label symbol = new Label();
+				symbol.setSclass("adwindow-breadcrumb-separator");
+				symbol.setValue(" > ");
+				segment.appendChild(symbol);
+			}
+
 			BreadCrumbLink a = new BreadCrumbLink();
+			a.setSclass("adwindow-breadcrumb-link");
 			a.setLabel(label);
 			a.setId("breadcrumb-"+id+"-"+label);
 			a.setPathId(id);
 			a.addEventListener(Events.ON_CLICK, this);
-			if (layout.getChildren().size() > 0) {
-				Label symbol = new Label();
-				symbol.setValue(" > ");
-				layout.appendChild(symbol);
-			}
-			layout.appendChild(a);
+			segment.appendChild(a);
 
 			if (gridTab != null) {
 				Label summaryLabel = new Label();
@@ -252,7 +262,7 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 				}
 				infoBtn.setTooltiptext(Msg.getMsg(Env.getCtx(), "QuickInfo"));
 				infoBtn.setVisible(BreadCrumbParentContextHelper.hasRecordContext(gridTab));
-				layout.appendChild(infoBtn);
+				segment.appendChild(infoBtn);
 
 				final ParentPathEntry entry = new ParentPathEntry(label, id, a, summaryLabel, infoBtn, gridTab);
 				parentEntries.add(entry);
@@ -295,17 +305,23 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 					});
 				}
 			}
+			layout.appendChild(segment);
 		} else {
+			Span segment = new Span();
+			segment.setSclass("adwindow-breadcrumb-segment adwindow-breadcrumb-current");
+			if (layout.getChildren().size() > 0) {
+				Label symbol = new Label();
+				symbol.setSclass("adwindow-breadcrumb-separator");
+				symbol.setValue(" > ");
+				segment.appendChild(symbol);
+			}
 			Label pathLabel = new Label();
 			pathLabel.setId("breadcrumb-"+id+"-"+label);
 			pathLabel.setValue(label);
-			if (layout.getChildren().size() > 0) {
-				Label symbol = new Label();
-				symbol.setValue(" > ");
-				layout.appendChild(symbol);
-			}
 			pathLabel.setStyle("font-weight: bold");
-			layout.appendChild(pathLabel);
+			currentPathLabel = pathLabel;
+			segment.appendChild(pathLabel);
+			layout.appendChild(segment);
 		}
 	}
 	
@@ -315,11 +331,40 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 	 */
 	public List<BreadCrumbLink> getParentLinks() {
 		List<BreadCrumbLink> parents = new ArrayList<BreadCrumbLink>();
-		for(Component component : layout.getChildren()) {
-			if (component instanceof BreadCrumbLink)
-				parents.add((BreadCrumbLink) component);
+		for (Component component : layout.getChildren()) {
+			if (component instanceof BreadCrumbLink link) {
+				parents.add(link);
+			} else {
+				for (Component child : component.getChildren()) {
+					if (child instanceof BreadCrumbLink link) {
+						parents.add(link);
+					}
+				}
+			}
 		}
 		return parents;
+	}
+
+	private Label getCurrentPathLabel() {
+		if (currentPathLabel != null && currentPathLabel.getParent() != null) {
+			Component parent = currentPathLabel.getParent();
+			if (parent == layout || parent.getParent() == layout) {
+				return currentPathLabel;
+			}
+		}
+		if (!layout.getChildren().isEmpty()) {
+			Component last = layout.getChildren().get(layout.getChildren().size() - 1);
+			if (last instanceof Label label) {
+				return label;
+			}
+			if (!last.getChildren().isEmpty()) {
+				Component innerLast = last.getChildren().get(last.getChildren().size() - 1);
+				if (innerLast instanceof Label label) {
+					return label;
+				}
+			}
+		}
+		return null;
 	}
 	
 	/**
@@ -328,7 +373,9 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 	 */
 	public void addLinks(LinkedHashMap<String, String> links) {
 		this.links = links;
-		final Label pathLabel = (Label) layout.getChildren().get(layout.getChildren().size()-1);
+		final Label pathLabel = getCurrentPathLabel();
+		if (pathLabel == null)
+			return;
 		pathLabel.setStyle("cursor: pointer; font-weight: bold; padding-right: 10px;");
 		EventListener<Event> listener = new EventListener<Event>() {
 			@Override
@@ -530,6 +577,7 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 		parentCloseSeq++;
 		closeParentContextPopup();
 		parentEntries.clear();
+		currentPathLabel = null;
 		layout.getChildren().clear();
 		this.links = null;
 	}
@@ -595,6 +643,13 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 		activePopupEntry = null;
 	}
 
+	private boolean isNarrowViewport() {
+		ClientInfo clientInfo = SessionManager.getSessionApplication() != null
+				? SessionManager.getSessionApplication().getClientInfo() : null;
+		return clientInfo != null && clientInfo.desktopWidth > 0
+				&& clientInfo.desktopWidth <= ClientInfo.SMALL_WIDTH;
+	}
+
 	private void showParentContextPopup(ParentPathEntry entry, Component anchor, boolean pinnedByClick) {
 		if (entry == null || anchor == null || anchor.getPage() == null) {
 			return;
@@ -627,6 +682,18 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 		Label title = new Label(entry.label);
 		title.setSclass("adwindow-breadcrumb-parent-popup-title");
 		header.appendChild(title);
+		if (pinnedByClick) {
+			A closeBtn = new A();
+			closeBtn.setSclass("adwindow-breadcrumb-parent-popup-close");
+			if (ThemeManager.isUseFontIconForImage()) {
+				closeBtn.setIconSclass("z-icon-times");
+			} else {
+				closeBtn.setLabel("\u00D7");
+			}
+			closeBtn.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "Close")));
+			closeBtn.addEventListener(Events.ON_CLICK, e -> closeParentContextPopup());
+			header.appendChild(closeBtn);
+		}
 		popup.appendChild(header);
 
 		if (!fields.isEmpty()) {
@@ -676,7 +743,11 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 		parentContextPopup = popup;
 		activePopupEntry = entry;
 		popup.setPage(anchor.getPage());
-		popup.open(anchor, "after_start");
+		if (isNarrowViewport()) {
+			popup.open(this, "after_center");
+		} else {
+			popup.open(anchor, "after_start");
+		}
 	}
 
 	private static final class ParentPathEntry {
@@ -815,9 +886,14 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 	 * @return true if there are one or more parent link
 	 */
 	public boolean hasParentLink() {
-		for(Component c : layout.getChildren()) {
+		for (Component c : layout.getChildren()) {
 			if (c instanceof BreadCrumbLink) {
 				return true;
+			}
+			for (Component child : c.getChildren()) {
+				if (child instanceof BreadCrumbLink) {
+					return true;
+				}
 			}
 		}
 		return false;
