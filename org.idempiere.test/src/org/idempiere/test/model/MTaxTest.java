@@ -91,6 +91,92 @@ public class MTaxTest extends AbstractTestCase {
 	}
 
 	@Test
+	public void testSOPOTypeValidationForOrderAndInvoiceLines() {
+		MTax salesTax = null;
+		MTax purchaseTax = null;
+		MTax bothTax = null;
+		try {
+			salesTax = createTaxForSOPOTypeTest("testSOPOTypeValidationSales", MTax.SOPOTYPE_SalesTax);
+			purchaseTax = createTaxForSOPOTypeTest("testSOPOTypeValidationPurchase", MTax.SOPOTYPE_PurchaseTax);
+			bothTax = createTaxForSOPOTypeTest("testSOPOTypeValidationBoth", MTax.SOPOTYPE_Both);
+			CacheMgt.get().reset();
+
+			assertTrue(saveOrderLineWithTax(true, salesTax.get_ID()), "Sales order should accept a sales tax");
+			assertFalse(saveOrderLineWithTax(true, purchaseTax.get_ID()), "Sales order should reject a purchase tax");
+			assertTrue(saveOrderLineWithTax(false, purchaseTax.get_ID()), "Purchase order should accept a purchase tax");
+			assertFalse(saveOrderLineWithTax(false, salesTax.get_ID()), "Purchase order should reject a sales tax");
+			assertTrue(saveOrderLineWithTax(true, bothTax.get_ID()), "Sales order should accept a tax for both transaction types");
+			assertTrue(saveOrderLineWithTax(false, bothTax.get_ID()), "Purchase order should accept a tax for both transaction types");
+
+			assertTrue(saveInvoiceLineWithTax(true, salesTax.get_ID()), "Sales invoice should accept a sales tax");
+			assertFalse(saveInvoiceLineWithTax(true, purchaseTax.get_ID()), "Sales invoice should reject a purchase tax");
+			assertTrue(saveInvoiceLineWithTax(false, purchaseTax.get_ID()), "Purchase invoice should accept a purchase tax");
+			assertFalse(saveInvoiceLineWithTax(false, salesTax.get_ID()), "Purchase invoice should reject a sales tax");
+			assertTrue(saveInvoiceLineWithTax(true, bothTax.get_ID()), "Sales invoice should accept a tax for both transaction types");
+			assertTrue(saveInvoiceLineWithTax(false, bothTax.get_ID()), "Purchase invoice should accept a tax for both transaction types");
+		} finally {
+			rollback();
+			if (salesTax != null)
+				salesTax.deleteEx(true);
+			if (purchaseTax != null)
+				purchaseTax.deleteEx(true);
+			if (bothTax != null)
+				bothTax.deleteEx(true);
+			CacheMgt.get().reset();
+		}
+	}
+
+	private MTax createTaxForSOPOTypeTest(String name, String soPoType) {
+		MTax tax = new MTax(Env.getCtx(), 0, null);
+		tax.setName(name);
+		tax.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+		tax.setRate(new BigDecimal("5.00"));
+		tax.setSOPOType(soPoType);
+		tax.saveEx();
+		return tax;
+	}
+
+	private boolean saveOrderLineWithTax(boolean isSOTrx, int taxId) {
+		MBPartner bpartner = MBPartner.get(Env.getCtx(), isSOTrx
+				? DictionaryIDs.C_BPartner.JOE_BLOCK.id
+				: DictionaryIDs.C_BPartner.PATIO.id);
+		MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+		order.setBPartner(bpartner);
+		order.setIsSOTrx(isSOTrx);
+		order.setC_DocTypeTarget_ID();
+		order.setDocStatus(DocAction.STATUS_Drafted);
+		order.setDocAction(DocAction.ACTION_Complete);
+		order.saveEx();
+
+		MOrderLine line = new MOrderLine(order);
+		line.setLine(10);
+		line.setC_Charge_ID(DictionaryIDs.C_Charge.FREIGHT.id);
+		line.setQty(Env.ONE);
+		line.setPriceEntered(Env.ONE);
+		line.setC_Tax_ID(taxId);
+		return line.save();
+	}
+
+	private boolean saveInvoiceLineWithTax(boolean isSOTrx, int taxId) {
+		MBPartner bpartner = MBPartner.get(Env.getCtx(), isSOTrx
+				? DictionaryIDs.C_BPartner.JOE_BLOCK.id
+				: DictionaryIDs.C_BPartner.PATIO.id);
+		MInvoice invoice = new MInvoice(Env.getCtx(), 0, getTrxName());
+		invoice.setBPartner(bpartner);
+		invoice.setIsSOTrx(isSOTrx);
+		invoice.setC_DocTypeTarget_ID();
+		invoice.saveEx();
+
+		MInvoiceLine line = new MInvoiceLine(invoice);
+		line.setLine(10);
+		line.setC_Charge_ID(DictionaryIDs.C_Charge.FREIGHT.id);
+		line.setQty(Env.ONE);
+		line.setPriceEntered(Env.ONE);
+		line.setC_Tax_ID(taxId);
+		return line.save();
+	}
+
+	@Test
 	public void testClearParentTaxId() {
 		MTax tax = new MTax(Env.getCtx(), 0, getTrxName());
 		tax.setName("testClearParentTaxId");
