@@ -648,6 +648,15 @@ public class RecordSummaryBuilder {
 	}
 
 	/**
+	 * Return true if the query uses direct {@code #N} row-number syntax.
+	 * @param query raw user query
+	 * @return true if query matches {@code #N}
+	 */
+	public boolean isDirectRowJumpQuery(String query) {
+		return !Util.isEmpty(query, true) && ROW_NUMBER_PATTERN.matcher(query.trim()).matches();
+	}
+
+	/**
 	 * Parse direct row-number syntax such as {@code #15}.
 	 * @param query raw user query
 	 * @return 0-based row index if query is a valid {@code #N} reference, or -1 otherwise

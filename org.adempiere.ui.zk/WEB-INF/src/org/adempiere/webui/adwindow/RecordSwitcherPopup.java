@@ -51,7 +51,7 @@ import org.zkoss.zul.Textbox;
 public class RecordSwitcherPopup extends Popup {
 
 	private static final long serialVersionUID = 4195720183629184723L;
-	private static final int MAX_RESULTS = 50;
+	private static final int MAX_RESULTS = 200;
 
 	private Textbox filterBox;
 	private Div body;
@@ -227,23 +227,13 @@ public class RecordSwitcherPopup extends Popup {
 
 	private void updateFooter(String query, FilterResult result) {
 		boolean isTextQuery = !Util.isEmpty(query, true);
-		String totalDisplay;
-		if (result.totalMatches >= 0) {
-			totalDisplay = String.valueOf(result.totalMatches);
-		} else {
-			totalDisplay = renderedItems.size() + "+";
-		}
-
-		if (result.partialScan) {
-			String loadedDisplay = isTextQuery
-					? (result.loadedCount + "/" + result.totalRows)
-					: String.valueOf(result.loadedCount);
-			footerLabel.setValue(formatMessage("RecordSwitcherShowingLoaded",
-					"Showing {0} of {1} ({2} loaded)", renderedItems.size(), totalDisplay, loadedDisplay));
-		} else {
-			footerLabel.setValue(formatMessage("RecordSwitcherShowing",
-					"Showing {0} of {1}", renderedItems.size(), totalDisplay));
-		}
+		boolean isRowJump = summaryBuilder != null && summaryBuilder.isDirectRowJumpQuery(query);
+		String shownDisplay = (isTextQuery && !isRowJump && result.truncated)
+				? (renderedItems.size() + "+")
+				: String.valueOf(renderedItems.size());
+		int scopeTotal = (isTextQuery && !isRowJump) ? result.loadedCount : result.totalRows;
+		footerLabel.setValue(formatMessage("RecordSwitcherShowing",
+				"Showing {0} of {1}", shownDisplay, scopeTotal));
 	}
 
 	private Div buildItem(RecordSummary summary, boolean active) {
