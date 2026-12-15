@@ -18,6 +18,7 @@ package org.idempiere.acct.doc;
 
 import java.math.BigDecimal;
 import java.sql.ResultSet;
+import java.text.DateFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.logging.Level;
@@ -27,15 +28,18 @@ import org.compiere.model.MAccount;
 import org.compiere.model.MAcctSchema;
 import org.compiere.model.MClient;
 import org.compiere.model.MConversionRate;
+import org.compiere.model.MConversionType;
 import org.compiere.model.MCost;
 import org.compiere.model.MCostDetail;
 import org.compiere.model.MCostElement;
+import org.compiere.model.MCurrency;
 import org.compiere.model.MDocType;
 import org.compiere.model.MInventory;
 import org.compiere.model.MInventoryLine;
 import org.compiere.model.MInventoryLineMA;
 import org.compiere.model.MProduct;
 import org.compiere.model.ProductCost;
+import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
 import org.compiere.util.Util;
@@ -410,7 +414,34 @@ public class Doc_Inventory extends Doc
 				{
 					costDetailAmt = MConversionRate.convert (getCtx(),
 							costDetailAmt, getC_Currency_ID(), as.getC_Currency_ID(),
-							getDateAcct(), 0, getAD_Client_ID(), getAD_Org_ID(), true);
+							getDateAcct(), inventory.getC_ConversionType_ID(), getAD_Client_ID(), getAD_Org_ID(), true);
+					if (costDetailAmt == null)
+					{
+						DateFormat df = DisplayType.getDateFormat(DisplayType.Date);
+						StringBuilder sb = new StringBuilder("@NoCurrencyConversion@ ")
+								.append(MCurrency.getISO_Code(getCtx(), getC_Currency_ID()))
+								.append("->")
+								.append(MCurrency.getISO_Code(getCtx(), as.getC_Currency_ID()));
+						sb.append(", @Date@: ");
+						if (getDateAcct() != null)
+							sb.append(df.format(getDateAcct()));
+						else
+							sb.append("*");
+						sb.append(", @C_ConversionType_ID@: ");
+						int conversionTypeId = inventory.getC_ConversionType_ID();
+						if (conversionTypeId > 0)
+						{
+							MConversionType ct = new MConversionType(getCtx(), conversionTypeId, getTrxName());
+							sb.append(ct.get_ID() > 0 ? ct.getName() : conversionTypeId);
+						}
+						else
+						{
+							sb.append("*");
+						}
+						p_Error = Msg.parseTranslation(getCtx(), sb.toString());
+						log.log(Level.WARNING, p_Error);
+						return null;
+					}
 				}
 				if (MAcctSchema.COSTINGLEVEL_BatchLot.equals(product.getCostingLevel(as)) ) 
 				{

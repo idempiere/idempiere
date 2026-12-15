@@ -25,6 +25,7 @@ import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.List;
 import java.util.Properties;
@@ -209,6 +210,8 @@ public class MDepreciationExp extends X_A_Depreciation_Exp
 			log.fine("@AlreadyProcessed@");
 			return;
 		}
+
+		checkActiveAccountingSchema(new MAcctSchema(getCtx(), getC_AcctSchema_ID(), get_TrxName()));
 		
 		//
 		MDepreciationWorkfile assetwk = MDepreciationWorkfile.get(getCtx(), getA_Asset_ID(), getPostingType(),get_TrxName(), getC_AcctSchema_ID());
@@ -220,7 +223,13 @@ public class MDepreciationExp extends X_A_Depreciation_Exp
 		String entryType = getA_Entry_Type();
 		if (MDepreciationExp.A_ENTRY_TYPE_Depreciation.equals(entryType))
 		{
-			checkExistsNotProcessedEntries(getCtx(), getA_Asset_ID(), getDateAcct(), getPostingType(), get_TrxName());
+			if (!isActive() || (get_ID() > 0 && !new Query(getCtx(), Table_Name, COLUMNNAME_A_Depreciation_Exp_ID + "=?", get_TrxName())
+					.setParameters(get_ID()).setOnlyActiveRecords(true).match()))
+				throw new AssetException("@A_Depreciation_Exp_ID@ " + get_ID() + ": @NotActive@. "
+						+ "@Update@ @A_Depreciation_Workfile_ID@ " + assetwk.get_ID());
+
+			checkExistsNotProcessedEntries(getCtx(), getA_Asset_ID(), getDateAcct(), getPostingType(),
+					getC_AcctSchema_ID(), get_TrxName());
 			//
 			// Check if the asset is Active:
 			if (!assetwk.getAsset().getA_Asset_Status().equals(MAsset.A_ASSET_STATUS_Activated))
@@ -250,6 +259,14 @@ public class MDepreciationExp extends X_A_Depreciation_Exp
 		assetwk.saveEx();
 	}
 	
+	static void checkActiveAccountingSchema(MAcctSchema acctSchema)
+	{
+		if (acctSchema == null || acctSchema.get_ID() <= 0)
+			throw new AssetException("@NotFound@ @C_AcctSchema_ID@");
+		if (!acctSchema.isActive())
+			throw new AssetException("@C_AcctSchema_ID@ " + acctSchema.getName() + ": @NotActive@");
+	}
+
 	@Override
 	protected boolean beforeDelete()
 	{
@@ -313,12 +330,24 @@ public class MDepreciationExp extends X_A_Depreciation_Exp
 													int A_Asset_ID, Timestamp dateAcct, String postingType,
 													String trxName)
 	{
-		final String whereClause = MDepreciationExp.COLUMNNAME_A_Asset_ID+"=?"
+		checkExistsNotProcessedEntries(ctx, A_Asset_ID, dateAcct, postingType, null, trxName);
+	}
+
+	private static void checkExistsNotProcessedEntries(Properties ctx, int assetId, Timestamp dateAcct,
+			String postingType, Integer acctSchemaId, String trxName)
+	{
+		String whereClause = MDepreciationExp.COLUMNNAME_A_Asset_ID+"=?"
 								+" AND TRUNC("+MDepreciationExp.COLUMNNAME_DateAcct+",'MONTH')<?"
 								+" AND "+MDepreciationExp.COLUMNNAME_PostingType+"=?"
 								+" AND "+MDepreciationExp.COLUMNNAME_Processed+"=?";
+		List<Object> parameters = new ArrayList<>(Arrays.asList(assetId, TimeUtil.getMonthFirstDay(dateAcct), postingType, false));
+		if (acctSchemaId != null)
+		{
+			whereClause += " AND " + MDepreciationExp.COLUMNNAME_C_AcctSchema_ID + "=?";
+			parameters.add(acctSchemaId);
+		}
 		boolean match = new Query(ctx, MDepreciationExp.Table_Name, whereClause, trxName)
-					.setParameters(new Object[]{A_Asset_ID, TimeUtil.getMonthFirstDay(dateAcct), postingType, false})
+						.setParameters(parameters)
 					.match();
 		if (match)
 		{
