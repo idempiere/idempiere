@@ -173,10 +173,10 @@ public class SysConfigSettingService {
 		List<KeyNamePair> result = new ArrayList<>();
 		int clientId = Env.getAD_Client_ID(ctx);
 		if (clientId == 0) {
-			result.add(new KeyNamePair(0, "* (System)"));
+			result.add(new KeyNamePair(0, "* (" + WUISettingsWindow.getText(ctx, "System", "System") + ")"));
 			return result;
 		}
-		result.add(new KeyNamePair(0, "* (Tenant Level)"));
+		result.add(new KeyNamePair(0, "* (" + WUISettingsWindow.getText(ctx, "AD_Client_ID", "Tenant") + ")"));
 		MRole role = MRole.getDefault(ctx, false);
 		List<MOrg> orgs = new Query(ctx, MOrg.Table_Name, "AD_Client_ID=? AND IsSummary='N'", null)
 				.setOnlyActiveRecords(true)
@@ -338,7 +338,7 @@ public class SysConfigSettingService {
 			if (!Util.isEmpty(desc.getDefaultDescription(), true)) {
 				record.setDescription(desc.getDefaultDescription());
 			}
-			record.setEntityType(targetClientId == 0 ? "D" : "U");
+			record.setEntityType("U");
 		} else if (!record.isActive()) {
 			record.setIsActive(true);
 		}

@@ -79,7 +79,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 
 		// --- Appearance & Theme ---
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_THEME, UISettingCategory.ID_APPEARANCE, ValueType.EDITABLE_CHOICE)
-				.group("Theme & Visuals")
+				.group("UISettings_ThemeAndVisuals", "Theme & Visuals")
 				.label("Web UI Theme")
 				.description("Active ZK theme name (e.g. iceblue_c or default, or a custom theme plugin name).")
 				.choice("iceblue_c", "IceBlue Compact (iceblue_c)")
@@ -89,7 +89,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_THEME_USE_FONT_ICON_FOR_IMAGE, UISettingCategory.ID_APPEARANCE, ValueType.BOOLEAN)
-				.group("Theme & Visuals")
+				.group("UISettings_ThemeAndVisuals", "Theme & Visuals")
 				.label("Use Font Icons")
 				.description("Render FontAwesome vector icons instead of PNG image icons in toolbars and buttons.")
 				.defaultValue("Y")
@@ -97,7 +97,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_BUTTON_STYLE, UISettingCategory.ID_APPEARANCE, ValueType.CHOICE)
-				.group("Theme & Visuals")
+				.group("UISettings_ThemeAndVisuals", "Theme & Visuals")
 				.label("Dialog Button Style")
 				.description("Display icons, text labels, or both on standard action buttons.")
 				.choice("I", "Icon Only (I)")
@@ -108,7 +108,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_DESKTOP_HEADER_BACKGROUND_COLOR, UISettingCategory.ID_APPEARANCE, ValueType.COLOR)
-				.group("Theme & Visuals")
+				.group("UISettings_ThemeAndVisuals", "Theme & Visuals")
 				.label("Desktop Header Background Color")
 				.description("Custom CSS color for the top desktop header bar (leave blank for theme default).")
 				.defaultValue("")
@@ -116,7 +116,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_DESKTOP_HEADER_MESSAGE_VALUE, UISettingCategory.ID_APPEARANCE, ValueType.STRING)
-				.group("Branding & Header")
+				.group("UISettings_BrandingAndHeader", "Branding & Header")
 				.label("Desktop Header Message")
 				.description("Optional banner text or AD_Message key shown in the desktop header (e.g. environment indicator).")
 				.defaultValue("")
@@ -124,7 +124,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_BROWSER_TITLE, UISettingCategory.ID_APPEARANCE, ValueType.STRING)
-				.group("Branding & Header")
+				.group("UISettings_BrandingAndHeader", "Branding & Header")
 				.label("Browser Tab Title")
 				.description("Title text displayed in the web browser tab.")
 				.defaultValue("iDempiere")
@@ -132,7 +132,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_BROWSER_ICON, UISettingCategory.ID_APPEARANCE, ValueType.STRING)
-				.group("Branding & Header")
+				.group("UISettings_BrandingAndHeader", "Branding & Header")
 				.label("Browser Favicon URL")
 				.description("Custom URL or resource path for the browser tab icon.")
 				.defaultValue("")
@@ -140,7 +140,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_LOGO_LARGE, UISettingCategory.ID_APPEARANCE, ValueType.STRING)
-				.group("Branding & Header")
+				.group("UISettings_BrandingAndHeader", "Branding & Header")
 				.label("Login Logo URL (Large)")
 				.description("Custom logo image URL shown on the login screen.")
 				.defaultValue("")
@@ -148,7 +148,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_LOGO_SMALL, UISettingCategory.ID_APPEARANCE, ValueType.STRING)
-				.group("Branding & Header")
+				.group("UISettings_BrandingAndHeader", "Branding & Header")
 				.label("Header Logo URL (Small)")
 				.description("Custom logo image URL shown in the desktop header bar.")
 				.defaultValue("")
@@ -156,7 +156,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.WEBUI_LOGOURL, UISettingCategory.ID_APPEARANCE, ValueType.STRING)
-				.group("Branding & Header")
+				.group("UISettings_BrandingAndHeader", "Branding & Header")
 				.label("Fallback Web UI Logo URL")
 				.description("Fallback header logo URL used when ZK_LOGO_SMALL is not configured.")
 				.defaultValue("")
@@ -164,7 +164,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.APPLICATION_LOGIN_LEFT_PANEL_SHOWN, UISettingCategory.ID_APPEARANCE, ValueType.BOOLEAN)
-				.group("Branding & Header")
+				.group("UISettings_BrandingAndHeader", "Branding & Header")
 				.label("Show Login Left Panel")
 				.description("Display the branding/information panel on the left side of the login page.")
 				.defaultValue("Y")
@@ -172,7 +172,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_USER_INITIALS_LENGTH, UISettingCategory.ID_APPEARANCE, ValueType.INTEGER)
-				.group("Branding & Header")
+				.group("UISettings_BrandingAndHeader", "Branding & Header")
 				.label("User Avatar Initials Length")
 				.description("Maximum number of characters displayed in the user avatar badge.")
 				.defaultValue("2")
@@ -182,7 +182,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 
 		// --- Desktop & Navigation ---
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_DESKTOP_SHOW_HOME_BUTTON, UISettingCategory.ID_DESKTOP, ValueType.BOOLEAN)
-				.group("Tabs & Header")
+				.group("UISettings_TabsAndHeader", "Tabs & Header")
 				.label("Show Home Button")
 				.description("Display the Home button on the desktop tab bar.")
 				.defaultValue("Y")
@@ -190,7 +190,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_DESKTOP_SHOW_TAB_LIST_BUTTON, UISettingCategory.ID_DESKTOP, ValueType.BOOLEAN)
-				.group("Tabs & Header")
+				.group("UISettings_TabsAndHeader", "Tabs & Header")
 				.label("Show Open Tabs Dropdown Button")
 				.description("Display the quick tab-switcher dropdown button on the desktop tab bar.")
 				.defaultValue("Y")
@@ -198,7 +198,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_DESKTOP_TAB_AUTO_SHRINK_TO_FIT, UISettingCategory.ID_DESKTOP, ValueType.BOOLEAN)
-				.group("Tabs & Header")
+				.group("UISettings_TabsAndHeader", "Tabs & Header")
 				.label("Auto-Shrink Desktop Tabs")
 				.description("Automatically shrink open desktop tab widths to fit without horizontal scrolling.")
 				.defaultValue("N")
@@ -206,7 +206,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_DESKTOP_TAB_MAX_TITLE_LENGTH, UISettingCategory.ID_DESKTOP, ValueType.INTEGER)
-				.group("Tabs & Header")
+				.group("UISettings_TabsAndHeader", "Tabs & Header")
 				.label("Max Desktop Tab Title Length")
 				.description("Maximum number of characters shown before truncating a desktop tab title.")
 				.defaultValue("30")
@@ -215,7 +215,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_FLAT_VIEW_MENU_TREE, UISettingCategory.ID_DESKTOP, ValueType.BOOLEAN)
-				.group("Menu & Shortcuts")
+				.group("UISettings_MenuAndShortcuts", "Menu & Shortcuts")
 				.label("Flat View Menu Tree")
 				.description("Display the application menu tree in a flattened list view.")
 				.defaultValue("N")
@@ -223,7 +223,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.USE_ESC_FOR_TAB_CLOSING, UISettingCategory.ID_DESKTOP, ValueType.BOOLEAN)
-				.group("Menu & Shortcuts")
+				.group("UISettings_MenuAndShortcuts", "Menu & Shortcuts")
 				.label("Close Active Tab with ESC Key")
 				.description("Allow pressing the Escape key to close the active desktop tab.")
 				.defaultValue("N")
@@ -231,7 +231,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.RecentItems_MaxSaved, UISettingCategory.ID_DESKTOP, ValueType.INTEGER)
-				.group("Recent Items")
+				.group("UISettings_RecentItems", "Recent Items")
 				.label("Max Saved Recent Items")
 				.description("Maximum number of recently visited records stored per user.")
 				.defaultValue("50")
@@ -240,7 +240,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.RecentItems_MaxShown, UISettingCategory.ID_DESKTOP, ValueType.INTEGER)
-				.group("Recent Items")
+				.group("UISettings_RecentItems", "Recent Items")
 				.label("Max Shown Recent Items")
 				.description("Maximum number of recent items displayed in the Recent Items gadget.")
 				.defaultValue("10")
@@ -250,7 +250,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 
 		// --- Dashboard (Admin SysConfigs shown under Dashboard category) ---
 		list.add(UISettingDescriptor.builder(MSysConfig.DASHBOARD_LAYOUT_ORIENTATION, UISettingCategory.ID_DASHBOARD, ValueType.CHOICE)
-				.group("Dashboard Layout & Refresh")
+				.group("UISettings_DashboardLayoutRefresh", "Dashboard Layout & Refresh")
 				.label("Dashboard Layout Orientation")
 				.description("Arrange dashboard gadgets primarily in columns or in rows.")
 				.choice("C", "Columns (C)")
@@ -260,7 +260,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_DASHBOARD_REFRESH_INTERVAL, UISettingCategory.ID_DASHBOARD, ValueType.INTEGER)
-				.group("Dashboard Layout & Refresh")
+				.group("UISettings_DashboardLayoutRefresh", "Dashboard Layout & Refresh")
 				.label("Dashboard Refresh Interval (ms)")
 				.description("Automatic refresh interval for dashboard gadgets in milliseconds (0 disables auto-refresh).")
 				.defaultValue("60000")
@@ -269,7 +269,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_DASHBOARD_PERFORMANCE_REFRESH_INTERVAL, UISettingCategory.ID_DASHBOARD, ValueType.INTEGER)
-				.group("Dashboard Layout & Refresh")
+				.group("UISettings_DashboardLayoutRefresh", "Dashboard Layout & Refresh")
 				.label("Performance Indicator Refresh Interval (ms)")
 				.description("Automatic refresh interval for performance indicator gadgets in milliseconds.")
 				.defaultValue("60000")
@@ -278,7 +278,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_DASHBOARD_CALENDAR_REQUEST_DISPLAY_MODE, UISettingCategory.ID_DASHBOARD, ValueType.MULTI_CHOICE)
-				.group("Dashboard Layout & Refresh")
+				.group("UISettings_DashboardLayoutRefresh", "Dashboard Layout & Refresh")
 				.label("Calendar Request Display Mode")
 				.description("Select which requests appear on the Calendar gadget (combination of C, S, and U).")
 				.choice("C", "Created By (C)")
@@ -292,7 +292,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 
 		// --- Windows, Grids & Forms ---
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_FIELD_LABEL_ABOVE_INPUT, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Forms & Editing")
+				.group("UISettings_FormsAndEditing", "Forms & Editing")
 				.label("Place Field Labels Above Inputs")
 				.description("Render form field labels above their input controls instead of to the left.")
 				.defaultValue("N")
@@ -300,7 +300,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_AUTO_SAVE_CHANGES, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Forms & Editing")
+				.group("UISettings_FormsAndEditing", "Forms & Editing")
 				.label("Auto-Save Unsaved Changes")
 				.description("Automatically save dirty record changes when leaving a field or switching records.")
 				.defaultValue("N")
@@ -308,7 +308,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_AUTO_SAVE_TABS_EXCLUDED, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.STRING)
-				.group("Forms & Editing")
+				.group("UISettings_FormsAndEditing", "Forms & Editing")
 				.label("Auto-Save Excluded Tabs")
 				.description("Comma-separated list of AD_Tab_UU values excluded from auto-save.")
 				.defaultValue("")
@@ -316,7 +316,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_TOOLBAR_SHOW_MORE_VERTICAL, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Forms & Editing")
+				.group("UISettings_FormsAndEditing", "Forms & Editing")
 				.label("Vertical Toolbar Overflow Popup")
 				.description("Display overflow window toolbar actions vertically in the More popup.")
 				.defaultValue("N")
@@ -324,7 +324,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_DECIMALBOX_PROCESS_DOTKEYPAD, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Forms & Editing")
+				.group("UISettings_FormsAndEditing", "Forms & Editing")
 				.label("Map Numpad Dot to Locale Decimal")
 				.description("Convert numeric keypad dot presses to the user locale's decimal separator in numeric fields.")
 				.defaultValue("Y")
@@ -332,7 +332,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_ERROR_MSG_LIFETIME_MILLISECONDS, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
-				.group("Forms & Editing")
+				.group("UISettings_FormsAndEditing", "Forms & Editing")
 				.label("Error Notification Lifetime (ms)")
 				.description("Duration in milliseconds before transient error notifications auto-dismiss.")
 				.defaultValue("5000")
@@ -341,7 +341,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_GRID_AFTER_FIND, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Grid View & Paging")
+				.group("UISettings_GridViewAndPaging", "Grid View & Paging")
 				.label("Switch to Grid View After Find")
 				.description("Default behavior to switch to grid mode after executing a Find search (when user preference is Default).")
 				.defaultValue("N")
@@ -349,7 +349,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_GRID_AUTO_HIDE_EMPTY_COLUMNS, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Grid View & Paging")
+				.group("UISettings_GridViewAndPaging", "Grid View & Paging")
 				.label("Auto-Hide Empty Grid Columns")
 				.description("Automatically hide grid columns that contain no values on the current page.")
 				.defaultValue("N")
@@ -357,7 +357,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_GRID_EDIT_MODELESS, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Grid View & Paging")
+				.group("UISettings_GridViewAndPaging", "Grid View & Paging")
 				.label("Modeless Grid Editing")
 				.description("Allow editing cells directly in grid view without switching to form view.")
 				.defaultValue("Y")
@@ -365,7 +365,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_GRID_VIEW_USE_DEFER_RENDERING, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Grid View & Paging")
+				.group("UISettings_GridViewAndPaging", "Grid View & Paging")
 				.label("Defer Grid View Rendering")
 				.description("Defer rendering off-screen grid rows to improve window load performance.")
 				.defaultValue("N")
@@ -373,7 +373,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_PAGING_SIZE, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
-				.group("Grid View & Paging")
+				.group("UISettings_GridViewAndPaging", "Grid View & Paging")
 				.label("Grid Page Size")
 				.description("Number of rows displayed per page in main window grid views.")
 				.defaultValue("100")
@@ -382,7 +382,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_PAGING_DETAIL_SIZE, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
-				.group("Grid View & Paging")
+				.group("UISettings_GridViewAndPaging", "Grid View & Paging")
 				.label("Detail Tab Grid Page Size")
 				.description("Number of rows displayed per page in embedded detail tab grids.")
 				.defaultValue("10")
@@ -391,7 +391,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.QUICKFORM_PAGE_SIZE, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
-				.group("Grid View & Paging")
+				.group("UISettings_GridViewAndPaging", "Grid View & Paging")
 				.label("Quick Entry Form Page Size")
 				.description("Number of rows per page in Quick Form grids.")
 				.defaultValue("10")
@@ -400,7 +400,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.MAX_TEXT_LENGTH_ON_GRID_VIEW, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
-				.group("Grid View & Paging")
+				.group("UISettings_GridViewAndPaging", "Grid View & Paging")
 				.label("Max Text Length in Grid Cells")
 				.description("Maximum character length rendered per cell in grid view before truncating.")
 				.defaultValue("60")
@@ -409,7 +409,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_INFO_AUTO_COLLAPSED_PARAMETER_PANEL, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Info Windows & Search")
+				.group("AD_InfoWindow_ID", "Info Window")
 				.label("Auto-Collapse Info Parameter Panel")
 				.description("Automatically collapse the search criteria panel in Info Windows after querying.")
 				.defaultValue("N")
@@ -417,7 +417,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_INFO_AUTO_HIDE_EMPTY_COLUMNS, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Info Windows & Search")
+				.group("AD_InfoWindow_ID", "Info Window")
 				.label("Auto-Hide Empty Info Columns")
 				.description("Automatically hide columns with no data in Info Window results.")
 				.defaultValue("N")
@@ -425,7 +425,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_SEARCH_AUTO_COMPLETE_MAX_ROWS, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
-				.group("Info Windows & Search")
+				.group("AD_InfoWindow_ID", "Info Window")
 				.label("Search Autocomplete Max Rows")
 				.description("Maximum number of autocomplete suggestions shown in search fields.")
 				.defaultValue("20")
@@ -434,7 +434,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_SEARCH_AUTO_COMPLETE_TIMEOUT, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
-				.group("Info Windows & Search")
+				.group("AD_InfoWindow_ID", "Info Window")
 				.label("Search Autocomplete Timeout (ms)")
 				.description("Query timeout in milliseconds for search field autocomplete lookups.")
 				.defaultValue("3000")
@@ -443,7 +443,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_FIELD_MOBILE_LABEL_ABOVE_INPUT, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Mobile UI")
+				.group("UISettings_MobileUI", "Mobile UI")
 				.label("Mobile: Labels Above Inputs")
 				.description("Place form field labels above input fields on mobile screens.")
 				.defaultValue("Y")
@@ -451,7 +451,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_GRID_MOBILE_EDITABLE, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Mobile UI")
+				.group("UISettings_MobileUI", "Mobile UI")
 				.label("Mobile: Editable Grid View")
 				.description("Allow inline editing in grid view on mobile devices.")
 				.defaultValue("N")
@@ -459,7 +459,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_GRID_MOBILE_AUTO_HIDE_EMPTY_COLUMNS, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Mobile UI")
+				.group("UISettings_MobileUI", "Mobile UI")
 				.label("Mobile: Auto-Hide Empty Columns")
 				.description("Automatically hide empty grid columns on mobile screens.")
 				.defaultValue("Y")
@@ -467,7 +467,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_GRID_MOBILE_MAX_COLUMNS, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
-				.group("Mobile UI")
+				.group("UISettings_MobileUI", "Mobile UI")
 				.label("Mobile: Max Grid Columns")
 				.description("Maximum number of columns displayed in grid view on mobile devices.")
 				.defaultValue("3")
@@ -476,7 +476,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_MOBILE_PAGING_SIZE, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
-				.group("Mobile UI")
+				.group("UISettings_MobileUI", "Mobile UI")
 				.label("Mobile: Grid Page Size")
 				.description("Number of rows per page in grid views on mobile devices.")
 				.defaultValue("20")
@@ -485,7 +485,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_REPORT_FORM_OUTPUT_TYPE, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.CHOICE)
-				.group("Reports & Preview")
+				.group("Reports", "Reports")
 				.label("Default Form Report Output")
 				.description("Default output format when printing document/form reports.")
 				.choices(reportOutputChoices)
@@ -494,7 +494,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_REPORT_TABLE_OUTPUT_TYPE, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.CHOICE)
-				.group("Reports & Preview")
+				.group("Reports", "Reports")
 				.label("Default Table Report Output")
 				.description("Default output format when running tabular reports.")
 				.choices(reportOutputChoices)
@@ -503,7 +503,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_REPORT_JASPER_OUTPUT_TYPE, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.CHOICE)
-				.group("Reports & Preview")
+				.group("Reports", "Reports")
 				.label("Default Jasper Report Output")
 				.description("Default output format for JasperReports.")
 				.choices(reportOutputChoices)
@@ -512,7 +512,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_REPORT_TABLE_OPEN_IN_NEW_TAB, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Reports & Preview")
+				.group("Reports", "Reports")
 				.label("Open Table Reports in New Tab")
 				.description("Open HTML table reports in a new desktop tab instead of replacing the current view.")
 				.defaultValue("N")
@@ -520,7 +520,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_USE_PDF_JS_VIEWER, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.BOOLEAN)
-				.group("Reports & Preview")
+				.group("Reports", "Reports")
 				.label("Use Built-In PDF.js Viewer")
 				.description("Preview PDF documents and reports using the bundled PDF.js viewer instead of the browser's native plugin.")
 				.defaultValue("N")

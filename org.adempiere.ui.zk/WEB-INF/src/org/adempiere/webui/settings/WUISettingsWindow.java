@@ -621,7 +621,7 @@ public class WUISettingsWindow extends Window {
 		String needle = query.toLowerCase(Locale.ROOT);
 		appendSectionHeader(
 				getText(ctx, "SearchResults", "Search Results") + " — \"" + query + "\"",
-				"Matching settings across all categories accessible to your role.");
+				getText(ctx, "UISettings_SearchSubtitle", "Matching settings across all categories accessible to your role."));
 
 		int totalMatches = 0;
 
@@ -676,11 +676,11 @@ public class WUISettingsWindow extends Window {
 		if (searchFilter == null) {
 			appendSectionHeader(
 					getText(ctx, "PersonalPreferences", "Personal Preferences"),
-					"Personal behavior and display preferences stored for your user account.");
+					getText(ctx, "UISettings_PersonalSubtitle", "Personal behavior and display preferences stored for your user account."));
 		}
 
 		// Navigation & Saving
-		Div navCard = createCard("Navigation & Editing");
+		Div navCard = createCard(getText(ctx, "UISettings_NavigationAndEditing", "Navigation & Editing"));
 		int navCount = 0;
 		if (matchesFilter(searchFilter, "Save on Navigate", "AutoCommit", "Automatically save changes when navigating")) {
 			navCard.appendChild(createUserPrefBoolRow(
@@ -720,7 +720,7 @@ public class WUISettingsWindow extends Window {
 		}
 
 		// Find & Search
-		Div findCard = createCard("Find & Search");
+		Div findCard = createCard(getText(ctx, "UISettings_FindAndSearch", "Find & Search"));
 		int findCount = 0;
 		final Intbox[] thresholdBoxHolder = new Intbox[1];
 		if (matchesFilter(searchFilter, "View Find Result", "ViewFindResult", "grid mode after Find panel")) {
@@ -770,7 +770,7 @@ public class WUISettingsWindow extends Window {
 		}
 
 		// Display, Export & Session
-		Div dispCard = createCard("Display, Export & Session");
+		Div dispCard = createCard(getText(ctx, "UISettings_DisplayExportSession", "Display, Export & Session"));
 		int dispCount = 0;
 		if (matchesFilter(searchFilter, "Automatic Decimal Places for Amounts", "AutomaticDecimalPlacesForAmoun", "decimal point")) {
 			dispCard.appendChild(createUserPrefIntRow(
@@ -827,7 +827,7 @@ public class WUISettingsWindow extends Window {
 			int profileWinId = myProfileMenu != null ? myProfileMenu.getAD_Window_ID() : 0;
 			Boolean profileAccess = profileWinId > 0 ? MRole.getDefault(ctx, false).getWindowAccess(profileWinId) : null;
 			if (Boolean.TRUE.equals(profileAccess)) {
-				Div profileCard = createCard("Account & Profile");
+				Div profileCard = createCard(getText(ctx, "UISettings_AccountAndProfile", "Account & Profile"));
 				Div row = new Div();
 				row.setSclass("ui-settings-row");
 				Div info = new Div();
@@ -1003,7 +1003,7 @@ public class WUISettingsWindow extends Window {
 	private void renderDashboardView() {
 		appendSectionHeader(
 				getText(ctx, "DashboardGadgets", "Dashboard & Gadgets"),
-				"Choose which gadgets appear on your Home dashboard, or rearrange their column layout.");
+				getText(ctx, "UISettings_DashboardSubtitle", "Choose which gadgets appear on your Home dashboard, or rearrange their column layout."));
 
 		Div gadgetCard = new Div();
 		gadgetCard.setSclass("ui-settings-card");
@@ -1024,7 +1024,7 @@ public class WUISettingsWindow extends Window {
 		if (gadgets.isEmpty()) {
 			Div empty = new Div();
 			empty.setSclass("ui-settings-empty-inline");
-			empty.appendChild(new Label("No dashboard gadgets are configured for your role."));
+			empty.appendChild(new Label(getText(ctx, "UISettings_NoDashboardGadgets", "No dashboard gadgets are configured for your role.")));
 			gadgetCard.appendChild(empty);
 		} else {
 			for (DashboardGadgetItem gadget : gadgets) {
@@ -1112,13 +1112,13 @@ public class WUISettingsWindow extends Window {
 	private void renderMyCustomizationsView() {
 		appendSectionHeader(
 				getText(ctx, "MyCustomizations", "My Customizations"),
-				"Inspect and reset personal grid column layouts, listbox widths, and saved field default preferences.");
+				getText(ctx, "UISettings_MyCustomizationsSubtitle", "Inspect and reset personal grid column layouts, listbox widths, and saved field default preferences."));
 
 		// Grid View Customizations
 		List<TabCustomizationItem> tabCusts = customizationService.listTabCustomizations(ctx, null);
-		Div tabCard = createCard("Saved Grid View Layouts (" + tabCusts.size() + ")");
+		Div tabCard = createCard(getText(ctx, "UISettings_SavedGridViewLayouts", "Saved Grid View Layouts") + " (" + tabCusts.size() + ")");
 		if (tabCusts.isEmpty()) {
-			appendEmptyInline(tabCard, "You have no customized window grid layouts.");
+			appendEmptyInline(tabCard, getText(ctx, "UISettings_NoTabCustomizations", "You have no customized window grid layouts."));
 		} else {
 			for (TabCustomizationItem item : tabCusts) {
 				Div row = new Div();
@@ -1165,9 +1165,9 @@ public class WUISettingsWindow extends Window {
 
 		// Listbox Column Customizations
 		List<ListboxCustomizationItem> listCusts = customizationService.listListboxCustomizations(ctx, null);
-		Div listCard = createCard("Saved Listbox Widths (" + listCusts.size() + ")");
+		Div listCard = createCard(getText(ctx, "UISettings_SavedListboxWidths", "Saved Listbox Widths") + " (" + listCusts.size() + ")");
 		if (listCusts.isEmpty()) {
-			appendEmptyInline(listCard, "You have no saved listbox column-width customizations.");
+			appendEmptyInline(listCard, getText(ctx, "UISettings_NoListboxCustomizations", "You have no saved listbox column-width customizations."));
 		} else {
 			for (ListboxCustomizationItem item : listCusts) {
 				Div row = new Div();
@@ -1205,9 +1205,9 @@ public class WUISettingsWindow extends Window {
 
 		// Field Value Preferences
 		List<ValuePreferenceItem> valPrefs = customizationService.listValuePreferences(ctx, null);
-		Div prefCard = createCard("Saved Field Value Preferences (" + valPrefs.size() + ")");
+		Div prefCard = createCard(getText(ctx, "UISettings_SavedFieldValuePreferences", "Saved Field Value Preferences") + " (" + valPrefs.size() + ")");
 		if (valPrefs.isEmpty()) {
-			appendEmptyInline(prefCard, "You have no saved field value preferences.");
+			appendEmptyInline(prefCard, getText(ctx, "UISettings_NoValuePreferences", "You have no saved field value preferences."));
 		} else {
 			for (ValuePreferenceItem item : valPrefs) {
 				Div row = new Div();
@@ -1253,7 +1253,7 @@ public class WUISettingsWindow extends Window {
 		}
 		String title = cat != null ? getCategoryLabel(cat) : categoryId;
 		appendSectionHeader(title,
-				"Configure UI System Configurator (AD_SysConfig) settings with automatic scope and inheritance tracking.");
+				getText(ctx, "UISettings_SysConfigSubtitle", "Configure UI System Configurator (AD_SysConfig) settings with automatic scope and inheritance tracking."));
 
 		appendScopeSelectorBar();
 
@@ -1261,7 +1261,7 @@ public class WUISettingsWindow extends Window {
 		if (descriptors.isEmpty()) {
 			Div empty = new Div();
 			empty.setSclass("ui-settings-empty");
-			empty.appendChild(new Label("No settings registered in this category."));
+			empty.appendChild(new Label(getText(ctx, "UISettings_NoSettingsInCategory", "No settings registered in this category.")));
 			contentBody.appendChild(empty);
 			return;
 		}
@@ -1277,12 +1277,12 @@ public class WUISettingsWindow extends Window {
 		icon.setSclass("z-icon-sitemap ui-settings-scope-icon");
 		bar.appendChild(icon);
 
-		Label lbl = new Label("Editing Scope:");
+		Label lbl = new Label(getText(ctx, "UISettings_EditingScope", "Editing Scope:"));
 		lbl.setSclass("ui-settings-scope-label");
 		bar.appendChild(lbl);
 
 		if (clientId == 0) {
-			Label sysBadge = new Label("System Level (AD_Client_ID = 0)");
+			Label sysBadge = new Label(getText(ctx, "System", "System"));
 			sysBadge.setSclass("ui-settings-source-badge source-system");
 			bar.appendChild(sysBadge);
 		} else {
@@ -1325,7 +1325,9 @@ public class WUISettingsWindow extends Window {
 		int effectiveOrgId = (clientId == 0) ? 0 : targetOrgId;
 
 		for (Map.Entry<String, List<UISettingDescriptor>> entry : grouped.entrySet()) {
-			Div card = createCard(entry.getKey());
+			UISettingDescriptor first = entry.getValue().get(0);
+			String groupTitle = getText(ctx, first.getGroupKey(), entry.getKey());
+			Div card = createCard(groupTitle);
 			for (UISettingDescriptor desc : entry.getValue()) {
 				SysConfigResolution res = sysConfigService.resolve(ctx, desc, clientId, effectiveOrgId, null);
 				card.appendChild(createSysConfigRow(desc, res, clientId, effectiveOrgId));
@@ -1349,13 +1351,14 @@ public class WUISettingsWindow extends Window {
 		lbl.setSclass("ui-settings-row-label");
 		titleLine.appendChild(lbl);
 
-		Label sourceBadge = new Label(formatSourceLabel(res.getValueSource()));
+		Label sourceBadge = new Label(formatSourceLabel(ctx, res.getValueSource()));
 		sourceBadge.setSclass("ui-settings-source-badge " + getSourceBadgeClass(res.getValueSource()));
 		titleLine.appendChild(sourceBadge);
 
 		if (!res.isEditableAtScope()) {
 			Label lockBadge = new Label(MSysConfig.CONFIGURATIONLEVEL_System.equals(res.getConfigurationLevel())
-					? "System Only" : "Tenant/System Only");
+					? getText(ctx, "UISettings_SystemOnly", "System Only")
+					: getText(ctx, "UISettings_TenantSystemOnly", "Tenant/System Only"));
 			lockBadge.setSclass("ui-settings-lock-badge");
 			lockBadge.setTooltiptext("Configuration Level '" + res.getConfigurationLevel()
 					+ "' restricts editing this parameter at the currently selected scope.");
@@ -1389,7 +1392,7 @@ public class WUISettingsWindow extends Window {
 				sysConfigService.saveValue(ctx, desc, clientId, effectiveOrgId, newVal, null);
 				showSavedPill(savedPill);
 				SysConfigResolution updated = sysConfigService.resolve(ctx, desc, clientId, effectiveOrgId, null);
-				sourceBadge.setValue(formatSourceLabel(updated.getValueSource()));
+				sourceBadge.setValue(formatSourceLabel(ctx, updated.getValueSource()));
 				sourceBadge.setSclass("ui-settings-source-badge " + getSourceBadgeClass(updated.getValueSource()));
 				markReloadNeeded(desc.getReloadBehavior(), getDescriptorLabel(desc));
 				if (resetBtnRef[0] != null) {
@@ -1409,7 +1412,9 @@ public class WUISettingsWindow extends Window {
 		resetBtnRef[0] = resetBtn;
 		resetBtn.setIconSclass("z-icon-undo");
 		resetBtn.setSclass("ui-settings-reset-icon-btn");
-		resetBtn.setTooltiptext(clientId == 0 ? "Reset to default value" : "Reset override to inherited value");
+		resetBtn.setTooltiptext(clientId == 0
+				? getText(ctx, "UISettings_ResetToDefault", "Reset to default value")
+				: getText(ctx, "UISettings_ResetToInherited", "Reset override to inherited value"));
 		resetBtn.setVisible(res.isCanResetToInherited());
 		resetBtn.addEventListener(Events.ON_CLICK, evt -> {
 			try {
@@ -1565,7 +1570,7 @@ public class WUISettingsWindow extends Window {
 
 			Textbox text = new Textbox(value != null ? value : "");
 			text.setSclass("ui-settings-color-text");
-			text.setPlaceholder("#ffffff");
+			text.setPlaceholder(getText(ctx, "UISettings_ColorPlaceholder", "#ffffff"));
 			text.setDisabled(disabled);
 
 			Runnable commitText = () -> {
@@ -1597,7 +1602,7 @@ public class WUISettingsWindow extends Window {
 	private void renderAdminHubView() {
 		appendSectionHeader(
 				getText(ctx, "WindowAndUICustomizations", "Window & UI Customizations"),
-				"Central hub for window, tab, field, info window, process, form, theme, toolbar, style, status line, and context help customizations.");
+				getText(ctx, "UISettings_AdminHubSubtitle", "Central hub for window, tab, field, info window, process, form, theme, toolbar, style, status line, and context help customizations."));
 
 		// Contextual Active Window / Info / Process / Form Card
 		if (activeWindowContext != null && activeWindowContext.getTargetId() > 0) {
@@ -1969,12 +1974,12 @@ public class WUISettingsWindow extends Window {
 		return res.getDbDescription() != null ? res.getDbDescription() : "";
 	}
 
-	private static String formatSourceLabel(ValueSource source) {
+	private static String formatSourceLabel(Properties ctx, ValueSource source) {
 		return switch (source) {
-			case ORG -> "Org";
-			case TENANT -> "Tenant";
-			case SYSTEM -> "System";
-			case DEFAULT -> "Default";
+			case ORG -> getText(ctx, "AD_Org_ID", "Org");
+			case TENANT -> getText(ctx, "AD_Client_ID", "Tenant");
+			case SYSTEM -> getText(ctx, "System", "System");
+			case DEFAULT -> getText(ctx, "Default", "Default");
 		};
 	}
 

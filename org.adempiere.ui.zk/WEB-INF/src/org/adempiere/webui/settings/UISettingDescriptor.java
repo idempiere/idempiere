@@ -74,6 +74,7 @@ public final class UISettingDescriptor {
 
 	private final String key;
 	private final String categoryId;
+	private final String groupKey;
 	private final String groupName;
 	private final String labelKey;
 	private final String defaultLabel;
@@ -92,6 +93,7 @@ public final class UISettingDescriptor {
 	private UISettingDescriptor(Builder builder) {
 		this.key = Objects.requireNonNull(builder.key, "key must not be null");
 		this.categoryId = Objects.requireNonNull(builder.categoryId, "categoryId must not be null");
+		this.groupKey = builder.groupKey;
 		this.groupName = builder.groupName != null ? builder.groupName : "General";
 		this.labelKey = builder.labelKey;
 		this.defaultLabel = Objects.requireNonNull(builder.defaultLabel, "defaultLabel must not be null");
@@ -127,6 +129,10 @@ public final class UISettingDescriptor {
 
 	public String getCategoryId() {
 		return categoryId;
+	}
+
+	public String getGroupKey() {
+		return groupKey;
 	}
 
 	public String getGroupName() {
@@ -218,6 +224,7 @@ public final class UISettingDescriptor {
 		private final String key;
 		private final String categoryId;
 		private final ValueType valueType;
+		private String groupKey;
 		private String groupName = "General";
 		private String labelKey;
 		private String defaultLabel;
@@ -241,6 +248,12 @@ public final class UISettingDescriptor {
 
 		public Builder group(String groupName) {
 			this.groupName = groupName;
+			return this;
+		}
+
+		public Builder group(String groupKey, String defaultGroupName) {
+			this.groupKey = groupKey;
+			this.groupName = defaultGroupName;
 			return this;
 		}
 
