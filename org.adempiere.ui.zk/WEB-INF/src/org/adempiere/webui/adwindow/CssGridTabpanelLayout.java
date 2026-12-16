@@ -198,10 +198,13 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			}
 		}
 
-		if (jsonConfig != null && jsonConfig.getItems() != null && !jsonConfig.getItems().isEmpty()) {
+		boolean useRelationalOnMobile = context.isMobile()
+				&& jsonConfig != null
+				&& LayoutConfig.MOBILE_MODE_RELATIONAL.equals(jsonConfig.getMobileMode());
+		if (!useRelationalOnMobile && jsonConfig != null && jsonConfig.getItems() != null && !jsonConfig.getItems().isEmpty()) {
 			buildJsonLayout(context, displayedFields, jsonConfig, update, previousUiState);
 		} else {
-			buildRelationalLayout(context, displayedFields, jsonConfig, update, previousUiState);
+			buildRelationalLayout(context, displayedFields, useRelationalOnMobile ? null : jsonConfig, update, previousUiState);
 		}
 		this.focusOrderEditors = collectFocusOrderEditors();
 		this.lastLabelAbove = context.isLabelAboveInput();
@@ -1193,6 +1196,7 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		}
 		int safeColSpan = Math.max(1, colSpan);
 		sclass.append(" adtab-span-").append(safeColSpan);
+		sclass.append(" adtab-in-cols-").append(Math.max(1, containerCols));
 		int fullThreshold = containerCols >= 4 ? containerCols - 1 : Math.max(1, containerCols);
 		if (safeColSpan >= fullThreshold) {
 			sclass.append(" adtab-field-full");
@@ -1420,41 +1424,45 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		for (Map.Entry<String, LayoutBreakpoint> entry : valid) {
 			LayoutBreakpoint bp = entry.getValue();
 			int mw = bp.getMaxWidth();
-			css.append("@container adtab-cssgrid-form (inline-size <= ").append(mw).append("px) {\n");
+			// Use (max-width: Npx) and avoid '<' / '>' combinators because ZK 10's Style widget
+			// passes content through DOMPurify.sanitize(), which HTML-escapes '<' and '>'.
+			css.append("@container adtab-cssgrid-form (max-width: ").append(mw).append("px) {\n");
 			Integer cols = bp.getColumns();
 			if (cols != null && cols >= LayoutValidator.MIN_COLUMNS && cols <= LayoutValidator.MAX_COLUMNS) {
 				if (cols == 1) {
+					css.append(prefix).append(" .adtab-cssgrid, ")
+					   .append(prefix).append(" .adtab-section { --adtab-card-padding: 0.6rem; --adtab-row-gap: 0.4rem; --adtab-col-gap: 0.5rem; }\n");
 					css.append(prefix).append(" .adtab-row { display: contents; }\n");
-					css.append(prefix).append(" .adtab-cssgrid { grid-template-columns: 1fr; }\n");
-					css.append(prefix).append(" .adtab-field { grid-column: 1 / -1; grid-row: auto; }\n");
-					css.append(prefix).append(" .adtab-spacer, ")
-					   .append(prefix).append(" .adtab-divider { grid-column: 1 / -1 !important; grid-row: auto !important; }\n");
-					css.append(prefix).append(" .adtab-cssgrid > .adtab-cssgrid, ")
-					   .append(prefix).append(" .adtab-cssgrid > .adtab-section, ")
-					   .append(prefix).append(" .adtab-cssgrid > .adtab-fieldgroup-tabbox { grid-column: 1 / -1 !important; grid-row: auto !important; }\n");
+					css.append(prefix).append(" .adtab-cssgrid { grid-template-columns: 1fr !important; }\n");
+					css.append(prefix).append(" .adtab-field { grid-column: 1 / -1 !important; grid-row: auto !important; }\n");
+					css.append(prefix).append(" .adtab-spacer { display: none !important; }\n");
+					css.append(prefix).append(" .adtab-divider { grid-column: 1 / -1 !important; grid-row: auto !important; }\n");
+					css.append(prefix).append(" .adtab-cssgrid .adtab-cssgrid, ")
+					   .append(prefix).append(" .adtab-cssgrid .adtab-section, ")
+					   .append(prefix).append(" .adtab-cssgrid .adtab-fieldgroup-tabbox { grid-column: 1 / -1 !important; grid-row: auto !important; }\n");
 				} else if (cols < maxGridCols) {
 					String widerGrids = buildWiderGridWhereSelector(cols);
-					css.append(prefix).append(" ").append(widerGrids).append(" > .adtab-row { display: contents; }\n");
+					String widerInCols = buildWiderInColsWhereSelector(cols);
+					css.append(prefix).append(" ").append(widerGrids).append(" .adtab-row { display: contents; }\n");
 					css.append(prefix).append(" .adtab-cssgrid").append(widerGrids)
-					   .append(" { grid-template-columns: repeat(").append(cols).append(", minmax(0, 1fr)); }\n");
-					css.append(prefix).append(" ").append(widerGrids)
-					   .append(" > :where(.adtab-spacer, .adtab-divider, .adtab-cssgrid, .adtab-section, .adtab-fieldgroup-tabbox) { grid-column: 1 / -1 !important; grid-row: auto !important; }\n");
+					   .append(" { grid-template-columns: repeat(").append(cols).append(", minmax(0, 1fr)) !important; }\n");
+					css.append(prefix).append(" :where(.adtab-spacer, .adtab-divider, .adtab-cssgrid, .adtab-section, .adtab-fieldgroup-tabbox)")
+					   .append(widerInCols).append(" { grid-column: 1 / -1 !important; grid-row: auto !important; }\n");
 					if (cols <= 3) {
-						css.append(prefix).append(" ").append(widerGrids).append(" > .adtab-field, ")
-						   .append(prefix).append(" ").append(widerGrids).append(" > :where(.adtab-row) > .adtab-field { grid-column: auto / span 1; grid-row: auto; }\n");
-						css.append(prefix).append(" ").append(widerGrids).append(" > .adtab-field:where(.adtab-field-full), ")
-						   .append(prefix).append(" ").append(widerGrids).append(" > :where(.adtab-row) > .adtab-field:where(.adtab-field-full) { grid-column: 1 / -1; }\n");
+						css.append(prefix).append(" .adtab-field").append(widerInCols)
+						   .append(" { grid-column: auto / span 1 !important; grid-row: auto !important; }\n");
+						css.append(prefix).append(" .adtab-field.adtab-field-full").append(widerInCols)
+						   .append(" { grid-column: 1 / -1 !important; }\n");
 					} else {
-						css.append(prefix).append(" ").append(widerGrids).append(" > .adtab-field, ")
-						   .append(prefix).append(" ").append(widerGrids).append(" > :where(.adtab-row) > .adtab-field { grid-column: auto / span var(--adtab-col-span, 1); grid-row: auto; }\n");
+						css.append(prefix).append(" .adtab-field").append(widerInCols)
+						   .append(" { grid-column: auto / span var(--adtab-col-span, 1) !important; grid-row: auto !important; }\n");
 						StringBuilder clampWhere = new StringBuilder(":where(.adtab-field-full");
 						for (int s = cols + 1; s <= LayoutValidator.MAX_COLUMNS; s++) {
 							clampWhere.append(", .adtab-span-").append(s);
 						}
 						clampWhere.append(")");
-						css.append(prefix).append(" ").append(widerGrids).append(" > .adtab-field").append(clampWhere).append(", ")
-						   .append(prefix).append(" ").append(widerGrids).append(" > :where(.adtab-row) > .adtab-field").append(clampWhere)
-						   .append(" { grid-column: 1 / -1; }\n");
+						css.append(prefix).append(" .adtab-field").append(widerInCols).append(clampWhere)
+						   .append(" { grid-column: 1 / -1 !important; }\n");
 					}
 				}
 			}
@@ -1462,7 +1470,7 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 			if (LayoutConfig.LABEL_ABOVE.equals(lp)) {
 				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) { display: flex; flex-direction: column; align-items: stretch; gap: 0.2rem; }\n");
 				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) .adtab-field-label { display: block; text-align: start; padding-inline-end: 0; }\n");
-				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) .adtab-field-label > span.z-label { font-weight: 400; font-size: smaller !important; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) .adtab-field-label span.z-label { font-weight: 400; font-size: smaller !important; }\n");
 			} else if (LayoutConfig.LABEL_NONE.equals(lp)) {
 				css.append(prefix).append(" .adtab-field.adtab-has-label { display: flex; flex-direction: row; align-items: center; gap: 0; }\n");
 				css.append(prefix).append(" .adtab-field.adtab-has-label.adtab-field-multiline { align-items: start; }\n");
@@ -1471,7 +1479,7 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) { display: grid; grid-template-columns: var(--adtab-label-width, 150px) minmax(0, 1fr); gap: 0.25rem 0.5rem; align-items: center; }\n");
 				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none).adtab-field-multiline { align-items: start; }\n");
 				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) .adtab-field-label { display: block; text-align: end; padding-inline-end: 0.25rem; }\n");
-				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) .adtab-field-label > span.z-label { font-weight: inherit; font-size: inherit !important; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-has-label:not(.label-none) .adtab-field-label span.z-label { font-weight: inherit; font-size: inherit !important; }\n");
 			}
 			css.append("}\n");
 		}
@@ -1493,11 +1501,24 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		return sb.toString();
 	}
 
+	private String buildWiderInColsWhereSelector(int cols) {
+		StringBuilder sb = new StringBuilder(":where(");
+		for (int c = cols + 1; c <= LayoutValidator.MAX_COLUMNS; c++) {
+			if (c > cols + 1) {
+				sb.append(", ");
+			}
+			sb.append(".adtab-in-cols-").append(c);
+		}
+		sb.append(")");
+		return sb.toString();
+	}
+
 	private void applyNodeClassesAndSpan(HtmlBasedComponent comp, LayoutNode node, int parentCols) {
 		applyNodeClassesAndSpan(comp, node, parentCols, false);
 	}
 
 	private void applyNodeClassesAndSpan(HtmlBasedComponent comp, LayoutNode node, int parentCols, boolean defaultFullWidth) {
+		LayoutUtils.addSclass("adtab-in-cols-" + Math.max(1, parentCols), comp);
 		if (!Util.isEmpty(node.getSclass()) && LayoutValidator.isSafeSclass(node.getSclass())) {
 			LayoutUtils.addSclass(node.getSclass().trim(), comp);
 		}

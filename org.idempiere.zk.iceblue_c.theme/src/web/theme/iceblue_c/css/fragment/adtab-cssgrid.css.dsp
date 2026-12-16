@@ -378,14 +378,29 @@
 }
 
 @container adtab-cssgrid-form (inline-size < 600px) {
+	.adwindow-form-cssgrid .adtab-cssgrid,
+	.adwindow-form-cssgrid .adtab-section {
+		--adtab-card-padding: 0.6rem;
+		--adtab-row-gap: 0.4rem;
+		--adtab-col-gap: 0.5rem;
+	}
+	.adwindow-form-cssgrid .adtab-section-card-header,
+	.adwindow-form-cssgrid .adtab-section-accordion-item > .z-groupbox-header {
+		padding: 0.45rem 0.65rem !important;
+	}
+	.adwindow-form-cssgrid .adtab-fieldgroup-tabbox .z-tabpanel {
+		padding: 0.55rem !important;
+	}
 	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-row {
 		display: contents;
 	}
 	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid {
 		grid-template-columns: 1fr !important;
 	}
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-spacer {
+		display: none !important;
+	}
 	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-field,
-	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-spacer,
 	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-divider,
 	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid > .adtab-cssgrid,
 	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid > .adtab-section,
@@ -413,8 +428,10 @@
 	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid {
 		grid-template-columns: 1fr !important;
 	}
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-spacer {
+		display: none !important;
+	}
 	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-field,
-	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-spacer,
 	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-divider,
 	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid > .adtab-cssgrid,
 	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-cssgrid > .adtab-section,

@@ -63,6 +63,10 @@ public class LayoutConfig implements Serializable {
 	public static final String UNREFERENCED_APPEND = "append";
 	public static final String UNREFERENCED_HIDE = "hide";
 
+	public static final String MOBILE_MODE_RESPONSIVE = "responsive";
+	public static final String MOBILE_MODE_RELATIONAL = "relational";
+	public static final String MOBILE_MODE_LEGACY = "legacy";
+
 	private static final BigDecimal MIN_INT_BD = BigDecimal.valueOf(Integer.MIN_VALUE);
 	private static final BigDecimal MAX_INT_BD = BigDecimal.valueOf(Integer.MAX_VALUE);
 
@@ -176,6 +180,7 @@ public class LayoutConfig implements Serializable {
 	private String labelWidth;
 	private Boolean reflowHidden = Boolean.FALSE;
 	private String unreferencedFields = UNREFERENCED_APPEND;
+	private String mobileMode;
 	private Map<String, LayoutBreakpoint> breakpoints;
 	private List<LayoutNode> items;
 
@@ -484,6 +489,20 @@ public class LayoutConfig implements Serializable {
 	 */
 	public void setUnreferencedFields(String unreferencedFields) {
 		this.unreferencedFields = unreferencedFields;
+	}
+
+	/**
+	 * @return mobile rendering mode ({@code "responsive"}, {@code "relational"}, or {@code "legacy"}; null defaults to responsive)
+	 */
+	public String getMobileMode() {
+		return mobileMode;
+	}
+
+	/**
+	 * @param mobileMode mobile rendering mode ({@code "responsive"}, {@code "relational"}, or {@code "legacy"})
+	 */
+	public void setMobileMode(String mobileMode) {
+		this.mobileMode = mobileMode;
 	}
 
 	/**

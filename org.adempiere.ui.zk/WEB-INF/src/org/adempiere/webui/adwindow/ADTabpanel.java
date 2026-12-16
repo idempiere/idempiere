@@ -83,6 +83,8 @@ import org.compiere.util.Env;
 import org.compiere.util.Evaluatee;
 import org.compiere.util.Msg;
 import org.compiere.util.Util;
+import org.idempiere.ui.zk.json.layout.LayoutConfig;
+import org.idempiere.ui.zk.json.layout.LayoutValidator;
 import org.zkoss.zk.au.out.AuFocus;
 import org.zkoss.zk.au.out.AuScript;
 import org.zkoss.zk.ui.Component;
@@ -317,17 +319,29 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
      * @return resolved layout type key
      */
     protected String resolveLayoutType() {
-    	if (gridTab != null) {
-    		if (!Util.isEmpty(gridTab.getFormLayoutType(), true)) {
-    			return gridTab.getFormLayoutType().trim();
-    		}
-    		if (!Util.isEmpty(gridTab.getLayoutConfig(), true)) {
-    			return X_AD_Tab.FORMLAYOUTTYPE_CSSGrid;
+    	String resolved;
+    	if (gridTab != null && !Util.isEmpty(gridTab.getFormLayoutType(), true)) {
+    		resolved = gridTab.getFormLayoutType().trim();
+    	} else if (gridTab != null && !Util.isEmpty(gridTab.getLayoutConfig(), true)) {
+    		resolved = X_AD_Tab.FORMLAYOUTTYPE_CSSGrid;
+    	} else {
+    		String sysLayout = MSysConfig.getValue(MSysConfig.ZK_TABPANEL_LAYOUT, X_AD_Tab.FORMLAYOUTTYPE_GridLegacy,
+    				Env.getAD_Client_ID(Env.getCtx()), Env.getAD_Org_ID(Env.getCtx()));
+    		resolved = Util.isEmpty(sysLayout, true) ? X_AD_Tab.FORMLAYOUTTYPE_GridLegacy : sysLayout.trim();
+    	}
+
+    	if (X_AD_Tab.FORMLAYOUTTYPE_CSSGrid.equals(resolved)
+    			&& ClientInfo.isMobile()
+    			&& gridTab != null
+    			&& !Util.isEmpty(gridTab.getLayoutConfig(), true)) {
+    		LayoutValidator.ValidationResult result = LayoutValidator.validate(gridTab.getLayoutConfig());
+    		if (result.isValid()
+    				&& result.getConfig() != null
+    				&& LayoutConfig.MOBILE_MODE_LEGACY.equals(result.getConfig().getMobileMode())) {
+    			return X_AD_Tab.FORMLAYOUTTYPE_GridLegacy;
     		}
     	}
-    	String sysLayout = MSysConfig.getValue(MSysConfig.ZK_TABPANEL_LAYOUT, X_AD_Tab.FORMLAYOUTTYPE_GridLegacy,
-    			Env.getAD_Client_ID(Env.getCtx()), Env.getAD_Org_ID(Env.getCtx()));
-    	return Util.isEmpty(sysLayout, true) ? X_AD_Tab.FORMLAYOUTTYPE_GridLegacy : sysLayout.trim();
+    	return resolved;
     }
 
     /**

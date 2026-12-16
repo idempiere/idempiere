@@ -810,6 +810,28 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 		assertEquals(tabSchema, layoutSchema);
 	}
 
+	@Test
+	public void testMobileModeValidationAndRoundTrip() {
+		for (String mode : List.of(
+				LayoutConfig.MOBILE_MODE_RESPONSIVE,
+				LayoutConfig.MOBILE_MODE_RELATIONAL,
+				LayoutConfig.MOBILE_MODE_LEGACY)) {
+			String json = "{\"version\":1,\"columns\":12,\"mobileMode\":\"" + mode + "\",\"items\":[]}";
+			LayoutValidator.ValidationResult res = LayoutValidator.validate(json);
+			assertTrue(res.isValid(), "Expected valid mobileMode=" + mode + ": " + res.getErrorMessage());
+			assertEquals(mode, res.getConfig().getMobileMode());
+			LayoutConfig reparsed = LayoutConfig.fromJson(res.getConfig().toJson());
+			assertEquals(mode, reparsed.getMobileMode());
+		}
+
+		LayoutValidator.ValidationResult invalid = LayoutValidator.validate("{\"mobileMode\":\"phone\",\"items\":[]}");
+		assertFalse(invalid.isValid());
+		assertTrue(invalid.getErrorMessage().contains("Invalid mobileMode"));
+
+		LayoutValidator.ValidationResult empty = LayoutValidator.validate("{\"mobileMode\":\"\",\"items\":[]}");
+		assertFalse(empty.isValid());
+	}
+
 	private GridField mockDisplayedField(String columnName, String fieldGroup, String fieldGroupUU, String fieldGroupType) {
 		GridField field = Mockito.mock(GridField.class);
 		Mockito.when(field.isDisplayed()).thenReturn(true);

@@ -54,6 +54,12 @@
       "default": "append",
       "description": "Handling for displayed AD_Fields not referenced in items: append at bottom or hide."
     },
+    "mobileMode": {
+      "type": "string",
+      "enum": ["responsive", "relational", "legacy"],
+      "default": "responsive",
+      "description": "Mobile device layout behavior: responsive (collapse JSON layout via breakpoints), relational (fall back to relational CSS Grid field order on mobile), or legacy (fall back to legacy Grid layout on mobile)."
+    },
     "breakpoints": {
       "type": "object",
       "description": "Named @container responsive breakpoints. Column caps must be non-increasing as maxWidth decreases, and equal-width breakpoints must not conflict on columns or labelPlacement.",

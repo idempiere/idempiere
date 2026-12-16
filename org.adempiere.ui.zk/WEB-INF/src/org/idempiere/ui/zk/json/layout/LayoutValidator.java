@@ -96,6 +96,11 @@ public final class LayoutValidator {
 			LayoutConfig.UNREFERENCED_APPEND,
 			LayoutConfig.UNREFERENCED_HIDE);
 
+	private static final Set<String> VALID_MOBILE_MODES = Set.of(
+			LayoutConfig.MOBILE_MODE_RESPONSIVE,
+			LayoutConfig.MOBILE_MODE_RELATIONAL,
+			LayoutConfig.MOBILE_MODE_LEGACY);
+
 	/** Safe CSS class token list (e.g. "my-card summary_box") */
 	private static final Pattern SAFE_SCLASS_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]+([ \\t]+[a-zA-Z0-9_-]+)*$");
 
@@ -552,6 +557,9 @@ public final class LayoutValidator {
 		}
 		if (!Util.isEmpty(config.getUnreferencedFields()) && !VALID_UNREFERENCED.contains(config.getUnreferencedFields())) {
 			errors.add("Invalid unreferencedFields (expected append or hide)");
+		}
+		if (config.getMobileMode() != null && !VALID_MOBILE_MODES.contains(config.getMobileMode())) {
+			errors.add("Invalid mobileMode (expected responsive, relational, or legacy)");
 		}
 
 		if (config.getBreakpoints() != null) {
