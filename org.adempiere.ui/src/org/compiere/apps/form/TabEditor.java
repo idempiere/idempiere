@@ -31,11 +31,9 @@ import org.compiere.model.MFieldGroup;
 import org.compiere.model.MTab;
 import org.compiere.model.MUserDefField;
 import org.compiere.model.MUserDefTab;
-import org.compiere.model.TabLayoutValidator;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
-import org.compiere.util.Msg;
 import org.compiere.util.Trx;
 import org.compiere.util.Util;
 
@@ -162,13 +160,6 @@ public class TabEditor
 	}
 
 	public boolean cmd_save() {
-		if (layoutChanged && !Util.isEmpty(layoutConfig, true)) {
-			TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(layoutConfig);
-			if (!result.isValid()) {
-				log.saveError("Error", Msg.getMsg(Env.getCtx(), "InvalidLayoutConfig", new Object[] { result.getErrorMessage() }));
-				return false;
-			}
-		}
 		Map<Integer, Integer> rowSpanSnapshot = new HashMap<Integer, Integer>(loadedUserDefRowSpan);
 		Map<Integer, String> labelPlacementSnapshot = new HashMap<Integer, String>(loadedUserDefLabelPlacement);
 		try {

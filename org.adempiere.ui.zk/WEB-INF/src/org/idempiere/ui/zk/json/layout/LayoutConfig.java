@@ -10,7 +10,7 @@
  * with this program; if not, write to the Free Software Foundation, Inc.,    *
  * 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA.                     *
  *****************************************************************************/
-package org.compiere.model;
+package org.idempiere.ui.zk.json.layout;
 
 import java.io.IOException;
 import java.io.Serializable;
@@ -23,6 +23,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import org.compiere.model.GridField;
+import org.compiere.model.X_AD_Field;
+import org.compiere.model.X_AD_FieldGroup;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Util;
 
@@ -37,7 +40,7 @@ import com.google.gson.stream.JsonWriter;
 /**
  * Structured JSON layout definition for ADTabpanel (stored in AD_Tab.LayoutConfig / AD_UserDef_Tab.LayoutConfig).
  */
-public class TabLayoutConfig implements Serializable {
+public class LayoutConfig implements Serializable {
 
 	private static final long serialVersionUID = 2026121301L;
 
@@ -167,26 +170,26 @@ public class TabLayoutConfig implements Serializable {
 	private String labelWidth;
 	private Boolean reflowHidden = Boolean.FALSE;
 	private String unreferencedFields = UNREFERENCED_APPEND;
-	private Map<String, TabLayoutBreakpoint> breakpoints;
-	private List<TabLayoutNode> items;
+	private Map<String, LayoutBreakpoint> breakpoints;
+	private List<LayoutNode> items;
 
 	/**
 	 * Default constructor
 	 */
-	public TabLayoutConfig() {
+	public LayoutConfig() {
 	}
 
 	/**
-	 * Parse JSON string into {@link TabLayoutConfig}
+	 * Parse JSON string into {@link LayoutConfig}
 	 * @param json JSON layout configuration string
 	 * @return parsed config or null if blank
 	 * @throws JsonSyntaxException if JSON is malformed
 	 */
-	public static TabLayoutConfig fromJson(String json) {
+	public static LayoutConfig fromJson(String json) {
 		if (Util.isEmpty(json, true)) {
 			return null;
 		}
-		return GSON.fromJson(json, TabLayoutConfig.class);
+		return GSON.fromJson(json, LayoutConfig.class);
 	}
 
 	/**
@@ -198,35 +201,35 @@ public class TabLayoutConfig implements Serializable {
 	}
 
 	/**
-	 * Generate a starter {@link TabLayoutConfig} from a tab's existing {@link GridField} definitions.
+	 * Generate a starter {@link LayoutConfig} from a tab's existing {@link GridField} definitions.
 	 * Preserves field grouping (Label, Collapse, Card, Accordion, in-flow Tab) and relative column spans.
 	 * @param fields ordered grid fields
 	 * @param numCols form column count (defaults to 6 if <= 0)
 	 * @return generated layout config
 	 */
-	public static TabLayoutConfig generateFromGridFields(List<GridField> fields, int numCols) {
-		int cols = numCols > 0 ? Math.min(numCols, TabLayoutValidator.MAX_COLUMNS) : 6;
-		TabLayoutConfig config = new TabLayoutConfig();
+	public static LayoutConfig generateFromGridFields(List<GridField> fields, int numCols) {
+		int cols = numCols > 0 ? Math.min(numCols, LayoutValidator.MAX_COLUMNS) : 6;
+		LayoutConfig config = new LayoutConfig();
 		config.setVersion(CURRENT_VERSION);
 		config.setColumns(cols);
 		config.setDensity(DENSITY_COMFORTABLE);
 		config.setUnreferencedFields(UNREFERENCED_APPEND);
 
-		Map<String, TabLayoutBreakpoint> bps = new LinkedHashMap<>();
-		bps.put("md", new TabLayoutBreakpoint(900, Math.min(cols, 6), null));
-		bps.put("sm", new TabLayoutBreakpoint(600, 1, LABEL_ABOVE));
+		Map<String, LayoutBreakpoint> bps = new LinkedHashMap<>();
+		bps.put("md", new LayoutBreakpoint(900, Math.min(cols, 6), null));
+		bps.put("sm", new LayoutBreakpoint(600, 1, LABEL_ABOVE));
 		config.setBreakpoints(bps);
 
-		List<TabLayoutNode> rootItems = new ArrayList<>();
+		List<LayoutNode> rootItems = new ArrayList<>();
 
 		if (fields == null || fields.isEmpty()) {
 			config.setItems(rootItems);
 			return config;
 		}
 
-		TabLayoutNode currentContainer = null;
-		TabLayoutNode currentTabs = null;
-		TabLayoutNode currentAccordion = null;
+		LayoutNode currentContainer = null;
+		LayoutNode currentTabs = null;
+		LayoutNode currentAccordion = null;
 		String currentFieldGroup = null;
 		Set<String> seenColumns = new HashSet<>();
 
@@ -253,11 +256,11 @@ public class TabLayoutConfig implements Serializable {
 				if (X_AD_FieldGroup.FIELDGROUPTYPE_Tab.equals(groupType)) {
 					currentAccordion = null;
 					if (currentTabs == null) {
-						currentTabs = new TabLayoutNode(TabLayoutNode.TYPE_TABS);
+						currentTabs = new LayoutNode(LayoutNode.TYPE_TABS);
 						currentTabs.setColSpan(cols);
 						rootItems.add(currentTabs);
 					}
-					TabLayoutNode tabNode = new TabLayoutNode(TabLayoutNode.TYPE_TAB);
+					LayoutNode tabNode = new LayoutNode(LayoutNode.TYPE_TAB);
 					tabNode.setTitle(fieldGroup);
 					tabNode.setColumns(cols);
 					currentTabs.addItem(tabNode);
@@ -265,14 +268,14 @@ public class TabLayoutConfig implements Serializable {
 				} else if (X_AD_FieldGroup.FIELDGROUPTYPE_Accordion.equals(groupType)) {
 					currentTabs = null;
 					if (currentAccordion == null) {
-						currentAccordion = new TabLayoutNode(TabLayoutNode.TYPE_SECTION);
-						currentAccordion.setVariant(TabLayoutNode.VARIANT_ACCORDION);
+						currentAccordion = new LayoutNode(LayoutNode.TYPE_SECTION);
+						currentAccordion.setVariant(LayoutNode.VARIANT_ACCORDION);
 						currentAccordion.setExclusive(Boolean.FALSE);
 						currentAccordion.setColSpan(cols);
 						rootItems.add(currentAccordion);
 					}
-					TabLayoutNode item = new TabLayoutNode(TabLayoutNode.TYPE_SECTION);
-					item.setVariant(TabLayoutNode.VARIANT_COLLAPSIBLE);
+					LayoutNode item = new LayoutNode(LayoutNode.TYPE_SECTION);
+					item.setVariant(LayoutNode.VARIANT_COLLAPSIBLE);
 					item.setTitle(fieldGroup);
 					item.setColumns(cols);
 					if (field.getIsCollapsedByDefault()) {
@@ -283,16 +286,16 @@ public class TabLayoutConfig implements Serializable {
 				} else {
 					currentTabs = null;
 					currentAccordion = null;
-					TabLayoutNode section = new TabLayoutNode(TabLayoutNode.TYPE_SECTION);
+					LayoutNode section = new LayoutNode(LayoutNode.TYPE_SECTION);
 					section.setTitle(fieldGroup);
 					section.setColSpan(cols);
 					section.setColumns(cols);
 					if (X_AD_FieldGroup.FIELDGROUPTYPE_Label.equals(groupType)) {
-						section.setVariant(TabLayoutNode.VARIANT_LABEL);
+						section.setVariant(LayoutNode.VARIANT_LABEL);
 					} else if (X_AD_FieldGroup.FIELDGROUPTYPE_Card.equals(groupType)) {
-						section.setVariant(TabLayoutNode.VARIANT_CARD);
+						section.setVariant(LayoutNode.VARIANT_CARD);
 					} else {
-						section.setVariant(TabLayoutNode.VARIANT_COLLAPSIBLE);
+						section.setVariant(LayoutNode.VARIANT_COLLAPSIBLE);
 						if (field.getIsCollapsedByDefault()) {
 							section.setCollapsed(Boolean.TRUE);
 						}
@@ -312,18 +315,18 @@ public class TabLayoutConfig implements Serializable {
 			int span = field.getColumnSpan() > 0 ? field.getColumnSpan() : 2;
 			int totalSpan = paintSideLabel ? Math.min(span + 1, cols) : Math.min(span, cols);
 
-			TabLayoutNode fieldNode = new TabLayoutNode(TabLayoutNode.TYPE_FIELD);
+			LayoutNode fieldNode = new LayoutNode(LayoutNode.TYPE_FIELD);
 			fieldNode.setColumnName(trimmedColName);
 			fieldNode.setColSpan(totalSpan);
 			if (field.getRowSpan() > 1) {
-				fieldNode.setRowSpan(Math.min(field.getRowSpan(), TabLayoutValidator.MAX_COLUMNS));
+				fieldNode.setRowSpan(Math.min(field.getRowSpan(), LayoutValidator.MAX_COLUMNS));
 			}
 			if (!Util.isEmpty(labelPlacementCode)) {
 				fieldNode.setLabelPlacement(mapLabelPlacementCode(labelPlacementCode));
 			}
 
 			if (currentContainer == null) {
-				TabLayoutNode topGrid = new TabLayoutNode(TabLayoutNode.TYPE_GRID);
+				LayoutNode topGrid = new LayoutNode(LayoutNode.TYPE_GRID);
 				topGrid.setColSpan(cols);
 				topGrid.setColumns(cols);
 				rootItems.add(topGrid);
@@ -480,28 +483,28 @@ public class TabLayoutConfig implements Serializable {
 	/**
 	 * @return responsive breakpoints map
 	 */
-	public Map<String, TabLayoutBreakpoint> getBreakpoints() {
+	public Map<String, LayoutBreakpoint> getBreakpoints() {
 		return breakpoints;
 	}
 
 	/**
 	 * @param breakpoints responsive breakpoints map
 	 */
-	public void setBreakpoints(Map<String, TabLayoutBreakpoint> breakpoints) {
+	public void setBreakpoints(Map<String, LayoutBreakpoint> breakpoints) {
 		this.breakpoints = breakpoints;
 	}
 
 	/**
 	 * @return top-level layout items
 	 */
-	public List<TabLayoutNode> getItems() {
+	public List<LayoutNode> getItems() {
 		return items;
 	}
 
 	/**
 	 * @param items top-level layout items
 	 */
-	public void setItems(List<TabLayoutNode> items) {
+	public void setItems(List<LayoutNode> items) {
 		this.items = items != null ? new ArrayList<>(items) : null;
 	}
 
@@ -510,7 +513,7 @@ public class TabLayoutConfig implements Serializable {
 	 * @param child root node
 	 * @return this config
 	 */
-	public TabLayoutConfig addItem(TabLayoutNode child) {
+	public LayoutConfig addItem(LayoutNode child) {
 		if (items == null) {
 			items = new ArrayList<>();
 		}

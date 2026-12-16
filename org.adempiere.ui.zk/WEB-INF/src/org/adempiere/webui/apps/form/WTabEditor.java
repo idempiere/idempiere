@@ -68,8 +68,8 @@ import org.compiere.model.MLookupFactory;
 import org.compiere.model.MRefList;
 import org.compiere.model.MUserDefTab;
 import org.compiere.model.MUserDefWin;
-import org.compiere.model.TabLayoutConfig;
-import org.compiere.model.TabLayoutValidator;
+import org.idempiere.ui.zk.json.layout.LayoutConfig;
+import org.idempiere.ui.zk.json.layout.LayoutValidator;
 import org.compiere.model.X_AD_Field;
 import org.compiere.model.X_AD_FieldGroup;
 import org.compiere.model.X_AD_Tab;
@@ -996,7 +996,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 				String normalizedEdited = Util.isEmpty(editedJson, true) ? null : editedJson;
 				String normalizedCurrent = Util.isEmpty(getLayoutConfig(), true) ? null : getLayoutConfig();
 				if (normalizedEdited != null) {
-					TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(normalizedEdited);
+					LayoutValidator.ValidationResult result = LayoutValidator.validate(normalizedEdited);
 					if (!result.isValid()) {
 						String escapedError = Util.maskHTML(result.getErrorMessage());
 						String formattedMsg = Msg.getMsg(Env.getCtx(), "InvalidLayoutConfig", new Object[] { escapedError });
@@ -1254,7 +1254,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 
 		Button btnGenerateJson = new Button(Msg.getMsg(Env.getCtx(), "TabEditorGenerateJson"));
 		btnGenerateJson.addEventListener(Events.ON_CLICK, evt -> confirmDiscardDraftIfNeeded(() -> {
-			TabLayoutConfig generated = TabLayoutConfig.generateFromGridFields(getGridFields(), getNumColumns());
+			LayoutConfig generated = LayoutConfig.generateFromGridFields(getGridFields(), getNumColumns());
 			String json = generated.toJson();
 			setLayoutConfig(json);
 			if (Util.isEmpty(getFormLayoutType())) {

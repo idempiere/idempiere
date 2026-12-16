@@ -10,16 +10,16 @@
  * with this program; if not, write to the Free Software Foundation, Inc.,    *
  * 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA.                     *
  *****************************************************************************/
-package org.compiere.model;
+package org.idempiere.ui.zk.json.layout;
 
 import java.io.Serializable;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Node in a {@link TabLayoutConfig} JSON tree (container or leaf item).
+ * Node in a {@link LayoutConfig} JSON tree (container or leaf item).
  */
-public class TabLayoutNode implements Serializable {
+public class LayoutNode implements Serializable {
 
 	private static final long serialVersionUID = 2026121301L;
 
@@ -58,19 +58,19 @@ public class TabLayoutNode implements Serializable {
 	private Integer rowSpan;
 	private String sclass;
 	private String displayLogic;
-	private List<TabLayoutNode> items;
+	private List<LayoutNode> items;
 
 	/**
 	 * Default constructor
 	 */
-	public TabLayoutNode() {
+	public LayoutNode() {
 	}
 
 	/**
 	 * Constructor with node type
 	 * @param type node type
 	 */
-	public TabLayoutNode(String type) {
+	public LayoutNode(String type) {
 		this.type = type;
 	}
 
@@ -80,8 +80,8 @@ public class TabLayoutNode implements Serializable {
 	 * @param colSpan optional column span
 	 * @return field node
 	 */
-	public static TabLayoutNode field(String columnName, Integer colSpan) {
-		TabLayoutNode node = new TabLayoutNode(TYPE_FIELD);
+	public static LayoutNode field(String columnName, Integer colSpan) {
+		LayoutNode node = new LayoutNode(TYPE_FIELD);
 		node.setColumnName(columnName);
 		node.setColSpan(colSpan);
 		return node;
@@ -356,14 +356,14 @@ public class TabLayoutNode implements Serializable {
 	/**
 	 * @return child nodes
 	 */
-	public List<TabLayoutNode> getItems() {
+	public List<LayoutNode> getItems() {
 		return items;
 	}
 
 	/**
 	 * @param items child nodes
 	 */
-	public void setItems(List<TabLayoutNode> items) {
+	public void setItems(List<LayoutNode> items) {
 		this.items = items != null ? new ArrayList<>(items) : null;
 	}
 
@@ -372,7 +372,7 @@ public class TabLayoutNode implements Serializable {
 	 * @param child child node
 	 * @return this node
 	 */
-	public TabLayoutNode addItem(TabLayoutNode child) {
+	public LayoutNode addItem(LayoutNode child) {
 		if (items == null) {
 			items = new ArrayList<>();
 		}

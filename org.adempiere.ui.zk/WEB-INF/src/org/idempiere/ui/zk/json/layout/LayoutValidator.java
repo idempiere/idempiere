@@ -10,7 +10,7 @@
  * with this program; if not, write to the Free Software Foundation, Inc.,    *
  * 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA.                     *
  *****************************************************************************/
-package org.compiere.model;
+package org.idempiere.ui.zk.json.layout;
 
 import java.io.IOException;
 import java.io.StringReader;
@@ -32,9 +32,9 @@ import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
 
 /**
- * Validator and CSS-safety sanitizer for {@link TabLayoutConfig} JSON definitions.
+ * Validator and CSS-safety sanitizer for {@link LayoutConfig} JSON definitions.
  */
-public final class TabLayoutValidator {
+public final class LayoutValidator {
 
 	public static final int MIN_COLUMNS = 1;
 	public static final int MAX_COLUMNS = 24;
@@ -52,49 +52,49 @@ public final class TabLayoutValidator {
 			"^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$");
 
 	private static final Set<String> VALID_NODE_TYPES = Set.of(
-			TabLayoutNode.TYPE_GRID,
-			TabLayoutNode.TYPE_SECTION,
-			TabLayoutNode.TYPE_TABS,
-			TabLayoutNode.TYPE_TAB,
-			TabLayoutNode.TYPE_FIELD,
-			TabLayoutNode.TYPE_FIELD_GROUP,
-			TabLayoutNode.TYPE_REMAINING,
-			TabLayoutNode.TYPE_SPACER,
-			TabLayoutNode.TYPE_DIVIDER);
+			LayoutNode.TYPE_GRID,
+			LayoutNode.TYPE_SECTION,
+			LayoutNode.TYPE_TABS,
+			LayoutNode.TYPE_TAB,
+			LayoutNode.TYPE_FIELD,
+			LayoutNode.TYPE_FIELD_GROUP,
+			LayoutNode.TYPE_REMAINING,
+			LayoutNode.TYPE_SPACER,
+			LayoutNode.TYPE_DIVIDER);
 
 	private static final Set<String> DISPLAY_LOGIC_NODE_TYPES = Set.of(
-			TabLayoutNode.TYPE_GRID,
-			TabLayoutNode.TYPE_SECTION,
-			TabLayoutNode.TYPE_TABS,
-			TabLayoutNode.TYPE_TAB,
-			TabLayoutNode.TYPE_REMAINING);
+			LayoutNode.TYPE_GRID,
+			LayoutNode.TYPE_SECTION,
+			LayoutNode.TYPE_TABS,
+			LayoutNode.TYPE_TAB,
+			LayoutNode.TYPE_REMAINING);
 
 	private static final Set<String> CONTAINER_NODE_TYPES = Set.of(
-			TabLayoutNode.TYPE_GRID,
-			TabLayoutNode.TYPE_SECTION,
-			TabLayoutNode.TYPE_TABS,
-			TabLayoutNode.TYPE_TAB);
+			LayoutNode.TYPE_GRID,
+			LayoutNode.TYPE_SECTION,
+			LayoutNode.TYPE_TABS,
+			LayoutNode.TYPE_TAB);
 
 	private static final Set<String> VALID_VARIANTS = Set.of(
-			TabLayoutNode.VARIANT_PLAIN,
-			TabLayoutNode.VARIANT_LABEL,
-			TabLayoutNode.VARIANT_COLLAPSIBLE,
-			TabLayoutNode.VARIANT_CARD,
-			TabLayoutNode.VARIANT_ACCORDION);
+			LayoutNode.VARIANT_PLAIN,
+			LayoutNode.VARIANT_LABEL,
+			LayoutNode.VARIANT_COLLAPSIBLE,
+			LayoutNode.VARIANT_CARD,
+			LayoutNode.VARIANT_ACCORDION);
 
 	private static final Set<String> VALID_DENSITIES = Set.of(
-			TabLayoutConfig.DENSITY_COMPACT,
-			TabLayoutConfig.DENSITY_COMFORTABLE,
-			TabLayoutConfig.DENSITY_SPACIOUS);
+			LayoutConfig.DENSITY_COMPACT,
+			LayoutConfig.DENSITY_COMFORTABLE,
+			LayoutConfig.DENSITY_SPACIOUS);
 
 	private static final Set<String> VALID_LABEL_PLACEMENTS = Set.of(
-			TabLayoutConfig.LABEL_LEFT,
-			TabLayoutConfig.LABEL_ABOVE,
-			TabLayoutConfig.LABEL_NONE);
+			LayoutConfig.LABEL_LEFT,
+			LayoutConfig.LABEL_ABOVE,
+			LayoutConfig.LABEL_NONE);
 
 	private static final Set<String> VALID_UNREFERENCED = Set.of(
-			TabLayoutConfig.UNREFERENCED_APPEND,
-			TabLayoutConfig.UNREFERENCED_HIDE);
+			LayoutConfig.UNREFERENCED_APPEND,
+			LayoutConfig.UNREFERENCED_HIDE);
 
 	/** Safe CSS class token list (e.g. "my-card summary_box") */
 	private static final Pattern SAFE_SCLASS_PATTERN = Pattern.compile("^[a-zA-Z0-9_-]+([ \\t]+[a-zA-Z0-9_-]+)*$");
@@ -122,7 +122,7 @@ public final class TabLayoutValidator {
 	private static final Pattern FORBIDDEN_CSS_TOKENS = Pattern.compile(
 			"(?i)(url\\s*\\(|expression\\s*\\(|javascript:|@import|/\\*|\\*/|;|\\{|\\}|\"|'|\\\\)");
 
-	private TabLayoutValidator() {
+	private LayoutValidator() {
 	}
 
 	/**
@@ -131,9 +131,9 @@ public final class TabLayoutValidator {
 	public static class ValidationResult {
 		private final boolean valid;
 		private final List<String> errors;
-		private final TabLayoutConfig config;
+		private final LayoutConfig config;
 
-		private ValidationResult(boolean valid, List<String> errors, TabLayoutConfig config) {
+		private ValidationResult(boolean valid, List<String> errors, LayoutConfig config) {
 			this.valid = valid;
 			this.errors = errors;
 			this.config = config;
@@ -161,9 +161,9 @@ public final class TabLayoutValidator {
 		}
 
 		/**
-		 * @return parsed {@link TabLayoutConfig} when valid (or null if input was blank/invalid)
+		 * @return parsed {@link LayoutConfig} when valid (or null if input was blank/invalid)
 		 */
-		public TabLayoutConfig getConfig() {
+		public LayoutConfig getConfig() {
 			return config;
 		}
 	}
@@ -184,9 +184,9 @@ public final class TabLayoutValidator {
 			return new ValidationResult(false, errors, null);
 		}
 
-		TabLayoutConfig config;
+		LayoutConfig config;
 		try {
-			config = TabLayoutConfig.fromJson(json);
+			config = LayoutConfig.fromJson(json);
 		} catch (JsonParseException e) {
 			errors.add("Invalid layout structure: " + sanitizeForError(e.getMessage()));
 			return new ValidationResult(false, errors, null);
@@ -515,11 +515,11 @@ public final class TabLayoutValidator {
 	}
 
 	/**
-	 * Validate an already-parsed {@link TabLayoutConfig} object.
+	 * Validate an already-parsed {@link LayoutConfig} object.
 	 * @param config layout config
 	 * @return validation result
 	 */
-	public static ValidationResult validate(TabLayoutConfig config) {
+	public static ValidationResult validate(LayoutConfig config) {
 		List<String> errors = new ArrayList<>();
 		if (config == null) {
 			return new ValidationResult(true, errors, null);
@@ -528,9 +528,9 @@ public final class TabLayoutValidator {
 		return new ValidationResult(errors.isEmpty(), errors, errors.isEmpty() ? config : null);
 	}
 
-	private static void validateConfig(TabLayoutConfig config, List<String> errors) {
-		if (config.getVersion() != null && config.getVersion().intValue() != TabLayoutConfig.CURRENT_VERSION) {
-			errors.add("Unsupported version: " + config.getVersion() + " (expected " + TabLayoutConfig.CURRENT_VERSION + ")");
+	private static void validateConfig(LayoutConfig config, List<String> errors) {
+		if (config.getVersion() != null && config.getVersion().intValue() != LayoutConfig.CURRENT_VERSION) {
+			errors.add("Unsupported version: " + config.getVersion() + " (expected " + LayoutConfig.CURRENT_VERSION + ")");
 		}
 		if (config.getColumns() != null && (config.getColumns() < MIN_COLUMNS || config.getColumns() > MAX_COLUMNS)) {
 			errors.add("columns must be between " + MIN_COLUMNS + " and " + MAX_COLUMNS);
@@ -555,16 +555,16 @@ public final class TabLayoutValidator {
 		}
 
 		if (config.getBreakpoints() != null) {
-			List<Map.Entry<String, TabLayoutBreakpoint>> columnBreakpoints = new ArrayList<>();
-			List<Map.Entry<String, TabLayoutBreakpoint>> labelPlacementBreakpoints = new ArrayList<>();
-			for (Map.Entry<String, TabLayoutBreakpoint> entry : config.getBreakpoints().entrySet()) {
+			List<Map.Entry<String, LayoutBreakpoint>> columnBreakpoints = new ArrayList<>();
+			List<Map.Entry<String, LayoutBreakpoint>> labelPlacementBreakpoints = new ArrayList<>();
+			for (Map.Entry<String, LayoutBreakpoint> entry : config.getBreakpoints().entrySet()) {
 				String key = entry.getKey();
 				if (Util.isEmpty(key, true)) {
 					errors.add("breakpoints key must not be empty");
 					continue;
 				}
 				String safeKey = sanitizeForError(key);
-				TabLayoutBreakpoint bp = entry.getValue();
+				LayoutBreakpoint bp = entry.getValue();
 				if (bp == null) {
 					errors.add("breakpoints." + safeKey + " must not be null");
 					continue;
@@ -595,12 +595,12 @@ public final class TabLayoutValidator {
 				}
 			}
 			// Column caps must be non-increasing as maxWidth decreases
-			columnBreakpoints.sort(Comparator.<Map.Entry<String, TabLayoutBreakpoint>>comparingInt(e -> e.getValue().getMaxWidth()).reversed()
+			columnBreakpoints.sort(Comparator.<Map.Entry<String, LayoutBreakpoint>>comparingInt(e -> e.getValue().getMaxWidth()).reversed()
 					.thenComparing(Map.Entry::getKey));
 			String prevKey = null;
 			int prevWidth = Integer.MAX_VALUE;
 			int prevCols = Integer.MAX_VALUE;
-			for (Map.Entry<String, TabLayoutBreakpoint> entry : columnBreakpoints) {
+			for (Map.Entry<String, LayoutBreakpoint> entry : columnBreakpoints) {
 				String key = sanitizeForError(entry.getKey());
 				int width = entry.getValue().getMaxWidth();
 				int cols = entry.getValue().getColumns();
@@ -619,11 +619,11 @@ public final class TabLayoutValidator {
 				}
 			}
 			// Equal-width breakpoints must not specify conflicting labelPlacement values
-			labelPlacementBreakpoints.sort(Comparator.<Map.Entry<String, TabLayoutBreakpoint>>comparingInt(e -> e.getValue().getMaxWidth()).reversed()
+			labelPlacementBreakpoints.sort(Comparator.<Map.Entry<String, LayoutBreakpoint>>comparingInt(e -> e.getValue().getMaxWidth()).reversed()
 					.thenComparing(Map.Entry::getKey));
 			int prevLpWidth = Integer.MAX_VALUE;
 			String prevLp = null;
-			for (Map.Entry<String, TabLayoutBreakpoint> entry : labelPlacementBreakpoints) {
+			for (Map.Entry<String, LayoutBreakpoint> entry : labelPlacementBreakpoints) {
 				int width = entry.getValue().getMaxWidth();
 				String lp = entry.getValue().getLabelPlacement();
 				if (width == prevLpWidth && !lp.equals(prevLp)) {
@@ -643,7 +643,7 @@ public final class TabLayoutValidator {
 		}
 	}
 
-	private static void validateNode(TabLayoutNode node, String parentType, String path, int depth,
+	private static void validateNode(LayoutNode node, String parentType, String path, int depth,
 			Set<String> seenFieldColumns, List<String> errors) {
 		if (node == null) {
 			errors.add(path + " must not be null");
@@ -657,16 +657,16 @@ public final class TabLayoutValidator {
 			errors.add(path + ".type is invalid");
 			return;
 		}
-		if (TabLayoutNode.TYPE_TAB.equals(node.getType()) && !TabLayoutNode.TYPE_TABS.equals(parentType)) {
+		if (LayoutNode.TYPE_TAB.equals(node.getType()) && !LayoutNode.TYPE_TABS.equals(parentType)) {
 			errors.add(path + " of type 'tab' must be a direct child of a 'tabs' node");
 		}
 
-		if (TabLayoutNode.TYPE_SECTION.equals(node.getType())
+		if (LayoutNode.TYPE_SECTION.equals(node.getType())
 				&& !Util.isEmpty(node.getVariant())
 				&& !VALID_VARIANTS.contains(node.getVariant())) {
 			errors.add(path + ".variant is invalid");
 		}
-		if (TabLayoutNode.TYPE_FIELD.equals(node.getType())) {
+		if (LayoutNode.TYPE_FIELD.equals(node.getType())) {
 			if (Util.isEmpty(node.getColumnName(), true)) {
 				errors.add(path + ".columnName is required for field nodes");
 			} else {
@@ -676,7 +676,7 @@ public final class TabLayoutValidator {
 				}
 			}
 		}
-		if (TabLayoutNode.TYPE_FIELD_GROUP.equals(node.getType())
+		if (LayoutNode.TYPE_FIELD_GROUP.equals(node.getType())
 				&& Util.isEmpty(node.getFieldGroupUU(), true)
 				&& Util.isEmpty(node.getFieldGroup(), true)) {
 			errors.add(path + " requires fieldGroupUU or fieldGroup for fieldGroup nodes");
@@ -719,19 +719,19 @@ public final class TabLayoutValidator {
 					errors.add(path + ".items is not supported on '" + node.getType() + "' nodes");
 				}
 			} else {
-				boolean isAccordion = TabLayoutNode.TYPE_SECTION.equals(node.getType())
-						&& TabLayoutNode.VARIANT_ACCORDION.equals(node.getVariant());
+				boolean isAccordion = LayoutNode.TYPE_SECTION.equals(node.getType())
+						&& LayoutNode.VARIANT_ACCORDION.equals(node.getVariant());
 				for (int i = 0; i < node.getItems().size(); i++) {
-					TabLayoutNode child = node.getItems().get(i);
-					if (TabLayoutNode.TYPE_TABS.equals(node.getType())
+					LayoutNode child = node.getItems().get(i);
+					if (LayoutNode.TYPE_TABS.equals(node.getType())
 							&& child != null
-							&& !TabLayoutNode.TYPE_TAB.equals(child.getType())) {
+							&& !LayoutNode.TYPE_TAB.equals(child.getType())) {
 						errors.add(path + ".items[" + i + "] inside tabs must have type 'tab'");
 					}
 					if (isAccordion && child != null) {
-						if (!TabLayoutNode.TYPE_SECTION.equals(child.getType())) {
+						if (!LayoutNode.TYPE_SECTION.equals(child.getType())) {
 							errors.add(path + ".items[" + i + "] inside an accordion must have type 'section'");
-						} else if (TabLayoutNode.VARIANT_ACCORDION.equals(child.getVariant())) {
+						} else if (LayoutNode.VARIANT_ACCORDION.equals(child.getVariant())) {
 							errors.add(path + ".items[" + i + "] inside an accordion cannot have variant 'accordion'");
 						}
 					}

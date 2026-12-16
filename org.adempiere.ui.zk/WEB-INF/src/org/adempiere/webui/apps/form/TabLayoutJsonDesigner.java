@@ -44,9 +44,9 @@ import org.compiere.model.GridField;
 import org.compiere.model.GridTab;
 import org.compiere.model.MColumn;
 import org.compiere.model.MField;
-import org.compiere.model.TabLayoutConfig;
-import org.compiere.model.TabLayoutNode;
-import org.compiere.model.TabLayoutValidator;
+import org.idempiere.ui.zk.json.layout.LayoutConfig;
+import org.idempiere.ui.zk.json.layout.LayoutNode;
+import org.idempiere.ui.zk.json.layout.LayoutValidator;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
@@ -62,7 +62,7 @@ import org.zkoss.zul.Vlayout;
 
 /**
  * Interactive visual container designer, JSON source editor, and responsive live preview
- * component embedded in {@link WTabEditor} for authoring {@link TabLayoutConfig} JSON layouts.
+ * component embedded in {@link WTabEditor} for authoring {@link LayoutConfig} JSON layouts.
  */
 public class TabLayoutJsonDesigner {
 
@@ -73,11 +73,11 @@ public class TabLayoutJsonDesigner {
 	private final IntPredicate originalMandatoryLookup;
 	private final IntPredicate originalReadOnlyLookup;
 
-	private TabLayoutConfig config;
-	private TabLayoutConfig lastValidConfig;
-	private TabLayoutNode selectedNode;
-	private TabLayoutNode selectedParentNode;
-	private List<TabLayoutNode> selectedParentList;
+	private LayoutConfig config;
+	private LayoutConfig lastValidConfig;
+	private LayoutNode selectedNode;
+	private LayoutNode selectedParentNode;
+	private List<LayoutNode> selectedParentList;
 	private boolean hasUnappliedJsonDraft = false;
 	private String lastSyncedJson = "";
 	private String lastAcceptedJson = "";
@@ -170,11 +170,11 @@ public class TabLayoutJsonDesigner {
 		} else {
 			lastSyncedJson = json;
 			jsonTextbox.setValue(json);
-			TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(json);
+			LayoutValidator.ValidationResult result = LayoutValidator.validate(json);
 			updateValidationStatus(result);
 			if (result.isValid()) {
 				config = result.getConfig();
-				lastValidConfig = TabLayoutConfig.fromJson(json);
+				lastValidConfig = LayoutConfig.fromJson(json);
 				lastAcceptedJson = json;
 			} else {
 				config = null;
@@ -236,9 +236,9 @@ public class TabLayoutJsonDesigner {
 		previewFrame.getChildren().clear();
 		previewFrame.setWidth(previewWidth);
 
-		TabLayoutConfig previewConfig = null;
+		LayoutConfig previewConfig = null;
 		if (config != null) {
-			TabLayoutValidator.ValidationResult r = TabLayoutValidator.validate(config);
+			LayoutValidator.ValidationResult r = LayoutValidator.validate(config);
 			if (r.isValid()) {
 				previewConfig = config;
 			} else {
@@ -351,12 +351,12 @@ public class TabLayoutJsonDesigner {
 			config.setItems(new ArrayList<>());
 		}
 
-		for (TabLayoutNode node : config.getItems()) {
+		for (LayoutNode node : config.getItems()) {
 			treeCanvas.appendChild(renderDesignerNode(node, null, config.getItems(), 0));
 		}
 	}
 
-	private Div renderDesignerNode(TabLayoutNode node, TabLayoutNode parentNode, List<TabLayoutNode> parentList, int depth) {
+	private Div renderDesignerNode(LayoutNode node, LayoutNode parentNode, List<LayoutNode> parentList, int depth) {
 		Div box = new Div();
 		box.setSclass(node == selectedNode ? "tab-editor-json-node selected" : "tab-editor-json-node");
 		box.setStyle("margin-left: " + (depth * 16) + "px;");
@@ -406,7 +406,7 @@ public class TabLayoutJsonDesigner {
 		if (node.getItems() != null && !node.getItems().isEmpty()) {
 			Div childrenWrap = new Div();
 			childrenWrap.setStyle("margin-top: 0.35rem;");
-			for (TabLayoutNode child : node.getItems()) {
+			for (LayoutNode child : node.getItems()) {
 				childrenWrap.appendChild(renderDesignerNode(child, node, node.getItems(), depth + 1));
 			}
 			box.appendChild(childrenWrap);
@@ -433,11 +433,11 @@ public class TabLayoutJsonDesigner {
 		boolean isAccordionPane = isAccordionSection(selectedParentNode);
 
 		// Title (only for titled sections, tab pages, and remaining placeholder)
-		boolean supportsTitle = TabLayoutNode.TYPE_TAB.equals(type)
-				|| TabLayoutNode.TYPE_REMAINING.equals(type)
-				|| (TabLayoutNode.TYPE_SECTION.equals(type)
-						&& !TabLayoutNode.VARIANT_PLAIN.equals(variant)
-						&& !TabLayoutNode.VARIANT_ACCORDION.equals(variant));
+		boolean supportsTitle = LayoutNode.TYPE_TAB.equals(type)
+				|| LayoutNode.TYPE_REMAINING.equals(type)
+				|| (LayoutNode.TYPE_SECTION.equals(type)
+						&& !LayoutNode.VARIANT_PLAIN.equals(variant)
+						&& !LayoutNode.VARIANT_ACCORDION.equals(variant));
 		if (supportsTitle) {
 			row1.appendChild(new Label(Msg.getElement(Env.getCtx(), "Title") + ":"));
 			Textbox txtTitle = new Textbox(selectedNode.getTitle() != null ? selectedNode.getTitle() : "");
@@ -454,10 +454,10 @@ public class TabLayoutJsonDesigner {
 		}
 
 		// Columns (only for grid-rendering containers, not tabs or accordion wrappers)
-		boolean supportsCols = TabLayoutNode.TYPE_GRID.equals(type)
-				|| TabLayoutNode.TYPE_TAB.equals(type)
-				|| TabLayoutNode.TYPE_REMAINING.equals(type)
-				|| (TabLayoutNode.TYPE_SECTION.equals(type) && !isAccordion);
+		boolean supportsCols = LayoutNode.TYPE_GRID.equals(type)
+				|| LayoutNode.TYPE_TAB.equals(type)
+				|| LayoutNode.TYPE_REMAINING.equals(type)
+				|| (LayoutNode.TYPE_SECTION.equals(type) && !isAccordion);
 		if (supportsCols) {
 			row1.appendChild(new Label(Msg.getElement(Env.getCtx(), "Columns") + ":"));
 			Intbox intCols = new Intbox();
@@ -469,10 +469,10 @@ public class TabLayoutJsonDesigner {
 					return;
 				}
 				Integer val = intCols.getValue();
-				if (val != null && (val < 1 || val > TabLayoutValidator.MAX_COLUMNS)) {
+				if (val != null && (val < 1 || val > LayoutValidator.MAX_COLUMNS)) {
 					showDesignerNotice(getMsgOrFallback("TabEditorInvalidRange",
 							"{0} must be between 1 and {1}.",
-							Msg.getElement(Env.getCtx(), "Columns"), TabLayoutValidator.MAX_COLUMNS));
+							Msg.getElement(Env.getCtx(), "Columns"), LayoutValidator.MAX_COLUMNS));
 					intCols.setValue(selectedNode.getColumns());
 					return;
 				}
@@ -483,9 +483,9 @@ public class TabLayoutJsonDesigner {
 		}
 
 		// ColSpan & RowSpan (not used by fieldGroup, tab, divider, or accordion child panes)
-		boolean supportsSpan = !TabLayoutNode.TYPE_FIELD_GROUP.equals(type)
-				&& !TabLayoutNode.TYPE_TAB.equals(type)
-				&& !TabLayoutNode.TYPE_DIVIDER.equals(type)
+		boolean supportsSpan = !LayoutNode.TYPE_FIELD_GROUP.equals(type)
+				&& !LayoutNode.TYPE_TAB.equals(type)
+				&& !LayoutNode.TYPE_DIVIDER.equals(type)
 				&& !isAccordionPane;
 		if (supportsSpan) {
 			row1.appendChild(new Label(Msg.getElement(Env.getCtx(), MField.COLUMNNAME_ColumnSpan) + ":"));
@@ -498,10 +498,10 @@ public class TabLayoutJsonDesigner {
 					return;
 				}
 				Integer val = intSpan.getValue();
-				if (val != null && (val < 1 || val > TabLayoutValidator.MAX_COLUMNS)) {
+				if (val != null && (val < 1 || val > LayoutValidator.MAX_COLUMNS)) {
 					showDesignerNotice(getMsgOrFallback("TabEditorInvalidRange",
 							"{0} must be between 1 and {1}.",
-							Msg.getElement(Env.getCtx(), MField.COLUMNNAME_ColumnSpan), TabLayoutValidator.MAX_COLUMNS));
+							Msg.getElement(Env.getCtx(), MField.COLUMNNAME_ColumnSpan), LayoutValidator.MAX_COLUMNS));
 					intSpan.setValue(selectedNode.getColSpan());
 					return;
 				}
@@ -520,10 +520,10 @@ public class TabLayoutJsonDesigner {
 					return;
 				}
 				Integer val = intRowSpan.getValue();
-				if (val != null && (val < 1 || val > TabLayoutValidator.MAX_COLUMNS)) {
+				if (val != null && (val < 1 || val > LayoutValidator.MAX_COLUMNS)) {
 					showDesignerNotice(getMsgOrFallback("TabEditorInvalidRange",
 							"{0} must be between 1 and {1}.",
-							Msg.getElement(Env.getCtx(), MField.COLUMNNAME_RowSpan), TabLayoutValidator.MAX_COLUMNS));
+							Msg.getElement(Env.getCtx(), MField.COLUMNNAME_RowSpan), LayoutValidator.MAX_COLUMNS));
 					intRowSpan.setValue(selectedNode.getRowSpan());
 					return;
 				}
@@ -534,17 +534,17 @@ public class TabLayoutJsonDesigner {
 		}
 
 		// LabelPlacement (not used by spacer or divider)
-		boolean supportsLabelPlacement = !TabLayoutNode.TYPE_SPACER.equals(type)
-				&& !TabLayoutNode.TYPE_DIVIDER.equals(type);
+		boolean supportsLabelPlacement = !LayoutNode.TYPE_SPACER.equals(type)
+				&& !LayoutNode.TYPE_DIVIDER.equals(type);
 		if (supportsLabelPlacement) {
 			row1.appendChild(new Label(Msg.getElement(Env.getCtx(), "AD_Label_ID") + ":"));
 			Combobox lpCombo = new Combobox();
 			lpCombo.setReadonly(true);
 			lpCombo.setWidth("85px");
 			addComboOption(lpCombo, "(" + Msg.getMsg(Env.getCtx(), "default") + ")", "");
-			addComboOption(lpCombo, Msg.getMsg(Env.getCtx(), "Left"), TabLayoutConfig.LABEL_LEFT);
-			addComboOption(lpCombo, getMsgOrFallback("TabEditorPropLabelAbove", "Above"), TabLayoutConfig.LABEL_ABOVE);
-			addComboOption(lpCombo, getMsgOrFallback("TabEditorPropLabelNone", "None"), TabLayoutConfig.LABEL_NONE);
+			addComboOption(lpCombo, Msg.getMsg(Env.getCtx(), "Left"), LayoutConfig.LABEL_LEFT);
+			addComboOption(lpCombo, getMsgOrFallback("TabEditorPropLabelAbove", "Above"), LayoutConfig.LABEL_ABOVE);
+			addComboOption(lpCombo, getMsgOrFallback("TabEditorPropLabelNone", "None"), LayoutConfig.LABEL_NONE);
 			selectComboByValue(lpCombo, selectedNode.getLabelPlacement());
 			lpCombo.addEventListener(Events.ON_CHANGE, e -> {
 				if (!checkDraftUnlocked()) {
@@ -559,7 +559,7 @@ public class TabLayoutJsonDesigner {
 		}
 
 		// FieldGroup name (for fieldGroup node)
-		if (TabLayoutNode.TYPE_FIELD_GROUP.equals(type)) {
+		if (LayoutNode.TYPE_FIELD_GROUP.equals(type)) {
 			row1.appendChild(new Label(Msg.getElement(Env.getCtx(), "R_Group_ID") + ":"));
 			Textbox txtFg = new Textbox(selectedNode.getFieldGroup() != null ? selectedNode.getFieldGroup() : "");
 			txtFg.setWidth("120px");
@@ -583,8 +583,8 @@ public class TabLayoutJsonDesigner {
 		}
 
 		// Collapsed checkbox
-		if (TabLayoutNode.TYPE_SECTION.equals(type)
-				&& TabLayoutNode.VARIANT_COLLAPSIBLE.equals(variant)) {
+		if (LayoutNode.TYPE_SECTION.equals(type)
+				&& LayoutNode.VARIANT_COLLAPSIBLE.equals(variant)) {
 			Checkbox chkCollapsed = new Checkbox();
 			chkCollapsed.setLabel(Msg.getMsg(Env.getCtx(), "DefaultCollapsed"));
 			chkCollapsed.setChecked(Boolean.TRUE.equals(selectedNode.getCollapsed()));
@@ -612,7 +612,7 @@ public class TabLayoutJsonDesigner {
 		if (!checkDraftUnlocked())
 			return;
 		if (config == null) {
-			config = new TabLayoutConfig();
+			config = new LayoutConfig();
 			config.setItems(new ArrayList<>());
 		}
 		if (config.getItems() == null) {
@@ -626,49 +626,49 @@ public class TabLayoutJsonDesigner {
 				&& selectedNode.getColumns() != null && selectedNode.getColumns() > 0)
 				? selectedNode.getColumns() : defaultCols;
 
-		TabLayoutNode newNode = new TabLayoutNode();
+		LayoutNode newNode = new LayoutNode();
 		if (spec.startsWith("section:")) {
 			String variant = spec.substring("section:".length());
-			newNode.setType(TabLayoutNode.TYPE_SECTION);
+			newNode.setType(LayoutNode.TYPE_SECTION);
 			newNode.setVariant(variant);
-			if (!TabLayoutNode.VARIANT_PLAIN.equals(variant) && !TabLayoutNode.VARIANT_ACCORDION.equals(variant)) {
+			if (!LayoutNode.VARIANT_PLAIN.equals(variant) && !LayoutNode.VARIANT_ACCORDION.equals(variant)) {
 				newNode.setTitle("New " + variant);
 			}
 			newNode.setColSpan(parentCols);
-			if (!TabLayoutNode.VARIANT_ACCORDION.equals(variant)) {
+			if (!LayoutNode.VARIANT_ACCORDION.equals(variant)) {
 				newNode.setColumns(parentCols);
 			}
 			newNode.setItems(new ArrayList<>());
 		} else {
 			newNode.setType(spec);
-			if (TabLayoutNode.TYPE_GRID.equals(spec)) {
+			if (LayoutNode.TYPE_GRID.equals(spec)) {
 				newNode.setColSpan(parentCols);
 				newNode.setColumns(parentCols);
 				newNode.setItems(new ArrayList<>());
-			} else if (TabLayoutNode.TYPE_TABS.equals(spec)) {
+			} else if (LayoutNode.TYPE_TABS.equals(spec)) {
 				newNode.setColSpan(parentCols);
-				TabLayoutNode tab1 = new TabLayoutNode(TabLayoutNode.TYPE_TAB);
+				LayoutNode tab1 = new LayoutNode(LayoutNode.TYPE_TAB);
 				tab1.setTitle("Tab 1");
 				tab1.setItems(new ArrayList<>());
 				newNode.addItem(tab1);
-			} else if (TabLayoutNode.TYPE_TAB.equals(spec)) {
+			} else if (LayoutNode.TYPE_TAB.equals(spec)) {
 				newNode.setTitle("New Tab");
 				newNode.setItems(new ArrayList<>());
-			} else if (TabLayoutNode.TYPE_FIELD_GROUP.equals(spec)) {
+			} else if (LayoutNode.TYPE_FIELD_GROUP.equals(spec)) {
 				newNode.setFieldGroup("GroupName");
-			} else if (TabLayoutNode.TYPE_REMAINING.equals(spec)) {
+			} else if (LayoutNode.TYPE_REMAINING.equals(spec)) {
 				newNode.setTitle("@AdditionalFields@");
 				newNode.setColSpan(parentCols);
 			}
 		}
 
-		if (TabLayoutNode.TYPE_TAB.equals(newNode.getType())
-				&& selectedNode != null && TabLayoutNode.TYPE_TAB.equals(selectedNode.getType())
+		if (LayoutNode.TYPE_TAB.equals(newNode.getType())
+				&& selectedNode != null && LayoutNode.TYPE_TAB.equals(selectedNode.getType())
 				&& selectedParentList != null) {
 			selectedParentList.add(newNode);
 		} else if (selectedNode != null && isContainerNode(selectedNode)) {
 			if (!canAcceptChild(selectedNode, newNode)) {
-				showDesignerNotice(TabLayoutNode.TYPE_TABS.equals(selectedNode.getType())
+				showDesignerNotice(LayoutNode.TYPE_TABS.equals(selectedNode.getType())
 						? getMsgOrFallback("TabEditorTabsOnlyTabPage", "Tabs Container only accepts Tab Page children.")
 						: getMsgOrFallback("TabEditorContainerCannotAccept",
 								"Selected container cannot accept {0} children.", newNode.getType()));
@@ -695,7 +695,7 @@ public class TabLayoutJsonDesigner {
 		syncFromModel();
 	}
 
-	private void handleDropOnContainer(DropEvent event, TabLayoutNode targetContainer) {
+	private void handleDropOnContainer(DropEvent event, LayoutNode targetContainer) {
 		if (!checkDraftUnlocked())
 			return;
 		if (!(event.getDragged() instanceof ListItem item))
@@ -715,7 +715,7 @@ public class TabLayoutJsonDesigner {
 		}
 
 		if (config == null) {
-			config = new TabLayoutConfig();
+			config = new LayoutConfig();
 			config.setItems(new ArrayList<>());
 		}
 
@@ -725,10 +725,10 @@ public class TabLayoutJsonDesigner {
 					"Field {0} is already placed in this layout.", colName));
 			return;
 		}
-		int colSpan = field.getColumnSpan() > 0 ? Math.min(field.getColumnSpan(), TabLayoutValidator.MAX_COLUMNS) : 3;
-		TabLayoutNode fieldNode = TabLayoutNode.field(colName, colSpan);
+		int colSpan = field.getColumnSpan() > 0 ? Math.min(field.getColumnSpan(), LayoutValidator.MAX_COLUMNS) : 3;
+		LayoutNode fieldNode = LayoutNode.field(colName, colSpan);
 		if (field.getRowSpan() > 1) {
-			fieldNode.setRowSpan(Math.min(field.getRowSpan(), TabLayoutValidator.MAX_COLUMNS));
+			fieldNode.setRowSpan(Math.min(field.getRowSpan(), LayoutValidator.MAX_COLUMNS));
 		}
 
 		if (targetContainer != null) {
@@ -806,52 +806,52 @@ public class TabLayoutJsonDesigner {
 		syncFromModel();
 	}
 
-	private boolean isAccordionSection(TabLayoutNode node) {
+	private boolean isAccordionSection(LayoutNode node) {
 		return node != null
-				&& TabLayoutNode.TYPE_SECTION.equals(node.getType())
-				&& TabLayoutNode.VARIANT_ACCORDION.equals(node.getVariant());
+				&& LayoutNode.TYPE_SECTION.equals(node.getType())
+				&& LayoutNode.VARIANT_ACCORDION.equals(node.getVariant());
 	}
 
-	private boolean isContainerNode(TabLayoutNode node) {
+	private boolean isContainerNode(LayoutNode node) {
 		if (node == null || node.getType() == null)
 			return false;
-		return TabLayoutNode.TYPE_GRID.equals(node.getType())
-				|| TabLayoutNode.TYPE_SECTION.equals(node.getType())
-				|| TabLayoutNode.TYPE_TABS.equals(node.getType())
-				|| TabLayoutNode.TYPE_TAB.equals(node.getType());
+		return LayoutNode.TYPE_GRID.equals(node.getType())
+				|| LayoutNode.TYPE_SECTION.equals(node.getType())
+				|| LayoutNode.TYPE_TABS.equals(node.getType())
+				|| LayoutNode.TYPE_TAB.equals(node.getType());
 	}
 
-	private boolean isFieldDropTarget(TabLayoutNode node) {
+	private boolean isFieldDropTarget(LayoutNode node) {
 		if (node == null || node.getType() == null)
 			return false;
-		if (TabLayoutNode.TYPE_GRID.equals(node.getType()) || TabLayoutNode.TYPE_TAB.equals(node.getType()))
+		if (LayoutNode.TYPE_GRID.equals(node.getType()) || LayoutNode.TYPE_TAB.equals(node.getType()))
 			return true;
-		return TabLayoutNode.TYPE_SECTION.equals(node.getType())
-				&& !TabLayoutNode.VARIANT_ACCORDION.equals(node.getVariant());
+		return LayoutNode.TYPE_SECTION.equals(node.getType())
+				&& !LayoutNode.VARIANT_ACCORDION.equals(node.getVariant());
 	}
 
-	private boolean canAcceptChild(TabLayoutNode parent, TabLayoutNode child) {
+	private boolean canAcceptChild(LayoutNode parent, LayoutNode child) {
 		if (child == null || Util.isEmpty(child.getType()))
 			return false;
 		String childType = child.getType();
 		if (parent == null) {
-			return !TabLayoutNode.TYPE_TAB.equals(childType);
+			return !LayoutNode.TYPE_TAB.equals(childType);
 		}
-		if (TabLayoutNode.TYPE_TABS.equals(parent.getType())) {
-			return TabLayoutNode.TYPE_TAB.equals(childType);
+		if (LayoutNode.TYPE_TABS.equals(parent.getType())) {
+			return LayoutNode.TYPE_TAB.equals(childType);
 		}
-		if (TabLayoutNode.TYPE_SECTION.equals(parent.getType())
-				&& TabLayoutNode.VARIANT_ACCORDION.equals(parent.getVariant())) {
-			return TabLayoutNode.TYPE_SECTION.equals(childType)
-					&& !TabLayoutNode.VARIANT_ACCORDION.equals(child.getVariant());
+		if (LayoutNode.TYPE_SECTION.equals(parent.getType())
+				&& LayoutNode.VARIANT_ACCORDION.equals(parent.getVariant())) {
+			return LayoutNode.TYPE_SECTION.equals(childType)
+					&& !LayoutNode.VARIANT_ACCORDION.equals(child.getVariant());
 		}
-		return isFieldDropTarget(parent) && !TabLayoutNode.TYPE_TAB.equals(childType);
+		return isFieldDropTarget(parent) && !LayoutNode.TYPE_TAB.equals(childType);
 	}
 
 	private void syncFromModel() {
 		String json = config != null ? config.toJson() : "";
 		jsonTextbox.setValue(json);
-		TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(json);
+		LayoutValidator.ValidationResult result = LayoutValidator.validate(json);
 		updateValidationStatus(result);
 		rebuildVisualCanvas();
 		if (result.isValid()) {
@@ -881,14 +881,14 @@ public class TabLayoutJsonDesigner {
 		return matchedUUs.size() == 1 ? matchedUUs.iterator().next() : null;
 	}
 
-	private boolean containsFieldColumn(List<TabLayoutNode> nodes, String columnName) {
+	private boolean containsFieldColumn(List<LayoutNode> nodes, String columnName) {
 		if (nodes == null || Util.isEmpty(columnName, true))
 			return false;
 		String target = columnName.trim();
-		for (TabLayoutNode node : nodes) {
+		for (LayoutNode node : nodes) {
 			if (node == null)
 				continue;
-			if (TabLayoutNode.TYPE_FIELD.equals(node.getType())
+			if (LayoutNode.TYPE_FIELD.equals(node.getType())
 					&& node.getColumnName() != null
 					&& target.equalsIgnoreCase(node.getColumnName().trim())) {
 				return true;
@@ -984,7 +984,7 @@ public class TabLayoutJsonDesigner {
 
 	private void applyJsonFromEditor(boolean reformat) {
 		String raw = jsonTextbox.getValue();
-		TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(raw);
+		LayoutValidator.ValidationResult result = LayoutValidator.validate(raw);
 		updateValidationStatus(result);
 		if (result.isValid()) {
 			selectedNode = null;
@@ -992,7 +992,7 @@ public class TabLayoutJsonDesigner {
 			selectedParentList = null;
 			config = result.getConfig();
 			String out = (reformat && config != null) ? config.toJson() : (raw != null ? raw : "");
-			lastValidConfig = Util.isEmpty(out, true) ? null : TabLayoutConfig.fromJson(out);
+			lastValidConfig = Util.isEmpty(out, true) ? null : LayoutConfig.fromJson(out);
 			if (reformat && config != null) {
 				jsonTextbox.setValue(out);
 			}
@@ -1011,7 +1011,7 @@ public class TabLayoutJsonDesigner {
 
 	private void onJsonDraftChanged() {
 		String raw = jsonTextbox.getValue() != null ? jsonTextbox.getValue() : "";
-		TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(raw);
+		LayoutValidator.ValidationResult result = LayoutValidator.validate(raw);
 		hasUnappliedJsonDraft = !result.isValid() || !Objects.equals(raw, lastSyncedJson);
 		updateValidationStatus(result);
 	}
@@ -1024,10 +1024,10 @@ public class TabLayoutJsonDesigner {
 		selectedNode = null;
 		selectedParentNode = null;
 		selectedParentList = null;
-		TabLayoutValidator.ValidationResult result = TabLayoutValidator.validate(restored);
+		LayoutValidator.ValidationResult result = LayoutValidator.validate(restored);
 		if (result.isValid()) {
 			config = result.getConfig();
-			lastValidConfig = Util.isEmpty(restored, true) ? null : TabLayoutConfig.fromJson(restored);
+			lastValidConfig = Util.isEmpty(restored, true) ? null : LayoutConfig.fromJson(restored);
 		}
 		updateValidationStatus(result);
 		rebuildVisualCanvas();
@@ -1037,7 +1037,7 @@ public class TabLayoutJsonDesigner {
 		}
 	}
 
-	private void updateValidationStatus(TabLayoutValidator.ValidationResult result) {
+	private void updateValidationStatus(LayoutValidator.ValidationResult result) {
 		if (result == null || Util.isEmpty(jsonTextbox.getValue(), true)) {
 			validationLabel.setValue(getMsgOrFallback("TabEditorRelationalCssGridStatus", "Relational CSS Grid (no JSON)"));
 			validationLabel.setStyle("margin-left: 0.5rem; color: #4a5568;");
@@ -1060,7 +1060,7 @@ public class TabLayoutJsonDesigner {
 		}
 	}
 
-	private String buildLayoutWarnings(TabLayoutConfig layoutConfig) {
+	private String buildLayoutWarnings(LayoutConfig layoutConfig) {
 		if (layoutConfig == null || gridFields == null
 				|| layoutConfig.getItems() == null || layoutConfig.getItems().isEmpty()) {
 			return null;
@@ -1077,8 +1077,8 @@ public class TabLayoutJsonDesigner {
 		return warnings.isEmpty() ? null : String.join(" | ", warnings);
 	}
 
-	private String buildHiddenMandatoryWarning(TabLayoutConfig layoutConfig) {
-		if (!TabLayoutConfig.UNREFERENCED_HIDE.equalsIgnoreCase(layoutConfig.getUnreferencedFields())) {
+	private String buildHiddenMandatoryWarning(LayoutConfig layoutConfig) {
+		if (!LayoutConfig.UNREFERENCED_HIDE.equalsIgnoreCase(layoutConfig.getUnreferencedFields())) {
 			return null;
 		}
 		if (hasRemainingNode(layoutConfig.getItems())) {
@@ -1106,7 +1106,7 @@ public class TabLayoutJsonDesigner {
 				formatColumnSummary(omitted));
 	}
 
-	private String buildConditionalSectionMandatoryWarning(TabLayoutConfig layoutConfig) {
+	private String buildConditionalSectionMandatoryWarning(LayoutConfig layoutConfig) {
 		Set<String> explicitCols = new HashSet<>();
 		CssGridTabpanelLayout.collectExplicitFieldColumns(layoutConfig.getItems(), explicitCols);
 		Set<String> claimedByGroup = new HashSet<>();
@@ -1197,14 +1197,14 @@ public class TabLayoutJsonDesigner {
 		return fieldsSummary.toString();
 	}
 
-	private void collectConditionalColumns(List<TabLayoutNode> nodes, List<String> activeLogics,
+	private void collectConditionalColumns(List<LayoutNode> nodes, List<String> activeLogics,
 			Set<String> explicitCols, Set<String> claimedByGroup,
 			Map<String, List<String>> conditionalColLogics,
 			boolean[] seenFirstRemaining, List<String> firstRemainingLogics) {
 		if (nodes == null) {
 			return;
 		}
-		for (TabLayoutNode node : nodes) {
+		for (LayoutNode node : nodes) {
 			if (node == null) {
 				continue;
 			}
@@ -1218,12 +1218,12 @@ public class TabLayoutJsonDesigner {
 				}
 			}
 			boolean conditional = !nodeLogics.isEmpty();
-			if (TabLayoutNode.TYPE_REMAINING.equals(node.getType())) {
+			if (LayoutNode.TYPE_REMAINING.equals(node.getType())) {
 				if (!seenFirstRemaining[0]) {
 					seenFirstRemaining[0] = true;
 					firstRemainingLogics.addAll(nodeLogics);
 				}
-			} else if (TabLayoutNode.TYPE_FIELD_GROUP.equals(node.getType())) {
+			} else if (LayoutNode.TYPE_FIELD_GROUP.equals(node.getType())) {
 				for (GridField f : CssGridTabpanelLayout.findFieldsForGroup(
 						gridFields, node.getFieldGroupUU(), node.getFieldGroup(), claimedByGroup, explicitCols)) {
 					String colKey = f.getColumnName().trim().toLowerCase(Locale.ROOT);
@@ -1231,7 +1231,7 @@ public class TabLayoutJsonDesigner {
 						conditionalColLogics.put(colKey, nodeLogics);
 					}
 				}
-			} else if (conditional && TabLayoutNode.TYPE_FIELD.equals(node.getType()) && !Util.isEmpty(node.getColumnName(), true)) {
+			} else if (conditional && LayoutNode.TYPE_FIELD.equals(node.getType()) && !Util.isEmpty(node.getColumnName(), true)) {
 				conditionalColLogics.put(node.getColumnName().trim().toLowerCase(Locale.ROOT), nodeLogics);
 			}
 			collectConditionalColumns(node.getItems(), nodeLogics, explicitCols, claimedByGroup,
@@ -1249,15 +1249,15 @@ public class TabLayoutJsonDesigner {
 				: MessageFormat.format(fallbackPattern, args);
 	}
 
-	private boolean hasRemainingNode(List<TabLayoutNode> nodes) {
+	private boolean hasRemainingNode(List<LayoutNode> nodes) {
 		if (nodes == null) {
 			return false;
 		}
-		for (TabLayoutNode node : nodes) {
+		for (LayoutNode node : nodes) {
 			if (node == null) {
 				continue;
 			}
-			if (TabLayoutNode.TYPE_REMAINING.equals(node.getType())) {
+			if (LayoutNode.TYPE_REMAINING.equals(node.getType())) {
 				return true;
 			}
 			if (hasRemainingNode(node.getItems())) {
@@ -1267,17 +1267,17 @@ public class TabLayoutJsonDesigner {
 		return false;
 	}
 
-	private void collectPlacedColumns(List<TabLayoutNode> nodes, Set<String> placed) {
+	private void collectPlacedColumns(List<LayoutNode> nodes, Set<String> placed) {
 		if (nodes == null) {
 			return;
 		}
-		for (TabLayoutNode node : nodes) {
+		for (LayoutNode node : nodes) {
 			if (node == null) {
 				continue;
 			}
-			if (TabLayoutNode.TYPE_FIELD.equals(node.getType()) && !Util.isEmpty(node.getColumnName(), true)) {
+			if (LayoutNode.TYPE_FIELD.equals(node.getType()) && !Util.isEmpty(node.getColumnName(), true)) {
 				placed.add(node.getColumnName().trim().toLowerCase(Locale.ROOT));
-			} else if (TabLayoutNode.TYPE_FIELD_GROUP.equals(node.getType())) {
+			} else if (LayoutNode.TYPE_FIELD_GROUP.equals(node.getType())) {
 				for (GridField f : CssGridTabpanelLayout.findFieldsForGroup(
 						gridFields, node.getFieldGroupUU(), node.getFieldGroup(), placed, null)) {
 					placed.add(f.getColumnName().trim().toLowerCase(Locale.ROOT));

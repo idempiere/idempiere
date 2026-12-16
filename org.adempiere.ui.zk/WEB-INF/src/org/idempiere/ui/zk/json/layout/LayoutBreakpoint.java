@@ -10,14 +10,14 @@
  * with this program; if not, write to the Free Software Foundation, Inc.,    *
  * 59 Temple Place, Suite 330, Boston, MA 02111-1307 USA.                     *
  *****************************************************************************/
-package org.compiere.model;
+package org.idempiere.ui.zk.json.layout;
 
 import java.io.Serializable;
 
 /**
- * Responsive breakpoint configuration for {@link TabLayoutConfig}.
+ * Responsive breakpoint configuration for {@link LayoutConfig}.
  */
-public class TabLayoutBreakpoint implements Serializable {
+public class LayoutBreakpoint implements Serializable {
 
 	private static final long serialVersionUID = 2026121301L;
 
@@ -28,7 +28,7 @@ public class TabLayoutBreakpoint implements Serializable {
 	/**
 	 * Default constructor
 	 */
-	public TabLayoutBreakpoint() {
+	public LayoutBreakpoint() {
 	}
 
 	/**
@@ -37,7 +37,7 @@ public class TabLayoutBreakpoint implements Serializable {
 	 * @param columns number of grid columns at this breakpoint
 	 * @param labelPlacement optional label placement override (left, above, none)
 	 */
-	public TabLayoutBreakpoint(Integer maxWidth, Integer columns, String labelPlacement) {
+	public LayoutBreakpoint(Integer maxWidth, Integer columns, String labelPlacement) {
 		this.maxWidth = maxWidth;
 		this.columns = columns;
 		this.labelPlacement = labelPlacement;
