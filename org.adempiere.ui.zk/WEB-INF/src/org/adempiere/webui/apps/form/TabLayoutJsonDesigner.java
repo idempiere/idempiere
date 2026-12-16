@@ -25,6 +25,8 @@ import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.IntFunction;
 import java.util.function.IntPredicate;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.adwindow.ADTabpanel;
@@ -261,6 +263,100 @@ public class TabLayoutJsonDesigner {
 		previewLayout.attachTo(previewFrame);
 		previewLayout.buildLayout(ctx, false);
 		previewLayout.dynamicDisplay(ctx, 0);
+		attachPreviewClickHandlers(ctx);
+	}
+
+	private void attachPreviewClickHandlers(PreviewLayoutContext ctx) {
+		if (ctx == null || jsonEditor == null) {
+			return;
+		}
+		for (WEditor editor : ctx.getEditors()) {
+			if (editor == null || editor.getGridField() == null || editor.getComponent() == null) {
+				continue;
+			}
+			GridField field = editor.getGridField();
+			Component cur = editor.getComponent().getParent();
+			while (cur != null && cur != previewFrame) {
+				if (cur instanceof Div div) {
+					String sc = div.getSclass();
+					if (sc != null && sc.contains("adtab-field-editor")) {
+						String existing = div.getStyle();
+						div.setStyle((existing != null ? existing : "") + "; pointer-events: none;");
+					} else if (sc != null && sc.contains("adtab-field") && !sc.contains("adtab-field-label")) {
+						String existing = div.getStyle();
+						div.setStyle((existing != null ? existing : "") + "; cursor: pointer;");
+						div.addEventListener(Events.ON_CLICK, evt -> focusJsonForField(field));
+						break;
+					}
+				}
+				cur = cur.getParent();
+			}
+		}
+	}
+
+	private void focusJsonForField(GridField field) {
+		if (field == null || jsonEditor == null) {
+			return;
+		}
+		String json = jsonEditor.getValue();
+		if (Util.isEmpty(json, true)) {
+			return;
+		}
+		// 1. Direct explicit field node: "columnName": "<ColumnName>"
+		if (!Util.isEmpty(field.getColumnName(), true)) {
+			int[] range = findJsonPropertyRange(json, "columnName", field.getColumnName().trim());
+			if (range != null) {
+				jsonEditor.selectRange(range[0], range[1]);
+				return;
+			}
+		}
+		// 2. Sticky fieldGroup node: "fieldGroupUU" or "fieldGroup"
+		String stickyGroupUU = null;
+		String stickyGroupName = null;
+		if (gridFields != null) {
+			for (GridField f : gridFields) {
+				if (f == null) {
+					continue;
+				}
+				if (!Util.isEmpty(f.getFieldGroup(), true)) {
+					stickyGroupName = f.getFieldGroup().trim();
+					stickyGroupUU = !Util.isEmpty(f.getFieldGroupUU(), true) ? f.getFieldGroupUU().trim() : null;
+				}
+				if (f == field || (field.getColumnName() != null && field.getColumnName().equalsIgnoreCase(f.getColumnName()))) {
+					break;
+				}
+			}
+		}
+		if (!Util.isEmpty(stickyGroupUU, true)) {
+			int[] range = findJsonPropertyRange(json, "fieldGroupUU", stickyGroupUU);
+			if (range != null) {
+				jsonEditor.selectRange(range[0], range[1]);
+				return;
+			}
+		}
+		if (!Util.isEmpty(stickyGroupName, true)) {
+			int[] range = findJsonPropertyRange(json, "fieldGroup", stickyGroupName);
+			if (range != null) {
+				jsonEditor.selectRange(range[0], range[1]);
+				return;
+			}
+		}
+		// 3. Fallback to "type": "remaining"
+		int[] remRange = findJsonPropertyRange(json, "type", LayoutNode.TYPE_REMAINING);
+		if (remRange != null) {
+			jsonEditor.selectRange(remRange[0], remRange[1]);
+		}
+	}
+
+	private static int[] findJsonPropertyRange(String json, String propName, String expectedValue) {
+		Pattern pattern = Pattern.compile(
+				"\"" + Pattern.quote(propName) + "\"\\s*:\\s*\"" + Pattern.quote(expectedValue) + "\"",
+				Pattern.CASE_INSENSITIVE);
+		Matcher matcher = pattern.matcher(json);
+		if (matcher.find()) {
+			return new int[] { matcher.start(), matcher.end() };
+		}
+		return null;
 	}
 
 	// =========================================================================

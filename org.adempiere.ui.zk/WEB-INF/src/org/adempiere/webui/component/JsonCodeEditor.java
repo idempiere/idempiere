@@ -147,6 +147,18 @@ public class JsonCodeEditor extends Div {
 		}
 	}
 
+	/**
+	 * Select a character range in the editor, scroll it into view, and focus the editor.
+	 * @param from start offset (0-based, inclusive)
+	 * @param to end offset (0-based, exclusive)
+	 */
+	public void selectRange(int from, int to) {
+		if (isClientMounted()) {
+			evalOnModule("window.idempiere.jsonEditor.selectRange("
+					+ GSON.toJson(getUuid()) + "," + from + "," + to + ");");
+		}
+	}
+
 	@Override
 	public void onPageAttached(Page newpage, Page oldpage) {
 		super.onPageAttached(newpage, oldpage);

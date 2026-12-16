@@ -514,6 +514,16 @@ function mount(uuid, options) {
     focus() {
       view.focus();
     },
+    selectRange(from, to) {
+      const len = view.state.doc.length;
+      const start = Math.max(0, Math.min(len, Number(from) || 0));
+      const end = Math.max(start, Math.min(len, Number(to) || start));
+      view.dispatch({
+        selection: { anchor: start, head: end },
+        effects: EditorView.scrollIntoView(start, { y: 'center' })
+      });
+      view.focus();
+    },
     destroy() {
       if (syncTimer) {
         clearTimeout(syncTimer);
@@ -559,6 +569,13 @@ function focus(uuid) {
   }
 }
 
+function selectRange(uuid, from, to) {
+  const inst = instances.get(uuid);
+  if (inst) {
+    inst.selectRange(from, to);
+  }
+}
+
 function destroy(uuid) {
   const inst = instances.get(uuid);
   if (inst) {
@@ -575,5 +592,6 @@ window.idempiere.jsonEditor = {
   setReadonly,
   setPlaceholder,
   focus,
+  selectRange,
   destroy
 };
