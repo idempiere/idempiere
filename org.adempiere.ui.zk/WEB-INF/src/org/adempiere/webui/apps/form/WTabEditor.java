@@ -117,6 +117,8 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 
 	/** Main layout of {@link #tabform} */
 	private Borderlayout mainLayout = new Borderlayout();
+	/** Right-side relational AD_Field properties panel */
+	private East eastPanel = null;
 
 	/** Window No */
 	public int m_WindowNo = 0;
@@ -735,13 +737,13 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 
 		Grid propGrid = createPropertiesGrid();
 
-		East east = new East();
-		LayoutUtils.addSclass("tab-editor-form-east-panel", east);
-		mainLayout.appendChild(east);
-		east.appendChild(propGrid);
-		ZKUpdateUtil.setWidth(east, "320px");
-		east.setCollapsible(true);
-		east.setSplittable(true);
+		eastPanel = new East();
+		LayoutUtils.addSclass("tab-editor-form-east-panel", eastPanel);
+		mainLayout.appendChild(eastPanel);
+		eastPanel.appendChild(propGrid);
+		ZKUpdateUtil.setWidth(eastPanel, "320px");
+		eastPanel.setCollapsible(true);
+		eastPanel.setSplittable(true);
 
 		ListHead visibleHead = new ListHead();
 		visibleHead.setParent(visible);
@@ -1348,10 +1350,15 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 								"Switch visual canvas to relational field grid (keeps JSON)"));
 			}
 		}
-		if (hasJson && !preferRelationalEditor) {
+		boolean showJsonVisual = hasJson && !preferRelationalEditor;
+		if (showJsonVisual) {
 			visualCanvasHost.appendChild(jsonDesigner.getVisualPane());
 		} else if (form != null) {
 			visualCanvasHost.appendChild(form);
+		}
+		if (eastPanel != null) {
+			boolean isLegacyGrid = X_AD_Tab.FORMLAYOUTTYPE_GridLegacy.equals(getFormLayoutType());
+			eastPanel.setVisible(!(showJsonVisual && !isLegacyGrid));
 		}
 	}
 
