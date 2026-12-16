@@ -24,6 +24,7 @@ import org.compiere.model.MBankAccount;
 import org.compiere.model.MPaySelection;
 import org.compiere.model.MPaySelectionCheck;
 import org.compiere.model.MPaySelectionLine;
+import org.compiere.model.MPayment;
 import org.compiere.model.MProcess;
 import org.compiere.model.MProcessPara;
 import org.compiere.model.MRefList;
@@ -115,6 +116,41 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 			throw new AdempiereException("@FillMandatory@ @PaymentRule@");
 		}
 
+		String ruleName = MRefList.getListName(getCtx(), SystemIDs.REFERENCE_PAYMENTRULE, p_PaymentRule);
+		if (Util.isEmpty(ruleName, true))
+		{
+			ruleName = p_PaymentRule;
+		}
+
+		// Validate payment rule when creating payments immediately
+		if (p_CreatePayments)
+		{
+			String[] supportedRules = { MPaySelectionCheck.PAYMENTRULE_Check, MPaySelectionCheck.PAYMENTRULE_CreditCard, MPaySelectionCheck.PAYMENTRULE_DirectDeposit, MPaySelectionCheck.PAYMENTRULE_DirectDebit };
+			boolean supported = false;
+			for (String rule : supportedRules)
+			{
+				if (rule.equals(p_PaymentRule))
+				{
+					supported = true;
+					break;
+				}
+			}
+			if (!supported)
+			{
+				StringBuilder supportedNames = new StringBuilder();
+				for (String rule : supportedRules)
+				{
+					if (supportedNames.length() > 0)
+					{
+						supportedNames.append(", ");
+					}
+					String name = MRefList.getListName(getCtx(), SystemIDs.REFERENCE_PAYMENTRULE, rule);
+					supportedNames.append(!Util.isEmpty(name, true) ? name : rule);
+				}
+				throw new AdempiereException("@Invalid@ @PaymentRule@: " + ruleName + " (@NotSupported@ - " + supportedNames + ")");
+			}
+		}
+
 		MBankAccount ba = new MBankAccount(getCtx(), p_C_BankAccount_ID, get_TrxName());
 		if (ba.get_ID() == 0)
 		{
@@ -125,11 +161,6 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 
 		// Create Header
 		MPaySelection ps = new MPaySelection(getCtx(), 0, get_TrxName());
-		String ruleName = MRefList.getListName(getCtx(), SystemIDs.REFERENCE_PAYMENTRULE, p_PaymentRule);
-		if (Util.isEmpty(ruleName, true))
-		{
-			ruleName = p_PaymentRule;
-		}
 		String name = Msg.getMsg(getCtx(), "VPaySelect") + " - " + ruleName + " - " + DisplayType.getDateFormat().format(p_PayDate);
 		ps.setName(name);
 		ps.setPayDate(p_PayDate);
@@ -245,7 +276,7 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 			ProcessInfoParameter piParam = new ProcessInfoParameter(MPaySelection.COLUMNNAME_IsOnePaymentPerInvoice, p_IsOnePaymentPerInvoice, "", "", "");
 			pi.setParameter(new ProcessInfoParameter[] { piParam });
 
-			boolean ok = proc.processIt(pi, Trx.get(get_TrxName(), false));
+			boolean ok = proc.processIt(pi, Trx.get(get_TrxName(), false), false);
 			if (!ok || pi.isError())
 			{
 				throw new AdempiereException(pi.getSummary());
@@ -262,12 +293,18 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 			if (MPaySelectionCheck.PAYMENTRULE_Check.equals(p_PaymentRule))
 			{
 				bankAccountDoc = new Query(getCtx(), X_C_BankAccountDoc.Table_Name,
-						"C_BankAccount_ID=? AND PaymentRule=?", get_TrxName())
+						"C_BankAccount_ID=? AND PaymentRule=? AND CurrentNext > 0", get_TrxName())
 						.setParameters(ps.getC_BankAccount_ID(), p_PaymentRule)
 						.setOnlyActiveRecords(true)
 						.setOrderBy(X_C_BankAccountDoc.COLUMNNAME_C_BankAccountDoc_ID)
 						.first();
-				if (bankAccountDoc == null || bankAccountDoc.getCurrentNext() <= 0)
+				if (bankAccountDoc != null)
+				{
+					// Lock until transaction end and reload so concurrent runs serialize on CurrentNext
+					DB.getDatabase().forUpdate(bankAccountDoc, 0);
+					bankAccountDoc.load(get_TrxName());
+				}
+				if (bankAccountDoc == null || !bankAccountDoc.isActive() || bankAccountDoc.getCurrentNext() <= 0)
 				{
 					throw new AdempiereException("@NotFound@ @C_BankAccountDoc_ID@ - @C_BankAccount_ID@: " + ba.getName()
 							+ ", @PaymentRule@: " + ruleName);
@@ -277,9 +314,14 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 
 			for (MPaySelectionCheck check : checks)
 			{
-				if (bankAccountDoc != null && Util.isEmpty(check.getDocumentNo(), true))
+				if (bankAccountDoc != null)
 				{
-					check.setDocumentNo(String.valueOf(nextDocNo++));
+					String docNo = String.valueOf(nextDocNo++);
+					if (isCheckNumberUsed(ps.getC_BankAccount_ID(), check.getC_PaySelectionCheck_ID(), docNo))
+					{
+						throw new AdempiereException("@AlreadyExists@ @CheckNo@: " + docNo + " (@C_BankAccount_ID@: " + ba.getName() + ")");
+					}
+					check.setDocumentNo(docNo);
 					check.saveEx();
 				}
 				MPaySelectionCheck.confirmPrint(check, null);
@@ -312,5 +354,33 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 		}
 
 		return resultMsg.toString();
+	}
+
+	/**
+	 * Check whether the given check number is already allocated to an active,
+	 * non-voided/non-reversed payment selection check or check payment on the bank account.
+	 *
+	 * @param bankAccountID C_BankAccount_ID
+	 * @param excludeCheckID current C_PaySelectionCheck_ID to exclude
+	 * @param docNo check number
+	 * @return true if already used
+	 */
+	private boolean isCheckNumberUsed(int bankAccountID, int excludeCheckID, String docNo)
+	{
+		String checkSql = "SELECT 1 FROM C_PaySelectionCheck psc "
+				+ "INNER JOIN C_PaySelection ps ON (psc.C_PaySelection_ID = ps.C_PaySelection_ID) "
+				+ "LEFT OUTER JOIN C_Payment pmt ON (psc.C_Payment_ID = pmt.C_Payment_ID) "
+				+ "WHERE ps.C_BankAccount_ID = ? AND psc.PaymentRule = ? AND psc.DocumentNo = ? "
+				+ "AND psc.C_PaySelectionCheck_ID <> ? AND psc.IsActive = 'Y' "
+				+ "AND (pmt.C_Payment_ID IS NULL OR pmt.DocStatus NOT IN ('VO', 'RE'))";
+		if (DB.getSQLValueEx(get_TrxName(), checkSql, bankAccountID, MPaySelectionCheck.PAYMENTRULE_Check, docNo, excludeCheckID) > 0)
+		{
+			return true;
+		}
+
+		String paymentSql = "SELECT 1 FROM C_Payment "
+				+ "WHERE C_BankAccount_ID = ? AND TenderType = ? AND IsReceipt = 'N' AND CheckNo = ? "
+				+ "AND IsActive = 'Y' AND DocStatus NOT IN ('VO', 'RE')";
+		return DB.getSQLValueEx(get_TrxName(), paymentSql, bankAccountID, MPayment.TENDERTYPE_Check, docNo) > 0;
 	}
 }
