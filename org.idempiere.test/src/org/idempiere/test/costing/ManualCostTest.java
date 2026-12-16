@@ -522,6 +522,11 @@ public class ManualCostTest extends AbstractTestCase
 			prod.setIsCreated("Y");
 			prod.saveEx();
 
+			//Ensure BOM IsVerified
+			fg.load(getTrxName());
+			fg.setIsVerified(true);
+			fg.saveEx();
+			
 			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(prod, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
 			prod.load(getTrxName());
@@ -1070,6 +1075,11 @@ public class ManualCostTest extends AbstractTestCase
 			prod.setIsCreated("Y");
 			prod.saveEx();
 
+			//Ensure BOM IsVerified
+			fg.load(getTrxName());
+			fg.setIsVerified(true);
+			fg.saveEx();
+			
 			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(prod, DocAction.ACTION_Complete);
 			assertFalse(info.isError(), info.getSummary());
 			prod.load(getTrxName());
