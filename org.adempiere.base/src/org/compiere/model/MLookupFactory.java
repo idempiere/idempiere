@@ -201,7 +201,8 @@ public class MLookupFactory
 		//	Table or Search with Reference_Value
 		else if ((AD_Reference_ID == DisplayType.Table || AD_Reference_ID == DisplayType.TableUU
 			|| AD_Reference_ID == DisplayType.Search || AD_Reference_ID == DisplayType.SearchUU
-			|| AD_Reference_ID == DisplayType.ChosenMultipleSelectionTable || AD_Reference_ID == DisplayType.ChosenMultipleSelectionSearch)
+			|| AD_Reference_ID == DisplayType.ChosenMultipleSelectionTable || AD_Reference_ID == DisplayType.ChosenMultipleSelectionSearch
+			|| AD_Reference_ID == DisplayType.ChosenMultipleSelectionSearchEditable)
 			&& AD_Reference_Value_ID != 0)
 		{
 			info = getLookup_Table (ctx, language, WindowNo, AD_Reference_Value_ID);

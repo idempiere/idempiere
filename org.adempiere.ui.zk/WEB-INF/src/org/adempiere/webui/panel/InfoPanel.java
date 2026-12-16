@@ -3279,7 +3279,7 @@ public abstract class InfoPanel extends Window implements EventListener<Event>, 
 	/**
 	 * De-Select all records from all pages
 	 */
-	private void deSelectAllRecords() {
+	protected void deSelectAllRecords() {
 		// unselect all
 		recordSelectedData.clear();
 		lazyRowKeys.clear();
