@@ -1412,6 +1412,88 @@ public class MCostDetail extends X_M_CostDetail
 	}	//	process
 	
 	/**
+	 * 	Update the Fifo/Lifo cost queue (cost layers) for this cost detail, at costing level ASI (M_ASI_ID).<br/>
+	 * 	- Cost adjustment (qty = 0): the amount is applied to the first cost queue record with CurrentQty &gt; 0
+	 * 	  in Fifo/Lifo order. No new cost queue record is created.<br/>
+	 * 	- With costing level ASI (costing level Batch/Lot): the cost queue record of the ASI.<br/>
+	 * 	- Without costing level ASI (costing level Client/Org): each cost detail has its own cost layer, identified by
+	 * 	  the cost detail and ordered by account date and cost detail (same day tie breaker).
+	 * 	  A reduction (qty &lt; 0, e.g. vendor return or reversal of invoice matching) is removed from the cost layer
+	 * 	  of the cost detail itself (delta) or of the referenced cost detail (reversal) if it has enough quantity;
+	 * 	  otherwise the quantity is reduced from the open cost layers in Fifo/Lifo order, so that no cost layer
+	 * 	  with negative quantity is created.
+	 *	@param as accounting schema
+	 *	@param product product
+	 *	@param ce Fifo or Lifo cost element
+	 *	@param Org_ID org - corrected for costing level
+	 *	@param M_ASI_ID asi - corrected for costing level
+	 *	@param amt total amount
+	 *	@param qty quantity
+	 *	@param precision costing precision
+	 */
+	private void updateCostQueue (MAcctSchema as, MProduct product, MCostElement ce,
+		int Org_ID, int M_ASI_ID, BigDecimal amt, BigDecimal qty, int precision)
+	{
+		if (qty.signum() == 0)
+		{
+			MCostQueue[] cQueue = MCostQueue.getQueue(product, M_ASI_ID, as, Org_ID, ce, get_TrxName());
+			for (MCostQueue cq : cQueue)
+			{
+				if (cq.getCurrentQty().signum() > 0)
+				{
+					cq.setCosts(amt, qty, precision);
+					cq.saveEx();
+					return;
+				}
+			}
+			if (log.isLoggable(Level.WARNING)) log.warning("No open cost queue record for cost adjustment - " + toString());
+			return;
+		}
+		if (M_ASI_ID == 0 && qty.signum() < 0)
+		{
+			//	Cost layer of this cost detail (delta) or of the reversed cost detail
+			MCostQueue cq = getCostQueueLayer(as, product, ce, Org_ID);
+			if (cq != null && cq.getCurrentQty().compareTo(qty.negate()) >= 0)
+			{
+				cq.setCosts(amt, qty, precision);
+				cq.saveEx();
+			}
+			else
+			{
+				//	Reduce the open cost layers - costing level Org/ASI
+				MCostQueue.adjustQty(product, M_ASI_ID, as, Org_ID, ce, qty.negate(), get_TrxName());
+			}
+			return;
+		}
+		//	Cost layer - costing level ASI; without ASI, the cost layer of this cost detail
+		MCostQueue cq = MCostQueue.get(product, M_ASI_ID, as, Org_ID, ce.getM_CostElement_ID(),
+			getDateAcct(), M_ASI_ID == 0 ? getM_CostDetail_ID() : 0, get_TrxName());
+		cq.setCosts(amt, qty, precision);
+		cq.saveEx();
+	}	//	updateCostQueue
+
+	/**
+	 * 	Get the existing cost layer (costing level Client/Org) to reduce: the cost layer of this cost detail
+	 * 	(e.g. delta of a processed cost detail) or, for a reversal, the cost layer of the referenced cost detail.
+	 *	@param as accounting schema
+	 *	@param product product
+	 *	@param ce Fifo or Lifo cost element
+	 *	@param Org_ID org - corrected for costing level
+	 *	@return cost queue or null if not found
+	 */
+	private MCostQueue getCostQueueLayer (MAcctSchema as, MProduct product, MCostElement ce, int Org_ID)
+	{
+		for (int M_CostDetail_ID : new int[] {getM_CostDetail_ID(), getRef_CostDetail_ID()})
+		{
+			MCostQueue cq = MCostQueue.getByCostDetail(product, as, Org_ID, ce.getM_CostElement_ID(),
+				M_CostDetail_ID, get_TrxName());
+			if (cq != null)
+				return cq;
+		}
+		return null;
+	}	//	getCostQueueLayer
+
+	/**
 	 * 	Process cost detail record
 	 *	@param as accounting schema
 	 *	@param product product
@@ -1744,11 +1826,7 @@ public class MCostDetail extends X_M_CostDetail
 			}
 			else if ((ce.isFifo() || ce.isLifo()))
 			{
-				//	Real ASI - costing level Org
-				MCostQueue cq = MCostQueue.get(product, getM_AttributeSetInstance_ID(), 
-					as, Org_ID, ce.getM_CostElement_ID(), get_TrxName());
-				cq.setCosts(amt, qty, precision);
-				cq.saveEx();
+				updateCostQueue(as, product, ce, Org_ID, M_ASI_ID, amt, qty, precision);
 				//	Get Costs - costing level Org/ASI
 				MCostQueue[] cQueue = MCostQueue.getQueue(product, M_ASI_ID, 
 					as, Org_ID, ce, get_TrxName());
@@ -1906,11 +1984,7 @@ public class MCostDetail extends X_M_CostDetail
 				{
 					if (addition)
 					{
-						//	Real ASI - costing level Org
-						MCostQueue cq = MCostQueue.get(product, getM_AttributeSetInstance_ID(), 
-							as, Org_ID, ce.getM_CostElement_ID(), get_TrxName());
-						cq.setCosts(amt, qty, precision);
-						cq.saveEx();
+						updateCostQueue(as, product, ce, Org_ID, M_ASI_ID, amt, qty, precision);
 					}
 					else
 					{
