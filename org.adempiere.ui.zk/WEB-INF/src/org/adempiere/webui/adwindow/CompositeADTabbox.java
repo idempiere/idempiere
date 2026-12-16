@@ -1111,15 +1111,14 @@ public class CompositeADTabbox extends AbstractADTabbox
 		MTabCustomization tabcust = MTabCustomization.get(Env.getCtx(), Env.getAD_User_ID(Env.getCtx()), tabPanel.getGridTab().getAD_Tab_ID(), null);
 		boolean displayGrid = true;
 		if (tabcust != null && !Util.isEmpty(tabcust.getIsDisplayedGridInDetail()))
-			displayGrid = "Y".equals(tabcust.getIsDisplayedGridInDetail());
+			displayGrid = MTabCustomization.ISDISPLAYEDGRIDINDETAIL_Yes.equals(tabcust.getIsDisplayedGridInDetail());
 
 		boolean targetIsForm = !displayGrid;
 		DetailPane.Tabpanel dtpToToggle = null;
 
 		if (wasForm) {
 			// maintain form on header when zooming to a detail tab
-			if (tabPanel.getTabLevel() == 0 && headerTab.getTabLevel() != 0) { 
-				tabPanel.switchRowPresentation();
+			if (tabPanel.getTabLevel() == 0 && headerTab.getTabLevel() != 0) {
 				targetIsForm = true;
 			} else {
 				Component parent = tabPanel.getParent();
@@ -1128,7 +1127,8 @@ public class CompositeADTabbox extends AbstractADTabbox
 						DetailPane.Tabpanel dtp = (Tabpanel) parent;
 						if (dtp.isToggleToFormView()) {
 							targetIsForm = true;
-							dtpToToggle = dtp;						}
+							dtpToToggle = dtp;
+						}
 						break;
 					}
 					parent = parent.getParent();
