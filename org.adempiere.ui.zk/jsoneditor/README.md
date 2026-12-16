@@ -23,11 +23,11 @@ It is registered as a lazy-loaded ZK JavaScript module (`org.idempiere.jsonedito
 
 ## Build Steps
 
-1. Install npm dependencies (only needed once or after updating `package.json`):
+1. Install exact locked npm dependencies (only needed once or after updating `package.json` / `package-lock.json`):
 
    ```bash
    cd org.adempiere.ui.zk/jsoneditor
-   npm install
+   npm ci
    ```
 
 2. Edit `src/index.js` as needed, then build the minified IIFE bundle:
@@ -36,12 +36,13 @@ It is registered as a lazy-loaded ZK JavaScript module (`org.idempiere.jsonedito
    npm run build
    ```
 
-   This runs:
+   This runs `node build.js`, which bundles `src/index.js` with `esbuild` into:
 
-   ```bash
-   esbuild src/index.js --bundle --minify --format=iife --target=es2020 \
-     --outfile=../WEB-INF/src/web/js/org/idempiere/jsoneditor/json-editor-bundle.js
    ```
+   ../WEB-INF/src/web/js/org/idempiere/jsoneditor/json-editor-bundle.js
+   ```
+
+   and prepends the `/*! @license ... */` banner from `../WEB-INF/src/web/js/org/idempiere/jsoneditor/THIRD-PARTY-NOTICES.txt`. If you add or upgrade dependencies, keep exact pinned versions in `package.json`, commit the updated `package-lock.json`, and update `THIRD-PARTY-NOTICES.txt` to match the bundled versions and licenses.
 
 3. **Bump the ZK cache-busting version** in `org.adempiere.ui.zk/WEB-INF/src/metainfo/zk/lang-addon.xml`:
 
