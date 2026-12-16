@@ -1116,31 +1116,32 @@ public class CompositeADTabbox extends AbstractADTabbox
 		boolean targetIsForm = !displayGrid;
 		DetailPane.Tabpanel dtpToToggle = null;
 
+		// Find enclosing DetailPane.Tabpanel
+		Component parent = tabPanel.getParent();
+		while (parent != null) {
+		    if (parent instanceof DetailPane.Tabpanel) {
+		        dtpToToggle = (DetailPane.Tabpanel) parent;
+		        break;
+		    }
+		    parent = parent.getParent();
+		}
+
 		if (wasForm) {
-			// maintain form on header when zooming to a detail tab
-			if (tabPanel.getTabLevel() == 0 && headerTab.getTabLevel() != 0) {
-				targetIsForm = true;
-			} else {
-				Component parent = tabPanel.getParent();
-				while (parent != null) {
-					if (parent instanceof DetailPane.Tabpanel) {
-						DetailPane.Tabpanel dtp = (Tabpanel) parent;
-						if (dtp.isToggleToFormView()) {
-							targetIsForm = true;
-							dtpToToggle = dtp;
-						}
-						break;
-					}
-					parent = parent.getParent();
-				}
-			}
+		    // maintain form on header when zooming to a detail tab
+		    if (tabPanel.getTabLevel() == 0 && headerTab.getTabLevel() != 0) {
+		        targetIsForm = true;
+		    } else if (dtpToToggle != null && dtpToToggle.isToggleToFormView()) {
+		        targetIsForm = true;
+		    }
 		}
 
 		if (targetIsForm) {
-			tabPanel.switchRowPresentation();
-			if (dtpToToggle != null) {
-				dtpToToggle.afterToggle();
-			}
+		    tabPanel.switchRowPresentation();
+		}
+
+		if (dtpToToggle != null) {
+		    dtpToToggle.setToggleToFormView(targetIsForm);
+		    dtpToToggle.afterToggle();
 		}
 	}
 
