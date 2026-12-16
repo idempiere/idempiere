@@ -46,8 +46,6 @@ public class WJsonEditorDialog extends Window implements EventListener<Event> {
 
 	private JsonCodeEditor editor;
 	private Label statusLabel;
-	private final boolean isUseEscForTabClosing = MSysConfig.getBooleanValue(
-			MSysConfig.USE_ESC_FOR_TAB_CLOSING, false, Env.getAD_Client_ID(Env.getCtx()));
 
 	/**
 	 * @param title dialog title
@@ -179,10 +177,8 @@ public class WJsonEditorDialog extends Window implements EventListener<Event> {
 	}
 
 	private void onCancel() {
-		if (isUseEscForTabClosing) {
-			cancelled = true;
-			detach();
-		}
+		cancelled = true;
+		detach();
 	}
 
 	@Override
