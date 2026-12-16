@@ -96,6 +96,7 @@ import org.zkoss.zul.East;
 import org.zkoss.zul.Hlayout;
 import org.zkoss.zul.Listitem;
 import org.zkoss.zul.Separator;
+import org.zkoss.zul.South;
 import org.zkoss.zul.Space;
 import org.zkoss.zul.Tabpanels;
 import org.zkoss.zul.Tabs;
@@ -703,18 +704,6 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		row.setGroup(group);
 		rows.appendChild(row);
 
-		row = new Row();
-		Separator esep = new Separator("horizontal");
-		esep.setSpacing("10px");
-		row.appendCellChild(esep, 2);
-		row.setGroup(group);
-		rows.appendChild(row);
-
-		row = new Row();
-		row.appendCellChild(confirmPanel, 2);
-		row.setGroup(group);
-		rows.appendChild(row);
-
 		return gridView;
 	}
 
@@ -825,6 +814,11 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		west.setCollapsible(true);
 		west.setSplittable(true);
 		ZKUpdateUtil.setWidth(west, "200px");
+
+		South south = new South();
+		south.setSclass("dialog-footer");
+		mainLayout.appendChild(south);
+		south.appendChild(confirmPanel);
 	} // jbInit
 
 	/**
