@@ -94,10 +94,10 @@ function parseLspSnippet(rawText) {
     }
     if (ch === '$') {
       // ${N:placeholder} or ${N}
-      const braceMatch = /^\$\{(\d+)(?::([^}]*))?\}/.exec(rawText.slice(i));
+      const braceMatch = /^\$\{(\d+)(?::((?:\\.|[^}\\])*))?\}/.exec(rawText.slice(i));
       if (braceMatch) {
         const tabstop = Number(braceMatch[1]);
-        const defaultVal = braceMatch[2] || '';
+        const defaultVal = (braceMatch[2] || '').replace(/\\([$}\\])/g, '$1');
         const start = result.length;
         result += defaultVal;
         const end = result.length;
