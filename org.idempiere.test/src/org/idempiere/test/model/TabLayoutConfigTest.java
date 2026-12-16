@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
+import org.adempiere.base.Core;
 import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.webui.adwindow.CssGridTabpanelLayout;
 import org.compiere.model.GridField;
@@ -789,6 +790,24 @@ public class TabLayoutConfigTest extends AbstractTestCase {
 		assertEquals("Note", gridItems.get(2).getColumnName());
 		assertEquals(2, gridItems.get(2).getColSpan()); // label none does not add +1
 		assertEquals(LayoutConfig.LABEL_NONE, gridItems.get(2).getLabelPlacement());
+	}
+
+	@Test
+	public void testJsonSchemaResolution() {
+		String tabSchema = Core.getJsonSchema("AD_Tab.LayoutConfig");
+		assertNotNull(tabSchema, "AD_Tab.LayoutConfig should resolve @JsonSchema from MTab");
+		assertTrue(tabSchema.contains("\"$defs\""));
+
+		String userDefSchema = Core.getJsonSchema("AD_UserDef_Tab.LayoutConfig");
+		assertNotNull(userDefSchema, "AD_UserDef_Tab.LayoutConfig should resolve @JsonSchema from MUserDefTab");
+		assertEquals(tabSchema, userDefSchema);
+
+		assertNull(Core.getJsonSchema("AD_Tab.Name"));
+		assertNull(Core.getJsonSchema("AD_Tab.NonExistentColumn"));
+		assertNull(Core.getJsonSchema(""));
+
+		String layoutSchema = LayoutConfig.getJsonSchema();
+		assertEquals(tabSchema, layoutSchema);
 	}
 
 	private GridField mockDisplayedField(String columnName, String fieldGroup, String fieldGroupUU, String fieldGroupType) {

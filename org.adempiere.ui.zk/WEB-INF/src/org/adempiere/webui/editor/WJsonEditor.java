@@ -24,6 +24,12 @@
 **********************************************************************/
 package org.adempiere.webui.editor;
 
+import org.adempiere.base.Core;
+import org.adempiere.webui.LayoutUtils;
+import org.adempiere.webui.adwindow.AbstractADWindowContent;
+import org.adempiere.webui.event.DialogEvents;
+import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.window.WJsonEditorDialog;
 import org.compiere.model.GridField;
 import org.compiere.util.Util;
 
@@ -58,11 +64,60 @@ public class WJsonEditor extends WStringEditor {
 
     	String prettyValue = null;
     	if (value != null && !Util.isEmpty(value.toString())) {
-    		prettyValue = Util.prettifyJSONString(value.toString());
-    		if (! prettyValue.equals(value)) {
-        		getComponent().setText(prettyValue);
+    		try {
+    			prettyValue = Util.prettifyJSONString(value.toString());
+    			if (! prettyValue.equals(value)) {
+        			getComponent().setText(prettyValue);
+    			}
+    		} catch (RuntimeException ignored) {
+    			// keep raw text if value is not yet valid JSON
     		}
     	}
     }
-    
+
+    @Override
+    protected void openEditorDialog() {
+    	AbstractADWindowContent adwindowContent = findADWindowContent();
+    	String jsonSchema = resolveJsonSchema(adwindowContent);
+    	final WJsonEditorDialog dialog = new WJsonEditorDialog(gridField.getVO().Header, getDisplay(),
+    			isReadWrite(), gridField.getFieldLength(), jsonSchema);
+    	dialog.addEventListener(DialogEvents.ON_WINDOW_CLOSE, event -> {
+    		if (adwindowContent != null) {
+    			adwindowContent.hideBusyMask();
+    		}
+    		if (!dialog.isCancelled()) {
+    			applyEditorDialogResult(dialog.getText());
+    		}
+    	});
+    	if (adwindowContent != null) {
+    		adwindowContent.getComponent().getParent().appendChild(dialog);
+    		adwindowContent.showBusyMask(dialog);
+    		LayoutUtils.openOverlappedWindow(adwindowContent.getComponent().getParent(), dialog, "middle_center");
+    	} else {
+    		SessionManager.getAppDesktop().showWindow(dialog);
+    	}
+    	dialog.focus();
+    }
+
+    /**
+     * Resolve an optional JSON Schema for the current field using {@link Core#getJsonSchema(String)}
+     * with the fully qualified {@code TableName.ColumnName} identifier.
+     * @param adwindowContent active window content (may be null)
+     * @return JSON Schema string or null
+     */
+    protected String resolveJsonSchema(AbstractADWindowContent adwindowContent) {
+    	if (gridField == null || Util.isEmpty(gridField.getColumnName(), true)) {
+    		return null;
+    	}
+    	String tableName = null;
+    	if (gridField.getGridTab() != null) {
+    		tableName = gridField.getGridTab().getTableName();
+    	} else if (adwindowContent != null && adwindowContent.getActiveGridTab() != null) {
+    		tableName = adwindowContent.getActiveGridTab().getTableName();
+    	}
+    	String identifier = !Util.isEmpty(tableName, true)
+    			? tableName + "." + gridField.getColumnName()
+    			: gridField.getColumnName();
+    	return Core.getJsonSchema(identifier);
+    }
 }

@@ -23,7 +23,10 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
+import org.adempiere.base.Core;
 import org.compiere.model.GridField;
+import org.compiere.model.I_AD_Tab;
+import org.compiere.model.MTab;
 import org.compiere.model.X_AD_Field;
 import org.compiere.model.X_AD_FieldGroup;
 import org.compiere.util.DisplayType;
@@ -31,6 +34,9 @@ import org.compiere.util.Util;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 import com.google.gson.TypeAdapter;
 import com.google.gson.stream.JsonReader;
@@ -519,5 +525,112 @@ public class LayoutConfig implements Serializable {
 		}
 		items.add(child);
 		return this;
+	}
+
+	/**
+	 * Load the JSON Schema for {@link LayoutConfig} via {@link Core#getJsonSchema(String)}
+	 * (which checks {@code IJsonSchemaProvider} services and falls back to {@code @JsonSchema}
+	 * on {@link MTab#getLayoutConfig()}).
+	 * @return JSON Schema document string, or null if unavailable
+	 */
+	public static String getJsonSchema() {
+		String schema = Core.getJsonSchema(I_AD_Tab.Table_Name + "." + I_AD_Tab.COLUMNNAME_LayoutConfig);
+		if (Util.isEmpty(schema, true)) {
+			schema = Core.getJsonSchemaFromModel(MTab.class, I_AD_Tab.COLUMNNAME_LayoutConfig);
+		}
+		return schema;
+	}
+
+	/**
+	 * Build a copy of the bundled {@link LayoutConfig} JSON Schema augmented with
+	 * tab-specific autocomplete suggestions for {@code columnName}, {@code fieldGroup},
+	 * and {@code fieldGroupUU}.
+	 * @param fields tab fields (may be null or empty)
+	 * @return JSON Schema string (falls back to base schema if fields is empty)
+	 */
+	public static String getJsonSchema(List<GridField> fields) {
+		String base = getJsonSchema();
+		if (base == null || fields == null || fields.isEmpty()) {
+			return base;
+		}
+		try {
+			JsonObject root = JsonParser.parseString(base).getAsJsonObject();
+			JsonObject defs = root.getAsJsonObject("$defs");
+			if (defs == null) {
+				return base;
+			}
+
+			Map<String, String> columns = new LinkedHashMap<>();
+			Map<String, String> fieldGroups = new LinkedHashMap<>();
+			Map<String, String> fieldGroupUUs = new LinkedHashMap<>();
+
+			for (GridField field : fields) {
+				if (field == null) {
+					continue;
+				}
+				String col = field.getColumnName();
+				if (!Util.isEmpty(col, true)) {
+					String trimmed = col.trim();
+					String header = field.getHeader();
+					columns.putIfAbsent(trimmed, !Util.isEmpty(header, true) ? header.trim() : trimmed);
+				}
+				String grp = field.getFieldGroup();
+				if (!Util.isEmpty(grp, true)) {
+					String trimmedGrp = grp.trim();
+					fieldGroups.putIfAbsent(trimmedGrp, trimmedGrp);
+					String uu = field.getFieldGroupUU();
+					if (!Util.isEmpty(uu, true)) {
+						fieldGroupUUs.putIfAbsent(uu.trim(), trimmedGrp);
+					}
+				}
+			}
+
+			injectSuggestions(defs, "fieldNode", "columnName", columns);
+			injectSuggestions(defs, "fieldGroupNode", "fieldGroup", fieldGroups);
+			injectSuggestions(defs, "fieldGroupNode", "fieldGroupUU", fieldGroupUUs);
+
+			return root.toString();
+		} catch (RuntimeException e) {
+			return base;
+		}
+	}
+
+	private static void injectSuggestions(JsonObject defs, String defName, String propName,
+			Map<String, String> valueToDescription) {
+		if (valueToDescription.isEmpty()) {
+			return;
+		}
+		JsonObject defObj = defs.getAsJsonObject(defName);
+		if (defObj == null) {
+			return;
+		}
+		JsonObject props = defObj.getAsJsonObject("properties");
+		if (props == null) {
+			return;
+		}
+		JsonObject propObj = props.getAsJsonObject(propName);
+		if (propObj == null) {
+			return;
+		}
+
+		JsonArray enumArr = new JsonArray();
+		JsonArray descArr = new JsonArray();
+		for (Map.Entry<String, String> entry : valueToDescription.entrySet()) {
+			enumArr.add(entry.getKey());
+			descArr.add(entry.getValue());
+		}
+
+		JsonObject enumBranch = new JsonObject();
+		enumBranch.add("enum", enumArr);
+		enumBranch.add("enumDescriptions", descArr);
+
+		JsonObject fallbackBranch = new JsonObject();
+		fallbackBranch.addProperty("type", "string");
+		fallbackBranch.addProperty("minLength", 1);
+
+		JsonArray anyOf = new JsonArray();
+		anyOf.add(enumBranch);
+		anyOf.add(fallbackBranch);
+		propObj.add("anyOf", anyOf);
 	}
 }

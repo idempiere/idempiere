@@ -24,6 +24,7 @@ import java.util.Arrays;
 import java.util.Properties;
 import java.util.logging.Level;
 
+import org.adempiere.base.annotation.JsonSchema;
 import org.adempiere.exceptions.FillMandatoryException;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
@@ -302,6 +303,12 @@ public class MTab extends X_AD_Tab implements ImmutablePOSupport
     	parentTabID = DB.getSQLValue(get_TrxName(), sql, getAD_Window_ID(), getSeqNo(), getTabLevel()-1);
     	return parentTabID;
     }
+
+	@Override
+	@JsonSchema("tab-layout-config.v1.schema.json")
+	public String getLayoutConfig() {
+		return super.getLayoutConfig();
+	}
 
     @Override
 	public MTab markImmutable() {

@@ -330,44 +330,7 @@ public class WStringEditor extends WEditor implements ContextMenuListener
 		}
 		else if (WEditorPopupMenu.EDITOR_EVENT.equals(evt.getContextEvent()))
 		{
-			adwindowContent = findADWindowContent();
-			boolean isHtml = false;
-			if ((   gridField.getDisplayType() == DisplayType.Text 
-				 || gridField.getDisplayType() == DisplayType.TextLong
-				 || gridField.getDisplayType() == DisplayType.Memo)
-				&& adwindowContent != null
-				&& adwindowContent.getActiveGridTab() != null
-				&& adwindowContent.getActiveGridTab().getAD_Table_ID() == I_R_MailText.Table_ID) {
-				isHtml = adwindowContent.getActiveGridTab().getValueAsBoolean("IsHtml");
-			}
-			final WTextEditorDialog dialog = new WTextEditorDialog(gridField.getVO().Header, getDisplay(),
-					isReadWrite(), gridField.getFieldLength(), isHtml);
-			dialog.addEventListener(DialogEvents.ON_WINDOW_CLOSE, new EventListener<Event>() {
-				@Override
-				public void onEvent(Event event) throws Exception {
-					if (adwindowContent != null) {
-						adwindowContent.hideBusyMask();
-					}
-					if (!dialog.isCancelled()) {
-						getComponent().setText(dialog.getText());
-						String newText = getComponent().getValue();
-				        ValueChangeEvent changeEvent = new ValueChangeEvent(WStringEditor.this, WStringEditor.this.getColumnName(), oldValue, newText);
-				        WStringEditor.super.fireValueChange(changeEvent);
-				        oldValue = newText;
-					}
-				}
-			});
-			if (adwindowContent != null) 
-			{
-				adwindowContent.getComponent().getParent().appendChild(dialog);
-				adwindowContent.showBusyMask(dialog);
-				LayoutUtils.openOverlappedWindow(adwindowContent.getComponent().getParent(), dialog, "middle_center");
-			}
-			else
-			{
-				SessionManager.getAppDesktop().showWindow(dialog);
-			}			
-			dialog.focus();
+			openEditorDialog();
 		}
 		else if (WEditorPopupMenu.CHANGE_LOG_EVENT.equals(evt.getContextEvent()))
 		{
@@ -378,6 +341,61 @@ public class WStringEditor extends WEditor implements ContextMenuListener
 			actionRefresh();
 		}
 	}
+
+    /**
+     * Open popup editor dialog for this field. Subclasses (e.g. {@link WJsonEditor})
+     * may override to open a specialized editor dialog.
+     */
+    protected void openEditorDialog()
+    {
+		adwindowContent = findADWindowContent();
+		boolean isHtml = false;
+		if ((   gridField.getDisplayType() == DisplayType.Text 
+			 || gridField.getDisplayType() == DisplayType.TextLong
+			 || gridField.getDisplayType() == DisplayType.Memo)
+			&& adwindowContent != null
+			&& adwindowContent.getActiveGridTab() != null
+			&& adwindowContent.getActiveGridTab().getAD_Table_ID() == I_R_MailText.Table_ID) {
+			isHtml = adwindowContent.getActiveGridTab().getValueAsBoolean("IsHtml");
+		}
+		final WTextEditorDialog dialog = new WTextEditorDialog(gridField.getVO().Header, getDisplay(),
+				isReadWrite(), gridField.getFieldLength(), isHtml);
+		dialog.addEventListener(DialogEvents.ON_WINDOW_CLOSE, new EventListener<Event>() {
+			@Override
+			public void onEvent(Event event) throws Exception {
+				if (adwindowContent != null) {
+					adwindowContent.hideBusyMask();
+				}
+				if (!dialog.isCancelled()) {
+					applyEditorDialogResult(dialog.getText());
+				}
+			}
+		});
+		if (adwindowContent != null) 
+		{
+			adwindowContent.getComponent().getParent().appendChild(dialog);
+			adwindowContent.showBusyMask(dialog);
+			LayoutUtils.openOverlappedWindow(adwindowContent.getComponent().getParent(), dialog, "middle_center");
+		}
+		else
+		{
+			SessionManager.getAppDesktop().showWindow(dialog);
+		}			
+		dialog.focus();
+    }
+
+    /**
+     * Apply text returned from a popup editor dialog and fire a {@link ValueChangeEvent}.
+     * @param text updated text
+     */
+    protected void applyEditorDialogResult(String text)
+    {
+		getComponent().setText(text);
+		String newText = getComponent().getValue();
+        ValueChangeEvent changeEvent = new ValueChangeEvent(WStringEditor.this, WStringEditor.this.getColumnName(), oldValue, newText);
+        WStringEditor.super.fireValueChange(changeEvent);
+        oldValue = newText;
+    }
     
 	@Override
 	public void dynamicDisplay() {
@@ -404,7 +422,7 @@ public class WStringEditor extends WEditor implements ContextMenuListener
 	 * Find AbstractADWindowContent instance that own this editor
 	 * @return AbstractADWindowContent
 	 */
-	private AbstractADWindowContent findADWindowContent() {
+	protected AbstractADWindowContent findADWindowContent() {
 		Component parent = getComponent().getParent();
 		while(parent != null) {
 			if (parent.getAttribute(ADWindow.AD_WINDOW_ATTRIBUTE_KEY) != null) {

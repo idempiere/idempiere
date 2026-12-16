@@ -1004,7 +1004,16 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 						return;
 					}
 				}
-				if (!Objects.equals(normalizedEdited, normalizedCurrent)) {
+				String normalizedCurrentPretty = normalizedCurrent;
+				if (normalizedCurrent != null) {
+					try {
+						normalizedCurrentPretty = Util.prettifyJSONString(normalizedCurrent);
+					} catch (RuntimeException ignored) {
+						normalizedCurrentPretty = normalizedCurrent;
+					}
+				}
+				if (!Objects.equals(normalizedEdited, normalizedCurrent)
+						&& !Objects.equals(normalizedEdited, normalizedCurrentPretty)) {
 					setLayoutConfig(normalizedEdited);
 				}
 			}

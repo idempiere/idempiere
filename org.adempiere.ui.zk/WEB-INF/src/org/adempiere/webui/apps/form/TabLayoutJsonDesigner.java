@@ -34,6 +34,7 @@ import org.adempiere.webui.adwindow.CssGridTabpanelLayout;
 import org.adempiere.webui.component.Button;
 import org.adempiere.webui.component.Checkbox;
 import org.adempiere.webui.component.Combobox;
+import org.adempiere.webui.component.JsonCodeEditor;
 import org.adempiere.webui.component.Label;
 import org.adempiere.webui.component.ListItem;
 import org.adempiere.webui.component.Textbox;
@@ -92,7 +93,7 @@ public class TabLayoutJsonDesigner {
 
 	// JSON & Live Preview pane
 	private Vlayout jsonPreviewPane;
-	private Textbox jsonTextbox;
+	private JsonCodeEditor jsonEditor;
 	private Label validationLabel;
 	private Label previewLegacyGridNotice;
 	private Div previewFrame;
@@ -165,17 +166,25 @@ public class TabLayoutJsonDesigner {
 			lastValidConfig = null;
 			lastSyncedJson = "";
 			lastAcceptedJson = "";
-			jsonTextbox.setValue("");
+			jsonEditor.setValue("");
 			updateValidationStatus(null);
 		} else {
-			lastSyncedJson = json;
-			jsonTextbox.setValue(json);
 			LayoutValidator.ValidationResult result = LayoutValidator.validate(json);
+			String displayJson = json;
+			if (result.isValid()) {
+				try {
+					displayJson = Util.prettifyJSONString(json);
+				} catch (RuntimeException ignored) {
+					displayJson = json;
+				}
+			}
+			lastSyncedJson = displayJson;
+			jsonEditor.setValue(displayJson);
 			updateValidationStatus(result);
 			if (result.isValid()) {
 				config = result.getConfig();
-				lastValidConfig = LayoutConfig.fromJson(json);
-				lastAcceptedJson = json;
+				lastValidConfig = LayoutConfig.fromJson(displayJson);
+				lastAcceptedJson = displayJson;
 			} else {
 				config = null;
 				lastValidConfig = null;
@@ -191,7 +200,7 @@ public class TabLayoutJsonDesigner {
 	 * @return current JSON text from the JSON editor
 	 */
 	public String getJson() {
-		return jsonTextbox.getValue();
+		return jsonEditor.getValue();
 	}
 
 	/**
@@ -205,7 +214,7 @@ public class TabLayoutJsonDesigner {
 	 * @return true if the JSON source editor has unapplied edits
 	 */
 	public boolean hasUnappliedDraft() {
-		String currentRaw = jsonTextbox != null && jsonTextbox.getValue() != null ? jsonTextbox.getValue() : "";
+		String currentRaw = jsonEditor != null && jsonEditor.getValue() != null ? jsonEditor.getValue() : "";
 		return hasUnappliedJsonDraft || !Objects.equals(currentRaw, lastSyncedJson);
 	}
 
@@ -850,7 +859,7 @@ public class TabLayoutJsonDesigner {
 
 	private void syncFromModel() {
 		String json = config != null ? config.toJson() : "";
-		jsonTextbox.setValue(json);
+		jsonEditor.setValue(json);
 		LayoutValidator.ValidationResult result = LayoutValidator.validate(json);
 		updateValidationStatus(result);
 		rebuildVisualCanvas();
@@ -943,13 +952,12 @@ public class TabLayoutJsonDesigner {
 		jsonActions.appendChild(validationLabel);
 		jsonPreviewPane.appendChild(jsonActions);
 
-		jsonTextbox = new Textbox();
-		jsonTextbox.setMultiline(true);
-		jsonTextbox.setRows(10);
-		ZKUpdateUtil.setWidth(jsonTextbox, "100%");
-		jsonTextbox.setStyle("font-family: monospace; font-size: 12px;");
-		jsonTextbox.addEventListener(Events.ON_CHANGE, e -> onJsonDraftChanged());
-		jsonPreviewPane.appendChild(jsonTextbox);
+		jsonEditor = new JsonCodeEditor();
+		ZKUpdateUtil.setWidth(jsonEditor, "100%");
+		ZKUpdateUtil.setHeight(jsonEditor, "260px");
+		jsonEditor.setJsonSchema(LayoutConfig.getJsonSchema(gridFields));
+		jsonEditor.addEventListener(Events.ON_CHANGE, e -> onJsonDraftChanged());
+		jsonPreviewPane.appendChild(jsonEditor);
 
 		previewLegacyGridNotice = new Label("");
 		previewLegacyGridNotice.setVisible(false);
@@ -983,7 +991,7 @@ public class TabLayoutJsonDesigner {
 	}
 
 	private void applyJsonFromEditor(boolean reformat) {
-		String raw = jsonTextbox.getValue();
+		String raw = jsonEditor.getValue();
 		LayoutValidator.ValidationResult result = LayoutValidator.validate(raw);
 		updateValidationStatus(result);
 		if (result.isValid()) {
@@ -994,7 +1002,7 @@ public class TabLayoutJsonDesigner {
 			String out = (reformat && config != null) ? config.toJson() : (raw != null ? raw : "");
 			lastValidConfig = Util.isEmpty(out, true) ? null : LayoutConfig.fromJson(out);
 			if (reformat && config != null) {
-				jsonTextbox.setValue(out);
+				jsonEditor.setValue(out);
 			}
 			lastSyncedJson = out;
 			lastAcceptedJson = out;
@@ -1010,7 +1018,7 @@ public class TabLayoutJsonDesigner {
 	}
 
 	private void onJsonDraftChanged() {
-		String raw = jsonTextbox.getValue() != null ? jsonTextbox.getValue() : "";
+		String raw = jsonEditor.getValue() != null ? jsonEditor.getValue() : "";
 		LayoutValidator.ValidationResult result = LayoutValidator.validate(raw);
 		hasUnappliedJsonDraft = !result.isValid() || !Objects.equals(raw, lastSyncedJson);
 		updateValidationStatus(result);
@@ -1018,7 +1026,7 @@ public class TabLayoutJsonDesigner {
 
 	private void resetJsonDraft() {
 		String restored = lastAcceptedJson != null ? lastAcceptedJson : "";
-		jsonTextbox.setValue(restored);
+		jsonEditor.setValue(restored);
 		lastSyncedJson = restored;
 		hasUnappliedJsonDraft = false;
 		selectedNode = null;
@@ -1038,7 +1046,7 @@ public class TabLayoutJsonDesigner {
 	}
 
 	private void updateValidationStatus(LayoutValidator.ValidationResult result) {
-		if (result == null || Util.isEmpty(jsonTextbox.getValue(), true)) {
+		if (result == null || Util.isEmpty(jsonEditor.getValue(), true)) {
 			validationLabel.setValue(getMsgOrFallback("TabEditorRelationalCssGridStatus", "Relational CSS Grid (no JSON)"));
 			validationLabel.setStyle("margin-left: 0.5rem; color: #4a5568;");
 			clearVisualNotice();
