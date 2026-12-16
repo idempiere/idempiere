@@ -1128,7 +1128,8 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		boolean useUU = false;
 		if (hasUU) {
 			for (GridField field : allFields) {
-				if (field == null || !field.isDisplayed() || Util.isEmpty(field.getColumnName(), true)) {
+				if (field == null || !field.isDisplayed() || field.isToolbarOnlyButton()
+						|| Util.isEmpty(field.getColumnName(), true)) {
 					continue;
 				}
 				String fgUU = field.getFieldGroupUU();
@@ -1146,7 +1147,8 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		String currentGroupUU = null;
 		String currentGroupName = null;
 		for (GridField field : allFields) {
-			if (field == null || !field.isDisplayed() || Util.isEmpty(field.getColumnName(), true)) {
+			if (field == null || !field.isDisplayed() || field.isToolbarOnlyButton()
+					|| Util.isEmpty(field.getColumnName(), true)) {
 				continue;
 			}
 			String fg = field.getFieldGroup();
