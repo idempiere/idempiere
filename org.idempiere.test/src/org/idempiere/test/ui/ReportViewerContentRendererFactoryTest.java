@@ -60,6 +60,7 @@ import org.idempiere.print.IReportContentRendererFactory;
 import org.idempiere.print.ReportContentRequest;
 import org.idempiere.print.ReportContentType;
 import org.idempiere.test.AbstractTestCase;
+import org.idempiere.test.DictionaryIDs;
 import org.idempiere.test.TestActivator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Execution;
@@ -75,9 +76,6 @@ import org.osgi.framework.ServiceRegistration;
 @Isolated
 @Execution(ExecutionMode.SAME_THREAD)
 public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
-
-	/** Rpt C_Order, an AD_Process without class name */
-	private static final int RPT_C_ORDER_PROCESS_ID = 110;
 
 	@Test
 	public void testHigherRankingFactoryTakesPrecedence() throws IOException {
@@ -331,6 +329,9 @@ public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
 		}
 	}
 
+	/**
+	 * The Jasper renderer must use the report starter provided by a higher ranked IProcessFactory.
+	 */
 	@Test
 	public void testJasperRendererUsesReportStarterFromProcessFactory() throws IOException {
 		File content = Files.createTempFile("process-factory-report-content-", ".pdf").toFile();
@@ -351,6 +352,9 @@ public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
 		}
 	}
 
+	/**
+	 * The Jasper renderer must create an AD_PInstance for the Jasper process and pass its id to the report starter.
+	 */
 	@Test
 	public void testJasperRendererCreatesProcessInstanceForReportStarter() throws IOException {
 		File content = Files.createTempFile("process-instance-report-content-", ".pdf").toFile();
@@ -365,7 +369,7 @@ public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
 				return true;
 			});
 			assertTrue(instanceId.get() > 0, "Report starter must get an AD_PInstance_ID");
-			assertEquals(RPT_C_ORDER_PROCESS_ID, instanceProcessId.get(), "AD_PInstance must exist for the Jasper process");
+			assertEquals(DictionaryIDs.AD_Process.RPT_C_ORDER.id, instanceProcessId.get(), "AD_PInstance must exist for the Jasper process");
 		} finally {
 			content.delete();
 			if (instanceId.get() > 0)
@@ -373,6 +377,9 @@ public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
 		}
 	}
 
+	/**
+	 * A report starter that fails without a summary must save the ProcessRunError message on the AD_PInstance.
+	 */
 	@Test
 	public void testJasperRendererSavesFallbackErrorOnProcessInstance() {
 		AtomicInteger instanceId = new AtomicInteger();
@@ -392,6 +399,9 @@ public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
 		}
 	}
 
+	/**
+	 * A report starter that returns no content file must save the missing content error on the AD_PInstance.
+	 */
 	@Test
 	public void testJasperRendererSavesErrorWhenStarterReturnsNoContent() {
 		AtomicInteger instanceId = new AtomicInteger();
@@ -409,6 +419,9 @@ public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
 		}
 	}
 
+	/**
+	 * An exception thrown by the report starter must be saved on the AD_PInstance.
+	 */
 	@Test
 	public void testJasperRendererSavesErrorWhenStarterThrows() {
 		AtomicInteger instanceId = new AtomicInteger();
@@ -427,6 +440,9 @@ public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
 		}
 	}
 
+	/**
+	 * The report starter must run with its own class loader as context class loader, and the caller's must be restored.
+	 */
 	@Test
 	public void testJasperRendererSetsAndRestoresContextClassLoader() throws IOException {
 		File content = Files.createTempFile("class-loader-report-content-", ".pdf").toFile();
@@ -483,7 +499,7 @@ public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
 		CacheMgt.get().reset(Core.IPROCESS_FACTORY_CACHE_TABLE_NAME);
 		try {
 			MPrintFormat format = org.mockito.Mockito.mock(MPrintFormat.class);
-			org.mockito.Mockito.when(format.getJasperProcess_ID()).thenReturn(RPT_C_ORDER_PROCESS_ID);
+			org.mockito.Mockito.when(format.getJasperProcess_ID()).thenReturn(DictionaryIDs.AD_Process.RPT_C_ORDER.id);
 			ReportEngine reportEngine = org.mockito.Mockito.mock(ReportEngine.class);
 			org.mockito.Mockito.when(reportEngine.getCtx()).thenReturn(Env.getCtx());
 			org.mockito.Mockito.when(reportEngine.getPrintFormat()).thenReturn(format);
