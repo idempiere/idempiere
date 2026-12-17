@@ -509,6 +509,9 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 				linkPopup = null;
 			}
 		} else if (event.getName().equals(ON_PARENT_MOUSE_OVER_ECHO_EVENT)) {
+			if (!LayoutUtils.isReallyVisible(this)) {
+				return;
+			}
 			Object data = event.getData();
 			if (data instanceof Map<?, ?> map) {
 				Object seqObj = map.get("seq");
@@ -633,7 +636,10 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 		Clients.response(new AuScript(script.toString()));
 	}
 
-	private void closeParentContextPopup() {
+	/**
+	 * Close and detach the parent context popup if open.
+	 */
+	public void closeParentContextPopup() {
 		if (parentContextPopup != null) {
 			if (parentContextPopup.getPage() != null) {
 				parentContextPopup.detach();

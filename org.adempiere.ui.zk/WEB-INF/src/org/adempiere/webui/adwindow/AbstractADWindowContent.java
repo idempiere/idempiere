@@ -4506,6 +4506,13 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 		}
 	}
 
+	@Override
+	public void onDeselect() {
+		if (breadCrumb != null) {
+			breadCrumb.closeParentContextPopup();
+		}
+	}
+
 	/**
 	 * Is selected tab has pending changes
 	 * @return true if dirty
