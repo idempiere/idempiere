@@ -143,7 +143,7 @@ public abstract class InfoPanel extends Window implements EventListener<Event>, 
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = 8253708190979803268L;
+	private static final long serialVersionUID = -5899186262877362480L;
 
 	protected static final String ON_USER_QUERY_ATTR = "ON_USER_QUERY";
 	protected static final String INFO_QUERY_TIME_OUT_ERROR = "InfoQueryTimeOutError";
@@ -3775,5 +3775,13 @@ public abstract class InfoPanel extends Window implements EventListener<Event>, 
         	setStatusSelected ();
         	m_lastSelectedIndex = 0;
         }
+	}
+
+	/**
+	 * Get AD_InfoWindow_ID associated with this info panel
+	 * @return AD_InfoWindow_ID or 0 if not defined
+	 */
+	public int getAD_InfoWindow_ID() {
+		return infoWindow != null ? infoWindow.getAD_InfoWindow_ID() : m_infoWindowID;
 	}
 }	//	Info

@@ -355,6 +355,8 @@ table.z-vbox > tbody > tr > td > table {
 
 <c:include page="fragment/keikai.css.dsp" />
 
+<c:include page="fragment/ui-settings.css.dsp" />
+
 <c:if test="${u:isThemeHasCustomCSSFragment()}">
     <c:include page="fragment/custom.css.dsp" />
 </c:if>
