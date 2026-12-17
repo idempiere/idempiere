@@ -1686,4 +1686,11 @@ public class GridView extends Vlayout implements EventListener<Event>, IdSpace, 
 	public boolean isShowCurrentRowIndicatorColumn() {
 		return showCurrentRowIndicatorColumn;
 	}
+
+	/**
+	 * @return true if paging control should be visible
+	 */
+	public boolean isPagingControlVisible() {
+	    return paging != null && pageSize > 0 && paging.getPageCount() > 1;
+	}
 }
