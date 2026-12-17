@@ -138,6 +138,7 @@ public class UISettingsServiceTest extends AbstractTestCase {
 			sysRow.setAD_Org_ID(0);
 			sysRow.setName(syntheticKey);
 			sysRow.setValue("42");
+			sysRow.setDescription("System AD_SysConfig description");
 			sysRow.setConfigurationLevel(MSysConfig.CONFIGURATIONLEVEL_Client);
 			sysRow.saveEx(trxName);
 		} finally {
@@ -147,6 +148,7 @@ public class UISettingsServiceTest extends AbstractTestCase {
 		SysConfigResolution resSystem = service.resolve(ctx, desc, clientId, 0, trxName);
 		assertEquals("42", resSystem.getEffectiveValue());
 		assertEquals(ValueSource.SYSTEM, resSystem.getValueSource());
+		assertEquals("System AD_SysConfig description", resSystem.getDbDescription());
 		assertTrue(resSystem.isEditableAtScope());
 		assertFalse(resSystem.isHasDirectOverride());
 

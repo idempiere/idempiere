@@ -698,10 +698,23 @@ public class WUISettingsWindow extends Window {
 		}
 
 		if (canManageSysConfig) {
-			List<UISettingDescriptor> matches = UISettingRegistry.search(query);
+			int clientId = Env.getAD_Client_ID(ctx);
+			int effectiveOrgId = (clientId == 0) ? 0 : targetOrgId;
+			List<UISettingDescriptor> matches = new ArrayList<>();
+			Map<String, SysConfigResolution> preResolved = new LinkedHashMap<>();
+			for (UISettingDescriptor desc : UISettingRegistry.getAllSysConfigSettings()) {
+				SysConfigResolution res = sysConfigService.resolve(ctx, desc, clientId, effectiveOrgId, null);
+				if (containsIgnoreCase(desc.getKey(), needle)
+						|| containsIgnoreCase(getDescriptorLabel(desc), needle)
+						|| containsIgnoreCase(getDescriptorDescription(desc, res), needle)
+						|| containsIgnoreCase(getText(ctx, desc.getGroupKey(), desc.getGroupName()), needle)) {
+					matches.add(desc);
+					preResolved.put(desc.getKey(), res);
+				}
+			}
 			if (!matches.isEmpty()) {
 				appendScopeSelectorBar();
-				renderSysConfigList(matches);
+				renderSysConfigList(matches, preResolved);
 				totalMatches += matches.size();
 			}
 		}
@@ -1383,6 +1396,11 @@ public class WUISettingsWindow extends Window {
 	}
 
 	private void renderSysConfigList(List<UISettingDescriptor> descriptors) {
+		renderSysConfigList(descriptors, null);
+	}
+
+	private void renderSysConfigList(List<UISettingDescriptor> descriptors,
+			Map<String, SysConfigResolution> preResolved) {
 		Map<String, List<UISettingDescriptor>> grouped = new LinkedHashMap<>();
 		for (UISettingDescriptor desc : descriptors) {
 			grouped.computeIfAbsent(desc.getGroupName(), k -> new ArrayList<>()).add(desc);
@@ -1396,7 +1414,10 @@ public class WUISettingsWindow extends Window {
 			String groupTitle = getText(ctx, first.getGroupKey(), entry.getKey());
 			Div card = createCard(groupTitle);
 			for (UISettingDescriptor desc : entry.getValue()) {
-				SysConfigResolution res = sysConfigService.resolve(ctx, desc, clientId, effectiveOrgId, null);
+				SysConfigResolution res = preResolved != null ? preResolved.get(desc.getKey()) : null;
+				if (res == null) {
+					res = sysConfigService.resolve(ctx, desc, clientId, effectiveOrgId, null);
+				}
 				card.appendChild(createSysConfigRow(desc, res, clientId, effectiveOrgId));
 			}
 			contentBody.appendChild(card);
@@ -2055,10 +2076,10 @@ public class WUISettingsWindow extends Window {
 	}
 
 	private String getDescriptorDescription(UISettingDescriptor desc, SysConfigResolution res) {
+		if (res != null && !Util.isEmpty(res.getDbDescription(), true))
+			return res.getDbDescription();
 		String base = getText(ctx, desc.getDescriptionKey(), desc.getDefaultDescription());
-		if (!Util.isEmpty(base, true))
-			return base;
-		return res.getDbDescription() != null ? res.getDbDescription() : "";
+		return base != null ? base : "";
 	}
 
 	private static String formatSourceLabel(Properties ctx, ValueSource source) {

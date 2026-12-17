@@ -321,15 +321,23 @@ public class SysConfigSettingService {
 			canReset = editable && hasDirectOverride;
 		}
 
-		String dbDesc = null;
-		if (directRow != null && !Util.isEmpty(directRow.getDescription(), true)) {
-			dbDesc = directRow.getDescription();
-		} else if (sysRow != null && !Util.isEmpty(sysRow.getDescription(), true)) {
-			dbDesc = sysRow.getDescription();
+		String dbDesc = getTranslatedDescription(directRow);
+		if (dbDesc == null && targetClientId > 0) {
+			dbDesc = getTranslatedDescription(clientRow);
+		}
+		if (dbDesc == null) {
+			dbDesc = getTranslatedDescription(sysRow);
 		}
 
 		return new SysConfigResolution(desc, effectiveValue != null ? effectiveValue : "", source,
 				configLevel, editable, hasDirectOverride, canReset, dbDesc);
+	}
+
+	private static String getTranslatedDescription(MSysConfig row) {
+		if (row == null)
+			return null;
+		String desc = row.get_Translation(MSysConfig.COLUMNNAME_Description);
+		return Util.isEmpty(desc, true) ? null : desc;
 	}
 
 	/**
