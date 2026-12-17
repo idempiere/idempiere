@@ -36,6 +36,8 @@ import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.LayoutUtils;
 import org.adempiere.webui.adwindow.ADWindow;
 import org.adempiere.webui.adwindow.ADWindowContent;
+import org.adempiere.webui.adwindow.IADTabbox;
+import org.adempiere.webui.adwindow.IADTabpanel;
 import org.adempiere.webui.apps.AEnv;
 import org.adempiere.webui.apps.AbstractProcessDialog;
 import org.adempiere.webui.component.Button;
@@ -1822,16 +1824,23 @@ public class WUISettingsWindow extends Window {
 
 		MWindow targetWindow = MWindow.get(ctx, targetWindowId);
 		MTab[] tabs = targetWindow != null ? targetWindow.getTabs(false, null) : null;
+		MRole role = MRole.getDefault(ctx, false);
+		boolean allowAdvanced = role != null && role.isAccessAdvanced();
+		MTab headerTab = null;
 		boolean isHeaderTab = false;
-		int detailTabIndex = -1;
+		String detailTabUU = null;
 		if (tabs != null) {
-			for (int i = 0; i < tabs.length; i++) {
-				MTable tabTable = MTable.get(ctx, tabs[i].getAD_Table_ID());
+			for (MTab tab : tabs) {
+				if (!tab.isActive() || (tab.isAdvancedTab() && !allowAdvanced))
+					continue;
+				if (headerTab == null)
+					headerTab = tab;
+				MTable tabTable = MTable.get(ctx, tab.getAD_Table_ID());
 				if (tabTable != null && tableName.equalsIgnoreCase(tabTable.getTableName())) {
-					if (i == 0) {
+					if (tab == headerTab) {
 						isHeaderTab = true;
-					} else if (detailTabIndex < 0) {
-						detailTabIndex = i;
+					} else if (detailTabUU == null) {
+						detailTabUU = tab.getAD_Tab_UU();
 					}
 					break;
 				}
@@ -1869,25 +1878,35 @@ public class WUISettingsWindow extends Window {
 					setTabFieldValue(gridTab, columnName, Integer.valueOf(targetId));
 				}
 			});
-		} else if (detailTabIndex > 0) {
+		} else if (!Util.isEmpty(detailTabUU, true)) {
 			MQuery q = null;
-			MTable headerTable = MTable.get(ctx, tabs[0].getAD_Table_ID());
+			MTable headerTable = headerTab != null ? MTable.get(ctx, headerTab.getAD_Table_ID()) : null;
 			if (headerTable != null && MRole.Table_Name.equalsIgnoreCase(headerTable.getTableName())) {
 				q = new MQuery(MRole.Table_Name);
 				q.addRestriction(MRole.COLUMNNAME_AD_Role_ID, MQuery.EQUAL, Env.getAD_Role_ID(ctx));
 				q.setRecordCount(1);
 			}
-			final int targetDetailIdx = detailTabIndex;
+			final String targetDetailTabUU = detailTabUU;
 			SessionManager.getAppDesktop().openWindow(targetWindowId, q, result -> {
 				if (result == null)
 					return;
 				ADWindowContent content = result.getADWindowContent();
 				if (content == null)
 					return;
-				if (content.getADTab().getTabCount() > targetDetailIdx) {
-					content.getADTab().updateSelectedIndex(0, targetDetailIdx);
+				IADTabbox adTab = content.getADTab();
+				int targetDetailIdx = -1;
+				for (int i = 0; i < adTab.getTabCount(); i++) {
+					IADTabpanel panel = adTab.getADTabpanel(i);
+					GridTab gt = panel != null ? panel.getGridTab() : null;
+					if (gt != null && targetDetailTabUU.equals(gt.getAD_Tab_UU())) {
+						targetDetailIdx = i;
+						break;
+					}
+				}
+				if (targetDetailIdx > 0) {
+					adTab.updateSelectedIndex(0, targetDetailIdx);
 					GridTab detailTab = content.getActiveGridTab();
-					if (detailTab != null && tableName.equalsIgnoreCase(detailTab.getTableName())) {
+					if (detailTab != null && targetDetailTabUU.equals(detailTab.getAD_Tab_UU())) {
 						if (!detailTab.isNew()) {
 							content.onNew();
 						}
