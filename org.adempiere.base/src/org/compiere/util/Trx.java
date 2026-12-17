@@ -643,8 +643,18 @@ public class Trx
 		{
 			if (!savedListeners.contains(listener))
 			{
-				listener.afterRollback(this, true);
-				listeners.remove(listener);
+				try
+				{
+					listener.afterRollback(this, true);
+				}
+				catch (RuntimeException e)
+				{
+					log.log(Level.SEVERE, "Could not discard transaction listener after savepoint rollback", e);
+				}
+				finally
+				{
+					listeners.remove(listener);
+				}
 			}
 		}
 	}
