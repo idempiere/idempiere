@@ -21,6 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.io.IOException;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -29,6 +31,7 @@ import java.util.Hashtable;
 import java.util.List;
 import java.util.Properties;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.adempiere.base.Core;
 import org.adempiere.base.IProcessFactory;
@@ -59,9 +62,18 @@ import org.idempiere.print.ReportContentType;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.TestActivator;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.osgi.framework.Constants;
 import org.osgi.framework.ServiceRegistration;
 
+/**
+ * Tests register OSGi services with a high ranking and reset the process factory cache,
+ * so they must not run in parallel with each other or with other test classes.
+ */
+@Isolated
+@Execution(ExecutionMode.SAME_THREAD)
 public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
 
 	/** Rpt C_Order, an AD_Process without class name */
@@ -411,6 +423,33 @@ public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
 			assertEquals("Starter failed", new MPInstance(Env.getCtx(), instanceId.get(), null).getErrorMsg(),
 					"Starter exception must be saved on AD_PInstance");
 		} finally {
+			deleteInstance(instanceId.get());
+		}
+	}
+
+	@Test
+	public void testJasperRendererSetsAndRestoresContextClassLoader() throws IOException {
+		File content = Files.createTempFile("class-loader-report-content-", ".pdf").toFile();
+		AtomicInteger instanceId = new AtomicInteger();
+		AtomicReference<ClassLoader> starterLoader = new AtomicReference<>();
+		URLClassLoader callerLoader = new URLClassLoader(new URL[0], getClass().getClassLoader());
+		ClassLoader original = Thread.currentThread().getContextClassLoader();
+		Thread.currentThread().setContextClassLoader(callerLoader);
+		try {
+			renderWithProcessFactoryStarter((ctx, pi, trx) -> {
+				instanceId.set(pi.getAD_PInstance_ID());
+				starterLoader.set(Thread.currentThread().getContextClassLoader());
+				pi.setPDFReport(content);
+				return true;
+			});
+			assertSame(getClass().getClassLoader(), starterLoader.get(),
+					"Report starter must run with its own class loader as context class loader");
+			assertSame(callerLoader, Thread.currentThread().getContextClassLoader(),
+					"Caller's context class loader must be restored");
+		} finally {
+			Thread.currentThread().setContextClassLoader(original);
+			callerLoader.close();
+			content.delete();
 			deleteInstance(instanceId.get());
 		}
 	}

@@ -109,7 +109,7 @@ public class JasperReportContentRendererFactory implements IReportContentRendere
 				pi.setExport(true);
 				pi.setExportFileExtension(fileExtension);
 				Trx trx = pi.getTransactionName() != null ? Trx.get(pi.getTransactionName(), false) : null;
-				if (!getReportStarter().startProcess(request.reportEngine().getCtx(), pi, trx) || pi.isError())
+				if (!startReport(pi, trx) || pi.isError())
 					throwProcessError(pi);
 				rowCount = pi.getRowCount();
 				File file = pi.getPDFReport() != null ? pi.getPDFReport() : pi.getExportFile();
@@ -156,6 +156,24 @@ public class JasperReportContentRendererFactory implements IReportContentRendere
 		}
 
 		/**
+		 * Start the Jasper report with the starter's class loader as context class loader,
+		 * as ProcessUtil.startJavaProcess does, and restore the caller's class loader afterwards.
+		 * @param pi process info
+		 * @param trx transaction, may be null
+		 * @return true if the report was started successfully
+		 */
+		private boolean startReport(ProcessInfo pi, Trx trx) {
+			ProcessCall starter = getReportStarter();
+			ClassLoader cl = Thread.currentThread().getContextClassLoader();
+			try {
+				Thread.currentThread().setContextClassLoader(starter.getClass().getClassLoader());
+				return starter.startProcess(request.reportEngine().getCtx(), pi, trx);
+			} finally {
+				Thread.currentThread().setContextClassLoader(cl);
+			}
+		}
+
+		/**
 		 * Create the AD_PInstance record for the Jasper process, as ServerProcessCtl does
 		 * for a Jasper process. Report starters provided by plug-ins read the report
 		 * definition through it.
@@ -166,10 +184,17 @@ public class JasperReportContentRendererFactory implements IReportContentRendere
 		private MPInstance createInstance(MPrintFormat format, ProcessInfo pi) {
 			MPInstance instance = new MPInstance(request.reportEngine().getCtx(), pi.getAD_Process_ID(),
 					pi.getTable_ID(), pi.getRecord_ID(), pi.getRecord_UU());
-			instance.updatePrintFormatAndLanguageIfEmpty(format);
-			ReportEngine.setDefaultReportTypeToPInstance(request.reportEngine().getCtx(), instance,
-					instance.getAD_PrintFormat_ID());
-			instance.saveEx();
+			try {
+				instance.updatePrintFormatAndLanguageIfEmpty(format);
+				ReportEngine.setDefaultReportTypeToPInstance(request.reportEngine().getCtx(), instance,
+						instance.getAD_PrintFormat_ID());
+				instance.saveEx();
+			} catch (RuntimeException e) {
+				// updatePrintFormatAndLanguageIfEmpty may already have saved the instance
+				if (instance.getAD_PInstance_ID() > 0)
+					saveInstanceError(instance, pi, e);
+				throw e;
+			}
 			pi.setAD_PInstance_ID(instance.getAD_PInstance_ID());
 			return instance;
 		}
