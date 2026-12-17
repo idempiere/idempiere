@@ -981,7 +981,8 @@ public class MInvoiceLine extends X_C_InvoiceLine
 				{
 					MOrderLine orderLine = new MOrderLine(getCtx(), getC_OrderLine_ID(), get_TrxName());
 					historicalOrderTax = orderLine.get_ID() > 0 && orderLine.isProcessed()
-							&& orderLine.getParent().isSOTrx() == getParent().isSOTrx();
+							&& orderLine.getParent().isSOTrx() == getParent().isSOTrx()
+							&& orderLine.getC_Tax_ID() == getC_Tax_ID();
 				}
 				if (!historicalOrderTax)
 				{

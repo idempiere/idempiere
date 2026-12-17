@@ -139,6 +139,62 @@ public class MTaxTest extends AbstractTestCase {
 	}
 
 	@Test
+	public void testHistoricalInvoiceTaxRequiresExactOrderTax() {
+		MTax salesTax = null;
+		MTax purchaseTax = null;
+		try {
+			salesTax = createTaxForSOPOTypeTest("testHistoricalInvoiceTaxSales", MTax.SOPOTYPE_SalesTax);
+			purchaseTax = createTaxForSOPOTypeTest("testHistoricalInvoiceTaxPurchase", MTax.SOPOTYPE_PurchaseTax);
+			CacheMgt.get().reset();
+
+			MOrder salesOrder = createOrderForHistoricalTaxTest(true);
+			MOrderLine salesOrderLine = new MOrderLine(salesOrder);
+			salesOrderLine.setLine(10);
+			salesOrderLine.setC_Charge_ID(DictionaryIDs.C_Charge.FREIGHT.id);
+			salesOrderLine.setQty(Env.ONE);
+			salesOrderLine.setPriceEntered(Env.ONE);
+			salesOrderLine.setC_Tax_ID(salesTax.get_ID());
+			assertTrue(salesOrderLine.save(), "Sales order line should accept sales tax");
+			ProcessInfo salesOrderInfo = MWorkflow.runDocumentActionWorkflow(salesOrder, DocAction.ACTION_Complete);
+			assertFalse(salesOrderInfo.isError(), salesOrderInfo.getSummary());
+			salesOrderLine.load(getTrxName());
+
+			MInvoice salesInvoice = createInvoiceForHistoricalTaxTest(true);
+			MInvoiceLine salesInvoiceLine = createLinkedInvoiceLine(salesInvoice, salesOrderLine);
+			salesInvoiceLine.setC_Tax_ID(salesTax.get_ID());
+			assertTrue(salesInvoiceLine.save(), "Sales invoice should allow the exact processed order tax");
+			salesInvoiceLine.setC_Tax_ID(purchaseTax.get_ID());
+			assertFalse(salesInvoiceLine.save(), "Sales invoice should reject an unrelated purchase tax");
+
+			MOrder purchaseOrder = createOrderForHistoricalTaxTest(false);
+			MOrderLine purchaseOrderLine = new MOrderLine(purchaseOrder);
+			purchaseOrderLine.setLine(10);
+			purchaseOrderLine.setC_Charge_ID(DictionaryIDs.C_Charge.FREIGHT.id);
+			purchaseOrderLine.setQty(Env.ONE);
+			purchaseOrderLine.setPriceEntered(Env.ONE);
+			purchaseOrderLine.setC_Tax_ID(purchaseTax.get_ID());
+			assertTrue(purchaseOrderLine.save(), "Purchase order line should accept purchase tax");
+			ProcessInfo purchaseOrderInfo = MWorkflow.runDocumentActionWorkflow(purchaseOrder, DocAction.ACTION_Complete);
+			assertFalse(purchaseOrderInfo.isError(), purchaseOrderInfo.getSummary());
+			purchaseOrderLine.load(getTrxName());
+
+			MInvoice purchaseInvoice = createInvoiceForHistoricalTaxTest(false);
+			MInvoiceLine purchaseInvoiceLine = createLinkedInvoiceLine(purchaseInvoice, purchaseOrderLine);
+			purchaseInvoiceLine.setC_Tax_ID(purchaseTax.get_ID());
+			assertTrue(purchaseInvoiceLine.save(), "Purchase invoice should allow the exact processed order tax");
+			purchaseInvoiceLine.setC_Tax_ID(salesTax.get_ID());
+			assertFalse(purchaseInvoiceLine.save(), "Purchase invoice should reject an unrelated sales tax");
+		} finally {
+			rollback();
+			if (salesTax != null)
+				salesTax.deleteEx(true);
+			if (purchaseTax != null)
+				purchaseTax.deleteEx(true);
+			CacheMgt.get().reset();
+		}
+	}
+
+	@Test
 	public void testHistoricalTaxOnOrderFulfillmentAndInvoiceReversal() {
 		MTax orderTax = null;
 		MTax invoiceTax = null;
@@ -278,6 +334,47 @@ public class MTaxTest extends AbstractTestCase {
 				salesTax.deleteEx(true);
 			CacheMgt.get().reset();
 		}
+	}
+
+	private MOrder createOrderForHistoricalTaxTest(boolean isSOTrx) {
+		MBPartner bpartner = MBPartner.get(Env.getCtx(), isSOTrx
+				? DictionaryIDs.C_BPartner.JOE_BLOCK.id
+				: DictionaryIDs.C_BPartner.PATIO.id);
+		MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+		order.setBPartner(bpartner);
+		order.setIsSOTrx(isSOTrx);
+		order.setC_DocTypeTarget_ID();
+		order.setDateOrdered(getLoginDate());
+		order.setDatePromised(getLoginDate());
+		order.saveEx();
+		return order;
+	}
+
+	private MInvoice createInvoiceForHistoricalTaxTest(boolean isSOTrx) {
+		MBPartner bpartner = MBPartner.get(Env.getCtx(), isSOTrx
+				? DictionaryIDs.C_BPartner.JOE_BLOCK.id
+				: DictionaryIDs.C_BPartner.PATIO.id);
+		MInvoice invoice = new MInvoice(Env.getCtx(), 0, getTrxName());
+		invoice.setBPartner(bpartner);
+		invoice.setIsSOTrx(isSOTrx);
+		invoice.setC_DocTypeTarget_ID();
+		invoice.setDateInvoiced(getLoginDate());
+		invoice.setDateAcct(getLoginDate());
+		invoice.saveEx();
+		return invoice;
+	}
+
+	private MInvoiceLine createLinkedInvoiceLine(MInvoice invoice, MOrderLine orderLine) {
+		MInvoiceLine line = new MInvoiceLine(invoice);
+		line.setC_OrderLine_ID(orderLine.getC_OrderLine_ID());
+		line.setLine(orderLine.getLine());
+		line.setC_Charge_ID(orderLine.getC_Charge_ID());
+		line.setQty(Env.ONE);
+		line.setQtyEntered(Env.ONE);
+		line.setQtyInvoiced(Env.ONE);
+		line.setPriceEntered(orderLine.getPriceEntered());
+		line.setPriceActual(orderLine.getPriceActual());
+		return line;
 	}
 
 	private MTax createTaxForSOPOTypeTest(String name, String soPoType) {
