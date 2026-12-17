@@ -51,7 +51,7 @@ public abstract class ADForm extends Window implements EventListener<Event>, IHe
     /**
 	 * 
 	 */
-	private static final long serialVersionUID = -836186022208822051L;
+	private static final long serialVersionUID = 3066628006501311601L;
 
 	/** The class' logging enabler */
     protected static final CLogger logger;

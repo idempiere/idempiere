@@ -143,7 +143,7 @@ public abstract class InfoPanel extends Window implements EventListener<Event>, 
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = 8253708190979803268L;
+	private static final long serialVersionUID = -5899186262877362480L;
 
 	protected static final String ON_USER_QUERY_ATTR = "ON_USER_QUERY";
 	protected static final String INFO_QUERY_TIME_OUT_ERROR = "InfoQueryTimeOutError";
