@@ -21,6 +21,7 @@
  **********************************************************************/
 package org.adempiere.webui.settings;
 
+import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -277,7 +278,7 @@ public class WUISettingsWindow extends Window {
 					if (Util.isEmpty(title, true))
 						title = infoWin != null ? infoWin.getName() : infoPanel.getTitle();
 					if (Util.isEmpty(title, true))
-						title = "Info Window #" + infoWindowId;
+						title = getText(Env.getCtx(), "UISettings_FallbackInfoWindowTitle", "Info Window #{0}", String.valueOf(infoWindowId));
 					return new ActiveWindowContext(ActiveTargetType.INFO_WINDOW, infoWindowId, title, 0, null, false);
 				}
 				return null;
@@ -292,7 +293,9 @@ public class WUISettingsWindow extends Window {
 					if (Util.isEmpty(title, true))
 						title = procDialog.getName();
 					if (Util.isEmpty(title, true))
-						title = (isReport ? "Report #" : "Process #") + processId;
+						title = isReport
+								? getText(Env.getCtx(), "UISettings_FallbackReportTitle", "Report #{0}", String.valueOf(processId))
+								: getText(Env.getCtx(), "UISettings_FallbackProcessTitle", "Process #{0}", String.valueOf(processId));
 					return new ActiveWindowContext(ActiveTargetType.PROCESS, processId, title, 0, null, isReport);
 				}
 				return null;
@@ -307,7 +310,7 @@ public class WUISettingsWindow extends Window {
 						title = mForm != null ? mForm.get_Translation(MForm.COLUMNNAME_Name) : null;
 					}
 					if (Util.isEmpty(title, true))
-						title = "Form #" + formId;
+						title = getText(Env.getCtx(), "UISettings_FallbackFormTitle", "Form #{0}", String.valueOf(formId));
 					return new ActiveWindowContext(ActiveTargetType.FORM, formId, title, 0, null, false);
 				}
 				return null;
@@ -1679,17 +1682,19 @@ public class WUISettingsWindow extends Window {
 			String badgeText;
 			switch (activeWindowContext.getTargetType()) {
 			case INFO_WINDOW:
-				badgeText = "ACTIVE INFO WINDOW";
+				badgeText = getText(ctx, "UISettings_ActiveInfoWindow", "ACTIVE INFO WINDOW");
 				break;
 			case PROCESS:
-				badgeText = activeWindowContext.isReport() ? "ACTIVE REPORT" : "ACTIVE PROCESS";
+				badgeText = activeWindowContext.isReport()
+						? getText(ctx, "UISettings_ActiveReport", "ACTIVE REPORT")
+						: getText(ctx, "UISettings_ActiveProcess", "ACTIVE PROCESS");
 				break;
 			case FORM:
-				badgeText = "ACTIVE FORM";
+				badgeText = getText(ctx, "UISettings_ActiveForm", "ACTIVE FORM");
 				break;
 			case WINDOW:
 			default:
-				badgeText = "ACTIVE WINDOW";
+				badgeText = getText(ctx, "UISettings_ActiveWindow", "ACTIVE WINDOW");
 				break;
 			}
 			Label badge = new Label(badgeText);
@@ -1713,7 +1718,7 @@ public class WUISettingsWindow extends Window {
 			case WINDOW: {
 				int userDefWinId = Env.getZoomWindowID(MUserDefWin.Table_ID, 0);
 				if (customizationService.canAccessWindow(ctx, userDefWinId, MUserDefWin.Table_ID)) {
-					Button custWinBtn = new Button("Customize Window");
+					Button custWinBtn = new Button(getText(ctx, "UISettings_CustomizeWindow", "Customize Window"));
 					custWinBtn.setSclass("ui-settings-btn-primary");
 					custWinBtn.addEventListener(Events.ON_CLICK, evt ->
 							openOrCreateCustomizationRecord(userDefWinId, MUserDefWin.Table_Name,
@@ -1723,7 +1728,7 @@ public class WUISettingsWindow extends Window {
 
 				int toolbarRestrictWinId = Env.getZoomWindowID(MToolBarButtonRestrict.Table_ID, 0);
 				if (customizationService.canAccessWindow(ctx, toolbarRestrictWinId, MToolBarButtonRestrict.Table_ID)) {
-					Button restrictBtn = new Button("Toolbar Restrictions");
+					Button restrictBtn = new Button(getText(ctx, "UISettings_ToolbarRestrictions", "Toolbar Restrictions"));
 					restrictBtn.setSclass("ui-settings-btn-secondary");
 					restrictBtn.addEventListener(Events.ON_CLICK, evt ->
 							openOrCreateCustomizationRecord(toolbarRestrictWinId, MToolBarButtonRestrict.Table_Name,
@@ -1731,7 +1736,7 @@ public class WUISettingsWindow extends Window {
 					ctxActions.appendChild(restrictBtn);
 				}
 
-				Button myCustBtn = new Button("My Grid Layouts");
+				Button myCustBtn = new Button(getText(ctx, "UISettings_MyGridLayouts", "My Grid Layouts"));
 				myCustBtn.setSclass("ui-settings-btn-secondary");
 				myCustBtn.addEventListener(Events.ON_CLICK, evt -> selectCategory(UISettingCategory.ID_MY_CUSTOMIZATIONS));
 				ctxActions.appendChild(myCustBtn);
@@ -1740,7 +1745,7 @@ public class WUISettingsWindow extends Window {
 			case INFO_WINDOW: {
 				int userDefInfoWinId = Env.getZoomWindowID(MUserDefInfo.Table_ID, 0);
 				if (customizationService.canAccessWindow(ctx, userDefInfoWinId, MUserDefInfo.Table_ID)) {
-					Button custInfoBtn = new Button("Customize Info Window");
+					Button custInfoBtn = new Button(getText(ctx, "UISettings_CustomizeInfoWindow", "Customize Info Window"));
 					custInfoBtn.setSclass("ui-settings-btn-primary");
 					custInfoBtn.addEventListener(Events.ON_CLICK, evt ->
 							openOrCreateCustomizationRecord(userDefInfoWinId, MUserDefInfo.Table_Name,
@@ -1748,7 +1753,7 @@ public class WUISettingsWindow extends Window {
 					ctxActions.appendChild(custInfoBtn);
 				}
 
-				Button myCustBtn = new Button("My Grid Layouts");
+				Button myCustBtn = new Button(getText(ctx, "UISettings_MyGridLayouts", "My Grid Layouts"));
 				myCustBtn.setSclass("ui-settings-btn-secondary");
 				myCustBtn.addEventListener(Events.ON_CLICK, evt -> selectCategory(UISettingCategory.ID_MY_CUSTOMIZATIONS));
 				ctxActions.appendChild(myCustBtn);
@@ -1757,7 +1762,9 @@ public class WUISettingsWindow extends Window {
 			case PROCESS: {
 				int userDefProcWinId = Env.getZoomWindowID(MUserDefProc.Table_ID, 0);
 				if (customizationService.canAccessWindow(ctx, userDefProcWinId, MUserDefProc.Table_ID)) {
-					Button custProcBtn = new Button(activeWindowContext.isReport() ? "Customize Report" : "Customize Process");
+					Button custProcBtn = new Button(activeWindowContext.isReport()
+							? getText(ctx, "UISettings_CustomizeReport", "Customize Report")
+							: getText(ctx, "UISettings_CustomizeProcess", "Customize Process"));
 					custProcBtn.setSclass("ui-settings-btn-primary");
 					custProcBtn.addEventListener(Events.ON_CLICK, evt ->
 							openOrCreateCustomizationRecord(userDefProcWinId, MUserDefProc.Table_Name,
@@ -1767,7 +1774,7 @@ public class WUISettingsWindow extends Window {
 
 				int toolbarRestrictWinId = Env.getZoomWindowID(MToolBarButtonRestrict.Table_ID, 0);
 				if (customizationService.canAccessWindow(ctx, toolbarRestrictWinId, MToolBarButtonRestrict.Table_ID)) {
-					Button restrictBtn = new Button("Toolbar Restrictions");
+					Button restrictBtn = new Button(getText(ctx, "UISettings_ToolbarRestrictions", "Toolbar Restrictions"));
 					restrictBtn.setSclass("ui-settings-btn-secondary");
 					restrictBtn.addEventListener(Events.ON_CLICK, evt ->
 							openOrCreateCustomizationRecord(toolbarRestrictWinId, MToolBarButtonRestrict.Table_Name,
@@ -1779,7 +1786,7 @@ public class WUISettingsWindow extends Window {
 			case FORM: {
 				int userDefFormWinId = Env.getZoomWindowID(MUserDefForm.Table_ID, 0);
 				if (customizationService.canAccessWindow(ctx, userDefFormWinId, MUserDefForm.Table_ID)) {
-					Button custFormBtn = new Button("Customize Form");
+					Button custFormBtn = new Button(getText(ctx, "UISettings_CustomizeForm", "Customize Form"));
 					custFormBtn.setSclass("ui-settings-btn-primary");
 					custFormBtn.addEventListener(Events.ON_CLICK, evt ->
 							openOrCreateCustomizationRecord(userDefFormWinId, MUserDefForm.Table_Name,
@@ -2093,5 +2100,23 @@ public class WUISettingsWindow extends Window {
 		if (!Util.isEmpty(trl, true) && !trl.equals(key))
 			return Util.cleanAmp(trl);
 		return fallback;
+	}
+
+	/**
+	 * Resolve a parameterized {@code AD_Message} key with {@link MessageFormat} arguments,
+	 * falling back to formatting {@code fallbackPattern} when the message key is not defined.
+	 * @param ctx context
+	 * @param key {@code AD_Message.Value}
+	 * @param fallbackPattern fallback {@link MessageFormat} pattern
+	 * @param args format arguments
+	 * @return formatted localized text
+	 */
+	public static String getText(Properties ctx, String key, String fallbackPattern, Object... args) {
+		if (!Util.isEmpty(key, true)) {
+			String msg = Msg.getMsg(ctx, key, args);
+			if (!Util.isEmpty(msg, true) && !msg.equals(key))
+				return Util.cleanAmp(msg);
+		}
+		return fallbackPattern != null ? MessageFormat.format(fallbackPattern, args) : "";
 	}
 }
