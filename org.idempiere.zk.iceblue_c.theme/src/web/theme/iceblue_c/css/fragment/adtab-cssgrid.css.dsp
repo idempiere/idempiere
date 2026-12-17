@@ -120,6 +120,10 @@
 	display: none;
 }
 
+.adtab-field.label-none.adtab-field-offset-label {
+	padding-inline-start: calc(var(--adtab-label-width, 150px) + 0.5rem);
+}
+
 .adtab-field-editor {
 	min-inline-size: 0;
 	inline-size: 100%;
@@ -422,6 +426,9 @@
 		font-weight: 400;
 		font-size: smaller !important;
 	}
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-field.adtab-field-offset-label {
+		padding-inline-start: 0;
+	}
 }
 
 @container adtab-cssgrid-section (inline-size < 420px) {
@@ -448,6 +455,9 @@
 	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-field.label-left .adtab-field-label {
 		text-align: start;
 		padding-inline-end: 0;
+	}
+	.adwindow-form-cssgrid:not(.adtab-custom-breakpoints) .adtab-field.adtab-field-offset-label {
+		padding-inline-start: 0;
 	}
 }
 

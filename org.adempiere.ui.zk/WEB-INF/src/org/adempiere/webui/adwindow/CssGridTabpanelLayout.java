@@ -568,6 +568,23 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 		return Math.max(1, Math.min(total, numCols));
 	}
 
+	private int computeAutoFlowSpan(GridField field, int rawSpan, String containerLabelPlacement, int numCols) {
+		// In auto-flow JSON containers (no XPosition), non-heading fields without a separate label
+		// (e.g. YesNo checkboxes, Buttons) still need the same slot width as labeled siblings when
+		// the container uses labelPlacement="left" so subsequent fields stay column-aligned.
+		int total = (!field.isHeading() && LayoutConfig.LABEL_LEFT.equals(containerLabelPlacement))
+				? rawSpan + 1
+				: rawSpan;
+		return Math.max(1, Math.min(total, numCols));
+	}
+
+	private String autoFlowExtraSclass(GridField field, boolean paintLabel, String containerLabelPlacement) {
+		if (!paintLabel && !field.isHeading() && LayoutConfig.LABEL_LEFT.equals(containerLabelPlacement)) {
+			return "adtab-field-offset-label";
+		}
+		return null;
+	}
+
 	// =========================================================================
 	// Structured JSON LayoutConfig Mode
 	// =========================================================================
@@ -622,9 +639,9 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 					boolean paintLabel = shouldPaintLabel(field);
 					String placement = resolveFieldLabelPlacement(field, null, ph.labelPlacement, paintLabel);
 					int rawSpan = field.getColumnSpan() > 0 ? field.getColumnSpan() : 2;
-					int span = Math.min(computeRelationalSpan(rawSpan, paintLabel, placement, ph.columns), ph.columns);
+					int span = computeAutoFlowSpan(field, rawSpan, ph.labelPlacement, ph.columns);
 					Div fw = buildFieldItem(context, field, placement, null, span, null, field.getRowSpan(),
-							ph.columns, null, update, ph.sectionTracker, null);
+							ph.columns, autoFlowExtraSclass(field, paintLabel, ph.labelPlacement), update, ph.sectionTracker, null);
 					if (fw != null) {
 						ph.grid.appendChild(fw);
 					}
@@ -643,9 +660,9 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 					boolean paintLabel = shouldPaintLabel(field);
 					String placement = resolveFieldLabelPlacement(field, null, defaultLabelPlacement, paintLabel);
 					int rawSpan = field.getColumnSpan() > 0 ? field.getColumnSpan() : 2;
-					int span = Math.min(computeRelationalSpan(rawSpan, paintLabel, placement, rootCols), rootCols);
+					int span = computeAutoFlowSpan(field, rawSpan, defaultLabelPlacement, rootCols);
 					Div fw = buildFieldItem(context, field, placement, null, span, null, field.getRowSpan(),
-							rootCols, null, update, fallbackTracker, null);
+							rootCols, autoFlowExtraSclass(field, paintLabel, defaultLabelPlacement), update, fallbackTracker, null);
 					if (fw != null) {
 						fallbackGrid.appendChild(fw);
 					}
@@ -820,11 +837,12 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 					if (!placedColumns.add(field.getColumnName().toLowerCase(Locale.ROOT)))
 						continue;
 					boolean paintLabel = shouldPaintLabel(field);
+					String containerLP = !Util.isEmpty(node.getLabelPlacement()) ? node.getLabelPlacement() : effectiveLabelPlacement;
 					String placement = resolveFieldLabelPlacement(field, node.getLabelPlacement(), effectiveLabelPlacement, paintLabel);
 					int rawSpan = field.getColumnSpan() > 0 ? field.getColumnSpan() : 2;
-					int span = Math.min(computeRelationalSpan(rawSpan, paintLabel, placement, parentCols), parentCols);
+					int span = computeAutoFlowSpan(field, rawSpan, containerLP, parentCols);
 					Div fw = buildFieldItem(context, field, placement, null, span, null, field.getRowSpan(),
-							parentCols, null, update, parentSection, null);
+							parentCols, autoFlowExtraSclass(field, paintLabel, containerLP), update, parentSection, null);
 					if (fw != null) {
 						if (!Util.isEmpty(node.getLabelWidth()) && LayoutValidator.isSafeSingleCssLength(node.getLabelWidth())) {
 							appendInlineStyle(fw, "--adtab-label-width: " + node.getLabelWidth().trim() + ";");
@@ -1473,15 +1491,18 @@ public class CssGridTabpanelLayout implements IADTabpanelLayout {
 				css.append(prefix).append(" .adtab-field.adtab-has-label:where(:not(.label-none)) { display: flex; flex-direction: column; align-items: stretch; gap: 0.2rem; }\n");
 				css.append(prefix).append(" .adtab-field.adtab-has-label:where(:not(.label-none)) .adtab-field-label { display: block; text-align: start; padding-inline-end: 0; }\n");
 				css.append(prefix).append(" .adtab-field.adtab-has-label:where(:not(.label-none)) .adtab-field-label span.z-label { font-weight: 400; font-size: smaller !important; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-field-offset-label { padding-inline-start: 0; }\n");
 			} else if (LayoutConfig.LABEL_NONE.equals(lp)) {
 				css.append(prefix).append(" .adtab-field.adtab-has-label { display: flex; flex-direction: row; align-items: center; gap: 0; }\n");
 				css.append(prefix).append(" .adtab-field.adtab-has-label.adtab-field-multiline { align-items: start; }\n");
 				css.append(prefix).append(" .adtab-field.adtab-has-label .adtab-field-label { display: none; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-field-offset-label { padding-inline-start: 0; }\n");
 			} else if (LayoutConfig.LABEL_LEFT.equals(lp)) {
 				css.append(prefix).append(" .adtab-field.adtab-has-label:where(:not(.label-none)) { display: grid; grid-template-columns: var(--adtab-label-width, 150px) minmax(0, 1fr); gap: 0.25rem 0.5rem; align-items: center; }\n");
 				css.append(prefix).append(" .adtab-field.adtab-has-label:where(:not(.label-none)).adtab-field-multiline { align-items: start; }\n");
 				css.append(prefix).append(" .adtab-field.adtab-has-label:where(:not(.label-none)) .adtab-field-label { display: block; text-align: end; padding-inline-end: 0.25rem; }\n");
 				css.append(prefix).append(" .adtab-field.adtab-has-label:where(:not(.label-none)) .adtab-field-label span.z-label { font-weight: inherit; font-size: inherit !important; }\n");
+				css.append(prefix).append(" .adtab-field.adtab-field-offset-label { padding-inline-start: calc(var(--adtab-label-width, 150px) + 0.5rem); }\n");
 			}
 			css.append("}\n");
 		}
