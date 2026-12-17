@@ -642,7 +642,10 @@ public class Trx
 		for (TrxEventListener listener : listeners)
 		{
 			if (!savedListeners.contains(listener))
+			{
+				listener.afterRollback(this, true);
 				listeners.remove(listener);
+			}
 		}
 	}
 

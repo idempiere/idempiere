@@ -305,6 +305,14 @@ public class MInvoiceLine extends X_C_InvoiceLine
 		setPriceList(oLine.getPriceList());
 		//
 		setC_Tax_ID(oLine.getC_Tax_ID());
+		MTax sourceTax = new MTax(getCtx(), getC_Tax_ID(), get_TrxName());
+		if (sourceTax.get_ID() > 0
+			&& ((getParent().isSOTrx() && MTax.SOPOTYPE_PurchaseTax.equals(sourceTax.getSOPOType()))
+				|| (!getParent().isSOTrx() && MTax.SOPOTYPE_SalesTax.equals(sourceTax.getSOPOType()))))
+		{
+			setC_Tax_ID(0);
+			setTax();
+		}
 		setLineNetAmt(oLine.getLineNetAmt());
 		//
 		setC_Project_ID(oLine.getC_Project_ID());
@@ -968,8 +976,18 @@ public class MInvoiceLine extends X_C_InvoiceLine
 				&& ((getParent().isSOTrx() && MTax.SOPOTYPE_PurchaseTax.equals(tax.getSOPOType()))
 					|| (!getParent().isSOTrx() && MTax.SOPOTYPE_SalesTax.equals(tax.getSOPOType()))))
 			{
-				log.saveError("Error", Msg.parseTranslation(getCtx(), "@Invalid@ @C_Tax_ID@ (@SOPOType@)"));
-				return false;
+				boolean historicalOrderTax = false;
+				if (getC_OrderLine_ID() != 0)
+				{
+					MOrderLine orderLine = new MOrderLine(getCtx(), getC_OrderLine_ID(), get_TrxName());
+					historicalOrderTax = orderLine.get_ID() > 0 && orderLine.isProcessed()
+							&& orderLine.getParent().isSOTrx() == getParent().isSOTrx();
+				}
+				if (!historicalOrderTax)
+				{
+					log.saveError("Error", Msg.parseTranslation(getCtx(), "@Invalid@ @C_Tax_ID@ (@SOPOType@)"));
+					return false;
+				}
 			}
 		}
 

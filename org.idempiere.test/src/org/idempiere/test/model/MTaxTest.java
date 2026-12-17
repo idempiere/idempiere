@@ -247,8 +247,11 @@ public class MTaxTest extends AbstractTestCase {
 					.setParameters(orderDescription)
 					.setClient_ID()
 					.count();
-			assertThrows(AdempiereException.class, () -> MOrder.copyFrom(sourceOrder, getLoginDate(),
-					sourceOrder.getC_DocTypeTarget_ID(), true, false, false, getTrxName()));
+			AdempiereException orderCopyError = assertThrows(AdempiereException.class, () -> MOrder.copyFrom(sourceOrder, getLoginDate(),
+					sourceOrder.getC_DocTypeTarget_ID(), true, false, false, getTrxName()),
+					"Mixed sales/purchase taxes should reject the order copy");
+			assertTrue(orderCopyError.getMessage().contains("20"), "Order copy failure should identify the rejected line");
+			assertTrue(orderCopyError.getMessage().toLowerCase().contains("invalid"), "Order copy failure should preserve the tax validation reason");
 			assertEquals(orderCount, new Query(Env.getCtx(), MOrder.Table_Name, "Description=?", getTrxName())
 					.setParameters(orderDescription)
 					.setClient_ID()
@@ -258,8 +261,11 @@ public class MTaxTest extends AbstractTestCase {
 					.setParameters(invoiceDescription)
 					.setClient_ID()
 					.count();
-			assertThrows(AdempiereException.class, () -> MInvoice.copyFrom(sourceInvoice, getLoginDate(),
-					getLoginDate(), sourceInvoice.getC_DocTypeTarget_ID(), true, false, getTrxName(), true));
+			AdempiereException invoiceCopyError = assertThrows(AdempiereException.class, () -> MInvoice.copyFrom(sourceInvoice, getLoginDate(),
+					getLoginDate(), sourceInvoice.getC_DocTypeTarget_ID(), true, false, getTrxName(), true),
+					"Mixed sales/purchase taxes should reject the invoice copy");
+			assertTrue(invoiceCopyError.getMessage().contains("20"), "Invoice copy failure should identify the rejected line");
+			assertTrue(invoiceCopyError.getMessage().toLowerCase().contains("invalid"), "Invoice copy failure should preserve the tax validation reason");
 			assertEquals(invoiceCount, new Query(Env.getCtx(), MInvoice.Table_Name, "Description=?", getTrxName())
 					.setParameters(invoiceDescription)
 					.setClient_ID()
