@@ -116,17 +116,23 @@ public class WUISettingsWindow extends Window {
 
 	/**
 	 * Type of active UI component captured when the user opens UI Settings.
+	 * Note that reports use {@link #PROCESS} and are distinguished by {@link ActiveWindowContext#isReport()}.
 	 */
 	public enum ActiveTargetType {
+		/** Application Dictionary window ({@code AD_Window}). */
 		WINDOW,
+		/** Info Window ({@code AD_InfoWindow}). */
 		INFO_WINDOW,
+		/** Process or Report ({@code AD_Process}); reports are distinguished by {@link ActiveWindowContext#isReport()}. */
 		PROCESS,
+		/** Custom Form ({@code AD_Form}). */
 		FORM
 	}
 
 	/**
 	 * Snapshot of the active window, info window, process/report dialog, or form
 	 * when the user opened UI Settings.
+	 * Reports use {@link ActiveTargetType#PROCESS} and are distinguished by {@link #isReport()}.
 	 */
 	public static final class ActiveWindowContext {
 		private final ActiveTargetType targetType;
@@ -136,10 +142,27 @@ public class WUISettingsWindow extends Window {
 		private final String activeTabName;
 		private final boolean report;
 
+		/**
+		 * Create a snapshot for an active {@code AD_Window} and tab.
+		 * @param adWindowId {@code AD_Window_ID}
+		 * @param windowTitle display title of the window
+		 * @param activeTabId active {@code AD_Tab_ID}, or {@code 0} if none
+		 * @param activeTabName display name of the active tab, or {@code null}
+		 */
 		public ActiveWindowContext(int adWindowId, String windowTitle, int activeTabId, String activeTabName) {
 			this(ActiveTargetType.WINDOW, adWindowId, windowTitle, activeTabId, activeTabName, false);
 		}
 
+		/**
+		 * Create a snapshot for an active UI component of the given target type.
+		 * Reports should pass {@link ActiveTargetType#PROCESS} with {@code report = true}.
+		 * @param targetType target type (defaults to {@link ActiveTargetType#WINDOW} if {@code null})
+		 * @param targetId record ID of the target ({@code AD_Window_ID}, {@code AD_InfoWindow_ID}, {@code AD_Process_ID}, or {@code AD_Form_ID})
+		 * @param title display title of the active component
+		 * @param activeTabId active {@code AD_Tab_ID} for windows, or {@code 0} for other target types
+		 * @param activeTabName display name of the active tab for windows, or {@code null}
+		 * @param report {@code true} if this {@link ActiveTargetType#PROCESS} target is a report
+		 */
 		public ActiveWindowContext(ActiveTargetType targetType, int targetId, String title,
 				int activeTabId, String activeTabName, boolean report) {
 			this.targetType = targetType != null ? targetType : ActiveTargetType.WINDOW;
@@ -150,42 +173,84 @@ public class WUISettingsWindow extends Window {
 			this.report = report;
 		}
 
+		/**
+		 * Get the captured target type. Reports return {@link ActiveTargetType#PROCESS}
+		 * and are distinguished by {@link #isReport()}.
+		 * @return target type (never {@code null})
+		 */
 		public ActiveTargetType getTargetType() {
 			return targetType;
 		}
 
+		/**
+		 * Get the dictionary record ID corresponding to {@link #getTargetType()}.
+		 * @return target ID ({@code AD_Window_ID}, {@code AD_InfoWindow_ID}, {@code AD_Process_ID}, or {@code AD_Form_ID})
+		 */
 		public int getTargetId() {
 			return targetId;
 		}
 
+		/**
+		 * Get the {@code AD_Window_ID} of the captured window.
+		 * @return {@code AD_Window_ID} when {@link #getTargetType()} is {@link ActiveTargetType#WINDOW}, or {@code 0} for any other target type
+		 */
 		public int getAD_Window_ID() {
 			return targetType == ActiveTargetType.WINDOW ? targetId : 0;
 		}
 
+		/**
+		 * Get the {@code AD_InfoWindow_ID} of the captured info window.
+		 * @return {@code AD_InfoWindow_ID} when {@link #getTargetType()} is {@link ActiveTargetType#INFO_WINDOW}, or {@code 0} for any other target type
+		 */
 		public int getAD_InfoWindow_ID() {
 			return targetType == ActiveTargetType.INFO_WINDOW ? targetId : 0;
 		}
 
+		/**
+		 * Get the {@code AD_Process_ID} of the captured process or report.
+		 * @return {@code AD_Process_ID} when {@link #getTargetType()} is {@link ActiveTargetType#PROCESS}, or {@code 0} for any other target type
+		 */
 		public int getAD_Process_ID() {
 			return targetType == ActiveTargetType.PROCESS ? targetId : 0;
 		}
 
+		/**
+		 * Get the {@code AD_Form_ID} of the captured custom form.
+		 * @return {@code AD_Form_ID} when {@link #getTargetType()} is {@link ActiveTargetType#FORM}, or {@code 0} for any other target type
+		 */
 		public int getAD_Form_ID() {
 			return targetType == ActiveTargetType.FORM ? targetId : 0;
 		}
 
+		/**
+		 * Get the display title of the captured component.
+		 * @return component title, or {@code null}
+		 */
 		public String getWindowTitle() {
 			return windowTitle;
 		}
 
+		/**
+		 * Get the active {@code AD_Tab_ID} for a window snapshot.
+		 * @return active {@code AD_Tab_ID}, or {@code 0} if not applicable
+		 */
 		public int getActiveTabId() {
 			return activeTabId;
 		}
 
+		/**
+		 * Get the display name of the active tab for a window snapshot.
+		 * @return active tab name, or {@code null} if not applicable
+		 */
 		public String getActiveTabName() {
 			return activeTabName;
 		}
 
+		/**
+		 * Whether this snapshot represents a report rather than a regular process.
+		 * Reports use {@link ActiveTargetType#PROCESS} with this flag set to {@code true}.
+		 * @return {@code true} if the captured process target is a report
+		 */
 		public boolean isReport() {
 			return report;
 		}
