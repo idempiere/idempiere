@@ -100,7 +100,7 @@ public class GridView extends Vlayout implements EventListener<Event>, IdSpace, 
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = 3995829393137424527L;
+	private static final long serialVersionUID = -8855978377306862274L;
 
 	/** Style for Grid and Grid Footer **/
 	private static final String HEADER_GRID_STYLE = "border: none; margin:0; padding: 0;";
