@@ -3011,9 +3011,13 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 		    }
 		}
 
-		if (dirtyTabpanel != null && dirtyTabpanel != adTabbox.getSelectedTabpanel()) {
-			Executions.getCurrent().setAttribute(DETAIL_TABPANEL_SAVED_ATTR, dirtyTabpanel);
-			refreshParentTabsAndBreadCrumb(dirtyTabpanel.getGridTab());
+		if (dirtyTabpanel != null) {
+			if (dirtyTabpanel != adTabbox.getSelectedTabpanel()) {
+				Executions.getCurrent().setAttribute(DETAIL_TABPANEL_SAVED_ATTR, dirtyTabpanel);
+				refreshParentTabsAndBreadCrumb(dirtyTabpanel.getGridTab());
+			} else if (!onSaveEvent) {
+				refreshParentTabsAndBreadCrumb(dirtyTabpanel.getGridTab());
+			}
 		}
 		
 		if (callback != null)
