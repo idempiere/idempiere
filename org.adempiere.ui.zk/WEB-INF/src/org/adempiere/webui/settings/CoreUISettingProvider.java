@@ -73,6 +73,13 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				new ValueNamePair("XLS", "XLS"),
 				new ValueNamePair("XLSX", "XLSX"),
 				new ValueNamePair("CSV", "CSV"));
+		List<ValueNamePair> jasperReportOutputChoices = List.of(
+				new ValueNamePair("PDF", "PDF"),
+				new ValueNamePair("HTML", "HTML"),
+				new ValueNamePair("XLS", "XLS"),
+				new ValueNamePair("XLSX", "XLSX"),
+				new ValueNamePair("CSV", "CSV"),
+				new ValueNamePair("SSV", "SSV"));
 
 		List<UISettingDescriptor> list = new ArrayList<>();
 		int seq = 10;
@@ -174,9 +181,9 @@ public class CoreUISettingProvider implements IUISettingProvider {
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_USER_INITIALS_LENGTH, UISettingCategory.ID_APPEARANCE, ValueType.INTEGER)
 				.group("UISettings_BrandingAndHeader", "Branding & Header")
 				.label("User Avatar Initials Length")
-				.description("Maximum number of characters displayed in the user avatar badge.")
+				.description("Length of user initials in the user avatar button (1 or 2).")
 				.defaultValue("2")
-				.range(1, 5)
+				.range(1, 2)
 				.reload(ReloadBehavior.RELOAD_PAGE)
 				.sequence(seq += 10).build());
 
@@ -255,16 +262,16 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.description("Arrange dashboard gadgets primarily in columns or in rows.")
 				.choice("C", "Columns (C)")
 				.choice("R", "Rows (R)")
-				.defaultValue("C")
+				.defaultValue("R")
 				.reload(ReloadBehavior.RELOAD_PAGE)
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_DASHBOARD_REFRESH_INTERVAL, UISettingCategory.ID_DASHBOARD, ValueType.INTEGER)
 				.group("UISettings_DashboardLayoutRefresh", "Dashboard Layout & Refresh")
 				.label("Dashboard Refresh Interval (ms)")
-				.description("Automatic refresh interval for dashboard gadgets in milliseconds (0 disables auto-refresh).")
+				.description("Milliseconds to wait before running dashboard refresh in the ZK Web UI.")
 				.defaultValue("60000")
-				.range(0, 86400000)
+				.range(1000, 86400000)
 				.reload(ReloadBehavior.RELOAD_PAGE)
 				.sequence(seq += 10).build());
 
@@ -272,7 +279,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.group("UISettings_DashboardLayoutRefresh", "Dashboard Layout & Refresh")
 				.label("Performance Indicator Refresh Interval (ms)")
 				.description("Automatic refresh interval for performance indicator gadgets in milliseconds.")
-				.defaultValue("60000")
+				.defaultValue("1800000")
 				.range(0, 86400000)
 				.reload(ReloadBehavior.RELOAD_PAGE)
 				.sequence(seq += 10).build());
@@ -310,8 +317,8 @@ public class CoreUISettingProvider implements IUISettingProvider {
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_AUTO_SAVE_TABS_EXCLUDED, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.STRING)
 				.group("UISettings_FormsAndEditing", "Forms & Editing")
 				.label("Auto-Save Excluded Tabs")
-				.description("Comma-separated list of AD_Tab_UU values excluded from auto-save.")
-				.defaultValue("")
+				.description("Comma-separated list of tabs (AD_Tab_ID or AD_Tab_UU) excluded from auto-save.")
+				.defaultValue("344,402")
 				.reload(ReloadBehavior.REOPEN_WINDOW)
 				.sequence(seq += 10).build());
 
@@ -319,7 +326,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.group("UISettings_FormsAndEditing", "Forms & Editing")
 				.label("Vertical Toolbar Overflow Popup")
 				.description("Display overflow window toolbar actions vertically in the More popup.")
-				.defaultValue("N")
+				.defaultValue("Y")
 				.reload(ReloadBehavior.REOPEN_WINDOW)
 				.sequence(seq += 10).build());
 
@@ -334,9 +341,9 @@ public class CoreUISettingProvider implements IUISettingProvider {
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_ERROR_MSG_LIFETIME_MILLISECONDS, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
 				.group("UISettings_FormsAndEditing", "Forms & Editing")
 				.label("Error Notification Lifetime (ms)")
-				.description("Duration in milliseconds before transient error notifications auto-dismiss.")
-				.defaultValue("5000")
-				.range(1000, 120000)
+				.description("Lifetime in milliseconds for popup error messages on windows (0 keeps the popup open until manually closed).")
+				.defaultValue("3500")
+				.range(0, 120000)
 				.reload(ReloadBehavior.IMMEDIATE)
 				.sequence(seq += 10).build());
 
@@ -360,7 +367,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.group("UISettings_GridViewAndPaging", "Grid View & Paging")
 				.label("Modeless Grid Editing")
 				.description("Allow editing cells directly in grid view without switching to form view.")
-				.defaultValue("Y")
+				.defaultValue("N")
 				.reload(ReloadBehavior.REOPEN_WINDOW)
 				.sequence(seq += 10).build());
 
@@ -376,17 +383,18 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.group("UISettings_GridViewAndPaging", "Grid View & Paging")
 				.label("Grid Page Size")
 				.description("Number of rows displayed per page in main window grid views.")
-				.defaultValue("100")
+				.defaultValue("25")
 				.range(10, 5000)
 				.reload(ReloadBehavior.REOPEN_WINDOW)
 				.sequence(seq += 10).build());
 
-		list.add(UISettingDescriptor.builder(MSysConfig.ZK_PAGING_DETAIL_SIZE, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
+		list.add(UISettingDescriptor.builder(MSysConfig.ZK_PAGING_DETAIL_SIZE, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.STRING)
 				.group("UISettings_GridViewAndPaging", "Grid View & Paging")
 				.label("Detail Tab Grid Page Size")
-				.description("Number of rows displayed per page in embedded detail tab grids.")
+				.description("Default paging size for embedded detail tab grids. Specify a positive integer or a semicolon-separated list with per-tab overrides as [AD_Tab_ID|AD_Tab_UU|AD_TableName]:[size] (e.g. 10;C_OrderLine:25).")
+				.pattern("^([1-9]\\d*|[^:;\\s]+:[1-9]\\d*)(;([1-9]\\d*|[^:;\\s]+:[1-9]\\d*))*$",
+						"Expected a positive integer or semicolon-separated entries of [AD_Tab_ID|AD_Tab_UU|AD_TableName]:[size].")
 				.defaultValue("10")
-				.range(5, 1000)
 				.reload(ReloadBehavior.REOPEN_WINDOW)
 				.sequence(seq += 10).build());
 
@@ -394,7 +402,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.group("UISettings_GridViewAndPaging", "Grid View & Paging")
 				.label("Quick Entry Form Page Size")
 				.description("Number of rows per page in Quick Form grids.")
-				.defaultValue("10")
+				.defaultValue("25")
 				.range(5, 500)
 				.reload(ReloadBehavior.REOPEN_WINDOW)
 				.sequence(seq += 10).build());
@@ -427,18 +435,18 @@ public class CoreUISettingProvider implements IUISettingProvider {
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_SEARCH_AUTO_COMPLETE_MAX_ROWS, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
 				.group("AD_InfoWindow_ID", "Info Window")
 				.label("Search Autocomplete Max Rows")
-				.description("Maximum number of autocomplete suggestions shown in search fields.")
-				.defaultValue("20")
-				.range(5, 200)
+				.description("Maximum number of rows to retrieve and display for a search field's autocomplete list.")
+				.defaultValue("500")
+				.range(5, 5000)
 				.reload(ReloadBehavior.IMMEDIATE)
 				.sequence(seq += 10).build());
 
 		list.add(UISettingDescriptor.builder(MSysConfig.ZK_SEARCH_AUTO_COMPLETE_TIMEOUT, UISettingCategory.ID_WINDOWS_GRIDS, ValueType.INTEGER)
 				.group("AD_InfoWindow_ID", "Info Window")
-				.label("Search Autocomplete Timeout (ms)")
-				.description("Query timeout in milliseconds for search field autocomplete lookups.")
-				.defaultValue("3000")
-				.range(500, 60000)
+				.label("Search Autocomplete Timeout (seconds)")
+				.description("Maximum time in seconds to retrieve and display a search field's autocomplete list.")
+				.defaultValue("1")
+				.range(1, 60)
 				.reload(ReloadBehavior.IMMEDIATE)
 				.sequence(seq += 10).build());
 
@@ -446,7 +454,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.group("UISettings_MobileUI", "Mobile UI")
 				.label("Mobile: Labels Above Inputs")
 				.description("Place form field labels above input fields on mobile screens.")
-				.defaultValue("Y")
+				.defaultValue("N")
 				.reload(ReloadBehavior.REOPEN_WINDOW)
 				.sequence(seq += 10).build());
 
@@ -470,7 +478,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.group("UISettings_MobileUI", "Mobile UI")
 				.label("Mobile: Max Grid Columns")
 				.description("Maximum number of columns displayed in grid view on mobile devices.")
-				.defaultValue("3")
+				.defaultValue("10")
 				.range(1, 20)
 				.reload(ReloadBehavior.REOPEN_WINDOW)
 				.sequence(seq += 10).build());
@@ -506,7 +514,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.group("Reports", "Reports")
 				.label("Default Jasper Report Output")
 				.description("Default output format for JasperReports.")
-				.choices(reportOutputChoices)
+				.choices(jasperReportOutputChoices)
 				.defaultValue("PDF")
 				.reload(ReloadBehavior.IMMEDIATE)
 				.sequence(seq += 10).build());
@@ -523,7 +531,7 @@ public class CoreUISettingProvider implements IUISettingProvider {
 				.group("Reports", "Reports")
 				.label("Use Built-In PDF.js Viewer")
 				.description("Preview PDF documents and reports using the bundled PDF.js viewer instead of the browser's native plugin.")
-				.defaultValue("N")
+				.defaultValue("Y")
 				.reload(ReloadBehavior.IMMEDIATE)
 				.sequence(seq += 10).build());
 
