@@ -49,6 +49,7 @@ import org.compiere.process.ProcessInfo;
 import org.compiere.util.CacheMgt;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
+import org.compiere.util.Msg;
 import org.compiere.util.Trx;
 import org.idempiere.print.IReportContentProcessor;
 import org.idempiere.print.IReportContentRenderer;
@@ -322,9 +323,11 @@ public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
 	public void testJasperRendererUsesReportStarterFromProcessFactory() throws IOException {
 		File content = Files.createTempFile("process-factory-report-content-", ".pdf").toFile();
 		AtomicInteger starterCalls = new AtomicInteger();
+		AtomicInteger instanceId = new AtomicInteger();
 		try {
 			File result = renderWithProcessFactoryStarter((ctx, pi, trx) -> {
 				starterCalls.incrementAndGet();
+				instanceId.set(pi.getAD_PInstance_ID());
 				pi.setPDFReport(content);
 				return true;
 			});
@@ -332,6 +335,7 @@ public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
 			assertEquals(1, starterCalls.get(), "Jasper starter provided by IProcessFactory must be used");
 		} finally {
 			content.delete();
+			deleteInstance(instanceId.get());
 		}
 	}
 
@@ -355,6 +359,65 @@ public class ReportViewerContentRendererFactoryTest extends AbstractTestCase {
 			if (instanceId.get() > 0)
 				DB.executeUpdateEx("DELETE FROM AD_PInstance WHERE AD_PInstance_ID=?", new Object[] { instanceId.get() }, null);
 		}
+	}
+
+	@Test
+	public void testJasperRendererSavesFallbackErrorOnProcessInstance() {
+		AtomicInteger instanceId = new AtomicInteger();
+		try {
+			AdempiereException e = assertThrows(AdempiereException.class,
+					() -> renderWithProcessFactoryStarter((ctx, pi, trx) -> {
+						instanceId.set(pi.getAD_PInstance_ID());
+						return false;
+					}));
+			String expected = Msg.getMsg(Env.getCtx(), "ProcessRunError");
+			assertTrue(e.getMessage().startsWith(expected), e.getMessage());
+			assertTrue(instanceId.get() > 0, "Report starter must get an AD_PInstance_ID");
+			assertEquals(expected, new MPInstance(Env.getCtx(), instanceId.get(), null).getErrorMsg(),
+					"Fallback error message must be saved on AD_PInstance");
+		} finally {
+			deleteInstance(instanceId.get());
+		}
+	}
+
+	@Test
+	public void testJasperRendererSavesErrorWhenStarterReturnsNoContent() {
+		AtomicInteger instanceId = new AtomicInteger();
+		try {
+			AdempiereException e = assertThrows(AdempiereException.class,
+					() -> renderWithProcessFactoryStarter((ctx, pi, trx) -> {
+						instanceId.set(pi.getAD_PInstance_ID());
+						return true;
+					}));
+			assertTrue(instanceId.get() > 0, "Report starter must get an AD_PInstance_ID");
+			assertEquals(e.getLocalizedMessage(), new MPInstance(Env.getCtx(), instanceId.get(), null).getErrorMsg(),
+					"Missing content error must be saved on AD_PInstance");
+		} finally {
+			deleteInstance(instanceId.get());
+		}
+	}
+
+	@Test
+	public void testJasperRendererSavesErrorWhenStarterThrows() {
+		AtomicInteger instanceId = new AtomicInteger();
+		try {
+			AdempiereException e = assertThrows(AdempiereException.class,
+					() -> renderWithProcessFactoryStarter((ctx, pi, trx) -> {
+						instanceId.set(pi.getAD_PInstance_ID());
+						throw new AdempiereException("Starter failed");
+					}));
+			assertEquals("Starter failed", e.getMessage());
+			assertTrue(instanceId.get() > 0, "Report starter must get an AD_PInstance_ID");
+			assertEquals("Starter failed", new MPInstance(Env.getCtx(), instanceId.get(), null).getErrorMsg(),
+					"Starter exception must be saved on AD_PInstance");
+		} finally {
+			deleteInstance(instanceId.get());
+		}
+	}
+
+	private void deleteInstance(int instanceId) {
+		if (instanceId > 0)
+			DB.executeUpdateEx("DELETE FROM AD_PInstance WHERE AD_PInstance_ID=?", new Object[] { instanceId }, null);
 	}
 
 	/**

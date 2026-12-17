@@ -104,21 +104,45 @@ public class JasperReportContentRendererFactory implements IReportContentRendere
 			parameters.add(new ProcessInfoParameter(ServerReportCtl.PARAM_PRINT_INFO, printInfo, null, null, null));
 			pi.setParameter(parameters.toArray(new ProcessInfoParameter[0]));
 			MPInstance instance = createInstance(format, pi);
-			runPreProcess(format, pi);
-			pi.setExport(true);
-			pi.setExportFileExtension(fileExtension);
-			Trx trx = pi.getTransactionName() != null ? Trx.get(pi.getTransactionName(), false) : null;
-			if (!getReportStarter().startProcess(request.reportEngine().getCtx(), pi, trx) || pi.isError()) {
-				instance.setErrorMsg(pi.getSummary());
-				instance.setJsonData(pi.getJsonData());
-				instance.saveEx();
-				throwProcessError(pi);
+			try {
+				runPreProcess(format, pi);
+				pi.setExport(true);
+				pi.setExportFileExtension(fileExtension);
+				Trx trx = pi.getTransactionName() != null ? Trx.get(pi.getTransactionName(), false) : null;
+				if (!getReportStarter().startProcess(request.reportEngine().getCtx(), pi, trx) || pi.isError())
+					throwProcessError(pi);
+				rowCount = pi.getRowCount();
+				File file = pi.getPDFReport() != null ? pi.getPDFReport() : pi.getExportFile();
+				if (file == null || !file.isFile())
+					throw new AdempiereException("Jasper report process did not return " + fileExtension + " content");
+				return file;
+			} catch (RuntimeException e) {
+				saveInstanceError(instance, pi, e);
+				throw e;
 			}
-			rowCount = pi.getRowCount();
-			File file = pi.getPDFReport() != null ? pi.getPDFReport() : pi.getExportFile();
-			if (file == null || !file.isFile())
-				throw new AdempiereException("Jasper report process did not return " + fileExtension + " content");
-			return file;
+		}
+
+		/**
+		 * Save the error of a failed report on its process instance, as ServerProcessCtl does
+		 * for a Jasper process.
+		 * @param instance process instance
+		 * @param pi process info
+		 * @param e exception that ended the report
+		 */
+		private void saveInstanceError(MPInstance instance, ProcessInfo pi, RuntimeException e) {
+			String message = e instanceof ProcessErrorException ? ((ProcessErrorException) e).getProcessMessage()
+					: e.getLocalizedMessage();
+			if (Util.isEmpty(message, true))
+				message = getProcessErrorMessage(pi);
+			try {
+				// reload, the pre-process and the report starter may have updated the instance
+				MPInstance current = new MPInstance(request.reportEngine().getCtx(), instance.getAD_PInstance_ID(), null);
+				current.setErrorMsg(message);
+				current.setJsonData(pi.getJsonData());
+				current.saveEx();
+			} catch (RuntimeException saveException) {
+				e.addSuppressed(saveException);
+			}
 		}
 
 		/**
@@ -166,10 +190,31 @@ public class JasperReportContentRendererFactory implements IReportContentRendere
 				throwProcessError(pi);
 		}
 
-		private void throwProcessError(ProcessInfo pi) {
-			String message = Util.isEmpty(pi.getSummary(), true) ? Msg.getMsg(request.reportEngine().getCtx(), "ProcessRunError")
+		private String getProcessErrorMessage(ProcessInfo pi) {
+			return Util.isEmpty(pi.getSummary(), true) ? Msg.getMsg(request.reportEngine().getCtx(), "ProcessRunError")
 					: pi.getSummary();
-			throw new AdempiereException(message + " (" + pi.getTitle() + ")");
+		}
+
+		private void throwProcessError(ProcessInfo pi) {
+			throw new ProcessErrorException(getProcessErrorMessage(pi), pi.getTitle());
+		}
+	}
+
+	/**
+	 * Error reported by the Jasper process or its pre-process. Keeps the process message
+	 * without the process title, to store it on the process instance.
+	 */
+	private static class ProcessErrorException extends AdempiereException {
+		private static final long serialVersionUID = 5862409843017531876L;
+		private final String processMessage;
+
+		private ProcessErrorException(String processMessage, String title) {
+			super(processMessage + " (" + title + ")");
+			this.processMessage = processMessage;
+		}
+
+		private String getProcessMessage() {
+			return processMessage;
 		}
 	}
 }
