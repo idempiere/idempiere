@@ -222,7 +222,7 @@ public class UISettingsServiceTest extends AbstractTestCase {
 		// Tab Customization list & delete
 		MTabCustomization tabCust = new MTabCustomization(ctx, 0, trxName);
 		tabCust.setAD_User_ID(userId);
-		tabCust.setAD_Tab_ID(186); // Order tab in Sales Order window
+		tabCust.setAD_Tab_ID(DictionaryIDs.AD_Tab.SALES_ORDER_ORDER.id);
 		tabCust.setCustom("100,101");
 		tabCust.saveEx(trxName);
 
@@ -271,7 +271,7 @@ public class UISettingsServiceTest extends AbstractTestCase {
 
 	@Test
 	public void testActiveWindowContextTargetTypes() {
-		ActiveWindowContext winCtx = new ActiveWindowContext(SystemIDs.WINDOW_SALES_ORDER, "Sales Order", 186, "Order");
+		ActiveWindowContext winCtx = new ActiveWindowContext(SystemIDs.WINDOW_SALES_ORDER, "Sales Order", DictionaryIDs.AD_Tab.SALES_ORDER_ORDER.id, "Order");
 		assertEquals(ActiveTargetType.WINDOW, winCtx.getTargetType());
 		assertEquals(SystemIDs.WINDOW_SALES_ORDER, winCtx.getAD_Window_ID());
 		assertEquals(0, winCtx.getAD_InfoWindow_ID());
