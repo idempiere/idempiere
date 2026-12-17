@@ -636,6 +636,8 @@ public class UserPanel implements EventListener<Event>, Composer<Component>, Ser
 		ActiveWindowContext activeCtx = null;
 		try {
 			Component activeComp = SessionManager.getAppDesktop().getActiveWindow();
+			if (activeComp instanceof WUISettingsWindow)
+				return;
 			activeCtx = ActiveWindowContext.from(activeComp);
 		} catch (Exception ignored) {
 			// Home tab or unsupported active tab

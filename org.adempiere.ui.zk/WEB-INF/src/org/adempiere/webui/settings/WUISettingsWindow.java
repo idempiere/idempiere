@@ -379,9 +379,7 @@ public class WUISettingsWindow extends Window {
 		if (desktop != null) {
 			Object existingObj = desktop.getAttribute(DESKTOP_ATTR_KEY);
 			if (existingObj instanceof WUISettingsWindow existing && existing.getPage() != null) {
-				if (activeWindowContext != null) {
-					existing.setActiveWindowContext(activeWindowContext);
-				}
+				existing.setActiveWindowContext(activeWindowContext);
 				Component parent = existing.getParent();
 				if (parent instanceof Tabpanel tabpanel && tabpanel.getLinkedTab() != null) {
 					tabpanel.getLinkedTab().setSelected(true);
