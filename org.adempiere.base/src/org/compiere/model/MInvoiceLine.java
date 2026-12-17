@@ -961,7 +961,7 @@ public class MInvoiceLine extends X_C_InvoiceLine
 			}
 	    }
 
-		if (!isReversal && (newRecord || is_ValueChanged(COLUMNNAME_C_Tax_ID)))
+		if (!getParent().isReversal() && (newRecord || is_ValueChanged(COLUMNNAME_C_Tax_ID)))
 		{
 			MTax tax = new MTax(getCtx(), getC_Tax_ID(), get_TrxName());
 			if (tax.get_ID() > 0

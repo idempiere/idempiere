@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Properties;
 
 import org.adempiere.base.Core;
+import org.adempiere.exceptions.AdempiereException;
 import org.compiere.model.MAccount;
 import org.compiere.model.MAcctSchema;
 import org.compiere.model.MBPartner;
@@ -246,7 +247,7 @@ public class MTaxTest extends AbstractTestCase {
 					.setParameters(orderDescription)
 					.setClient_ID()
 					.count();
-			assertThrows(IllegalStateException.class, () -> MOrder.copyFrom(sourceOrder, getLoginDate(),
+			assertThrows(AdempiereException.class, () -> MOrder.copyFrom(sourceOrder, getLoginDate(),
 					sourceOrder.getC_DocTypeTarget_ID(), true, false, false, getTrxName()));
 			assertEquals(orderCount, new Query(Env.getCtx(), MOrder.Table_Name, "Description=?", getTrxName())
 					.setParameters(orderDescription)
@@ -257,7 +258,7 @@ public class MTaxTest extends AbstractTestCase {
 					.setParameters(invoiceDescription)
 					.setClient_ID()
 					.count();
-			assertThrows(IllegalStateException.class, () -> MInvoice.copyFrom(sourceInvoice, getLoginDate(),
+			assertThrows(AdempiereException.class, () -> MInvoice.copyFrom(sourceInvoice, getLoginDate(),
 					getLoginDate(), sourceInvoice.getC_DocTypeTarget_ID(), true, false, getTrxName(), true));
 			assertEquals(invoiceCount, new Query(Env.getCtx(), MInvoice.Table_Name, "Description=?", getTrxName())
 					.setParameters(invoiceDescription)

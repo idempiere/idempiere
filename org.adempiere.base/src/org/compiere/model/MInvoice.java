@@ -266,6 +266,7 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 		int C_DocTypeTarget_ID, boolean isSOTrx, boolean counter,
 		String trxName, boolean setOrder, String documentNo, boolean reversal)
 	{
+		CopyState copyState = counter ? new CopyState(from) : null;
 		String copyTrxName = trxName;
 		if (copyTrxName == null || copyTrxName.isEmpty())
 			copyTrxName = from.get_TrxName();
@@ -280,7 +281,7 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 		}
 		catch (RuntimeException e)
 		{
-			rollbackCopy(trx, savepoint, e);
+			rollbackCopy(trx, savepoint, e, copyState);
 			throw e;
 		}
 	}
@@ -361,7 +362,7 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 		int expectedLineCount = from.getLines(false).length;
 		int copiedLineCount = to.copyLinesFrom(from, counter, setOrder);
 		if (expectedLineCount == 0 || copiedLineCount != expectedLineCount)
-			throw new IllegalStateException("Could not create Invoice Lines");
+			throw new AdempiereException(Msg.parseTranslation(from.getCtx(), "@Error@: @C_InvoiceLine_ID@"));
 
 		return to;
 	}
@@ -379,12 +380,12 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 		{
 			Savepoint savepoint = trx.setSavepoint(null);
 			if (savepoint == null)
-				throw new IllegalStateException("Could not create savepoint for invoice copy");
+				throw new AdempiereException(Msg.parseTranslation(Env.getCtx(), "@Error@: @C_Invoice_ID@"));
 			return savepoint;
 		}
 		catch (SQLException e)
 		{
-			throw new DBException(e);
+			throw new AdempiereException(Msg.parseTranslation(Env.getCtx(), "@Error@: @C_Invoice_ID@"), e);
 		}
 	}
 
@@ -402,7 +403,32 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 		}
 	}
 
-	private static void rollbackCopy(Trx trx, Savepoint savepoint, RuntimeException exception)
+	private static class CopyState
+	{
+		private final MInvoice source;
+		private final int refInvoiceID;
+		private final MInvoiceLine[] lines;
+		private final int[] refInvoiceLineIDs;
+
+		private CopyState(MInvoice source)
+		{
+			this.source = source;
+			refInvoiceID = source.getRef_Invoice_ID();
+			lines = source.getLines(false);
+			refInvoiceLineIDs = new int[lines.length];
+			for (int i = 0; i < lines.length; i++)
+				refInvoiceLineIDs[i] = lines[i].getRef_InvoiceLine_ID();
+		}
+
+		private void restore()
+		{
+			source.setRef_Invoice_ID(refInvoiceID);
+			for (int i = 0; i < lines.length; i++)
+				lines[i].setRef_InvoiceLine_ID(refInvoiceLineIDs[i]);
+		}
+	}
+
+	private static void rollbackCopy(Trx trx, Savepoint savepoint, RuntimeException exception, CopyState copyState)
 	{
 		if (trx == null || savepoint == null)
 			return;
@@ -410,10 +436,13 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 		{
 			if (!trx.rollback(savepoint))
 			{
-				IllegalStateException rollbackError = new IllegalStateException("Could not roll back failed invoice copy");
+				AdempiereException rollbackError = new AdempiereException(
+						Msg.parseTranslation(Env.getCtx(), "@Error@: @C_Invoice_ID@"));
 				exception.addSuppressed(rollbackError);
 				s_log.log(Level.SEVERE, rollbackError.getMessage(), rollbackError);
 			}
+			else if (copyState != null)
+				copyState.restore();
 		}
 		catch (SQLException e)
 		{
@@ -1091,7 +1120,13 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 			if (line.save(get_TrxName()))
 				count++;
 			else
-				throw new IllegalStateException("Could not copy Invoice Line " + fromLine.getLine());
+			{
+				String reason = CLogger.retrieveErrorString("");
+				String message = Msg.parseTranslation(getCtx(), "@Line@ " + fromLine.getLine());
+				if (reason != null && !reason.isEmpty())
+					message += ": " + reason;
+				throw new AdempiereException(message);
+			}
 			//	Cross Link
 			if (counter)
 			{
@@ -1104,7 +1139,7 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 			line.allocateLandedCosts();
 		}
 		if (fromLines.length != count)
-			throw new IllegalStateException("Could not copy all Invoice Lines");
+			throw new AdempiereException(Msg.parseTranslation(getCtx(), "@Error@: @C_InvoiceLine_ID@"));
 		return count;
 	}	//	copyLinesFrom
 
