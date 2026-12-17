@@ -171,6 +171,9 @@ public abstract class AbstractActivator implements BundleActivator, ServiceTrack
 	    }
 	}
 	
+	/**
+	 * Release Database connection and LOCAL_PACKIN_LOCK
+	 */
 	public void releaseLock() {
 	    try {
 	        releaseDBTrx();
@@ -181,6 +184,9 @@ public abstract class AbstractActivator implements BundleActivator, ServiceTrack
 	    }
 	}
 
+	/**
+	 * closes the database transaction without releasing LOCAL_PACKIN_LOCK
+	 */
 	public void releaseDBTrx() {
 		if (trxName != null) {
 			Trx.get(trxName, false).close();
