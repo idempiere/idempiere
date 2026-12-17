@@ -16,6 +16,7 @@ package org.adempiere.plugin.utils;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.logging.Level;
 
 import org.adempiere.base.Core;
@@ -54,7 +55,8 @@ public abstract class AbstractActivator implements BundleActivator, ServiceTrack
 	private IProcessUI m_processUI = null;
 	private final static Object mutex = new Object();
 	private static boolean isFrameworkStarted = false;
-	
+	// In AbstractActivator
+	private static final ReentrantLock LOCAL_PACKIN_LOCK = new ReentrantLock(true);
 
 	@Override
 	public void start(BundleContext context) throws Exception {
@@ -146,26 +148,40 @@ public abstract class AbstractActivator implements BundleActivator, ServiceTrack
 	public abstract String getName();
 
 	public boolean getDBLock() throws AdempiereSystemError {
-		int timeout = MSysConfig.getIntValue(MSysConfig.AUTOMATIC_PACKIN_TIMEOUT, 120);
-		int maxAttempts = MSysConfig.getIntValue(MSysConfig.AUTOMATIC_PACKIN_RETRIES, 5);
-		boolean lockAcquired = false;
-
-		while(maxAttempts > 0 && !lockAcquired) {
-			maxAttempts --;
-			if (logger.isLoggable(Level.INFO)) logger.log(Level.INFO, "Acquiring lock with timeout " + timeout + " for " + getName() + " / remaining attempts " + maxAttempts);
-			try {
-				if (getDBLock(timeout))
-					lockAcquired = true;
-			} catch (Exception e) {
-				// Timeout throws DBException, ignore and try again
-				releaseLock();
-			}
-		}
-
-		return lockAcquired;
+	    LOCAL_PACKIN_LOCK.lock();
+	    boolean lockAcquired = false;
+	    try {
+	        int timeout = MSysConfig.getIntValue(MSysConfig.AUTOMATIC_PACKIN_TIMEOUT, 120);
+	        int maxAttempts = MSysConfig.getIntValue(MSysConfig.AUTOMATIC_PACKIN_RETRIES, 5);
+	        while (maxAttempts > 0 && !lockAcquired) {
+	            maxAttempts--;
+	            try {
+	                if (getDBLock(timeout))
+	                    lockAcquired = true;
+	            } catch (Exception e) {
+	                releaseDBTrx(); // close ActSysTrx only
+	            }
+	        }
+	        return lockAcquired;
+	    } finally {
+	        if (!lockAcquired) {
+	            releaseDBTrx();
+	            LOCAL_PACKIN_LOCK.unlock();
+	        }
+	    }
+	}
+	
+	public void releaseLock() {
+	    try {
+	        releaseDBTrx();
+	    } finally {
+	        if (LOCAL_PACKIN_LOCK.isHeldByCurrentThread()) {
+	            LOCAL_PACKIN_LOCK.unlock();
+	        }
+	    }
 	}
 
-	public void releaseLock() {
+	public void releaseDBTrx() {
 		if (trxName != null) {
 			Trx.get(trxName, false).close();
 			trxName = null;
