@@ -66,7 +66,6 @@ import org.adempiere.webui.util.Icon;
 import org.adempiere.webui.util.ZKUpdateUtil;
 import org.adempiere.webui.window.Dialog;
 import org.adempiere.webui.window.WGadgets;
-import org.compiere.model.GridField;
 import org.compiere.model.GridTab;
 import org.compiere.model.MForm;
 import org.compiere.model.MInfoWindow;
@@ -1915,7 +1914,7 @@ public class WUISettingsWindow extends Window {
 		if (activeTab == null || !targetTabUU.equals(activeTab.getAD_Tab_UU()))
 			return;
 		if (activeTab.isNew()) {
-			setTabFieldValue(activeTab, columnName, Integer.valueOf(targetId));
+			activeTab.setValue(columnName, Integer.valueOf(targetId));
 			return;
 		}
 		content.onNew(created -> {
@@ -1923,19 +1922,9 @@ public class WUISettingsWindow extends Window {
 				return;
 			GridTab currentTab = content.getActiveGridTab();
 			if (currentTab != null && targetTabUU.equals(currentTab.getAD_Tab_UU()) && currentTab.isNew()) {
-				setTabFieldValue(currentTab, columnName, Integer.valueOf(targetId));
+				currentTab.setValue(columnName, Integer.valueOf(targetId));
 			}
 		});
-	}
-
-	private void setTabFieldValue(GridTab gridTab, String columnName, Object value) {
-		GridField field = gridTab.getField(columnName);
-		if (field != null) {
-			gridTab.setValue(field, value);
-			gridTab.processFieldChange(field);
-		} else {
-			gridTab.setValue(columnName, value);
-		}
 	}
 
 	private void renderAdminHubGrid(Div parent, List<AdminHubItem> items) {
