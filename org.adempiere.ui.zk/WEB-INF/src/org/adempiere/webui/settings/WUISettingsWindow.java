@@ -1864,19 +1864,14 @@ public class WUISettingsWindow extends Window {
 			MQuery q = new MQuery(tableName);
 			q.addRestriction(new SQLFragment("1=2"));
 			q.setRecordCount(0);
+			final String targetHeaderTabUU = headerTab != null ? headerTab.getAD_Tab_UU() : null;
 			SessionManager.getAppDesktop().openWindow(targetWindowId, q, result -> {
 				if (result == null)
 					return;
 				ADWindowContent content = result.getADWindowContent();
 				if (content == null)
 					return;
-				GridTab gridTab = content.getActiveGridTab();
-				if (gridTab != null && tableName.equalsIgnoreCase(gridTab.getTableName())) {
-					if (!gridTab.isNew()) {
-						content.onNew();
-					}
-					setTabFieldValue(gridTab, columnName, Integer.valueOf(targetId));
-				}
+				createAndPrefillNewRecord(content, targetHeaderTabUU, columnName, targetId);
 			});
 		} else if (!Util.isEmpty(detailTabUU, true)) {
 			MQuery q = null;
@@ -1905,18 +1900,32 @@ public class WUISettingsWindow extends Window {
 				}
 				if (targetDetailIdx > 0) {
 					adTab.updateSelectedIndex(0, targetDetailIdx);
-					GridTab detailTab = content.getActiveGridTab();
-					if (detailTab != null && targetDetailTabUU.equals(detailTab.getAD_Tab_UU())) {
-						if (!detailTab.isNew()) {
-							content.onNew();
-						}
-						setTabFieldValue(detailTab, columnName, Integer.valueOf(targetId));
-					}
+					createAndPrefillNewRecord(content, targetDetailTabUU, columnName, targetId);
 				}
 			});
 		} else {
 			AEnv.zoom(targetWindowId, null);
 		}
+	}
+
+	private void createAndPrefillNewRecord(ADWindowContent content, String targetTabUU, String columnName, int targetId) {
+		if (Util.isEmpty(targetTabUU, true))
+			return;
+		GridTab activeTab = content.getActiveGridTab();
+		if (activeTab == null || !targetTabUU.equals(activeTab.getAD_Tab_UU()))
+			return;
+		if (activeTab.isNew()) {
+			setTabFieldValue(activeTab, columnName, Integer.valueOf(targetId));
+			return;
+		}
+		content.onNew(created -> {
+			if (!Boolean.TRUE.equals(created))
+				return;
+			GridTab currentTab = content.getActiveGridTab();
+			if (currentTab != null && targetTabUU.equals(currentTab.getAD_Tab_UU()) && currentTab.isNew()) {
+				setTabFieldValue(currentTab, columnName, Integer.valueOf(targetId));
+			}
+		});
 	}
 
 	private void setTabFieldValue(GridTab gridTab, String columnName, Object value) {
