@@ -345,22 +345,7 @@ public class SysConfigSettingService {
 	public void saveValue(Properties ctx, UISettingDescriptor desc,
 			int targetClientId, int targetOrgId, String newValue, String trxName) {
 		Objects.requireNonNull(desc, "descriptor must not be null");
-		if (!canManageSysConfig(ctx)) {
-			throw new AdempiereException(Msg.getMsg(ctx, "AccessCannotUpdate"));
-		}
-		int sessionClientId = Env.getAD_Client_ID(ctx);
-		if (targetClientId != sessionClientId) {
-			throw new AdempiereException("Target tenant does not match active session tenant");
-		}
-		if (targetClientId == 0 && targetOrgId != 0) {
-			throw new AdempiereException("System-level SysConfig must use AD_Org_ID = 0");
-		}
-		if (targetOrgId > 0) {
-			MRole role = MRole.getDefault(ctx, false);
-			if (role != null && !role.isOrgAccess(targetOrgId, true)) {
-				throw new AdempiereException(Msg.getMsg(ctx, "AccessCannotUpdate"));
-			}
-		}
+		validateScopeAccess(ctx, targetClientId, targetOrgId);
 
 		SysConfigResolution resolution = resolve(ctx, desc, targetClientId, targetOrgId, trxName);
 		if (!resolution.isEditableAtScope()) {
@@ -408,12 +393,7 @@ public class SysConfigSettingService {
 	public boolean resetOverride(Properties ctx, UISettingDescriptor desc,
 			int targetClientId, int targetOrgId, String trxName) {
 		Objects.requireNonNull(desc, "descriptor must not be null");
-		if (!canManageSysConfig(ctx)) {
-			throw new AdempiereException(Msg.getMsg(ctx, "AccessCannotUpdate"));
-		}
-		if (targetClientId != Env.getAD_Client_ID(ctx)) {
-			throw new AdempiereException("Target tenant does not match active session tenant");
-		}
+		validateScopeAccess(ctx, targetClientId, targetOrgId);
 
 		MSysConfig record = new Query(ctx, MSysConfig.Table_Name,
 				"Name=? AND AD_Client_ID=? AND AD_Org_ID=?", trxName)
@@ -434,6 +414,24 @@ public class SysConfigSettingService {
 		}
 		resetSysConfigCache();
 		return true;
+	}
+
+	private void validateScopeAccess(Properties ctx, int targetClientId, int targetOrgId) {
+		if (!canManageSysConfig(ctx)) {
+			throw new AdempiereException(Msg.getMsg(ctx, "AccessCannotUpdate"));
+		}
+		if (targetClientId != Env.getAD_Client_ID(ctx)) {
+			throw new AdempiereException("Target tenant does not match active session tenant");
+		}
+		if (targetClientId == 0 && targetOrgId != 0) {
+			throw new AdempiereException("System-level SysConfig must use AD_Org_ID = 0");
+		}
+		if (targetOrgId > 0) {
+			MRole role = MRole.getDefault(ctx, false);
+			if (role == null || !role.isOrgAccess(targetOrgId, true)) {
+				throw new AdempiereException(Msg.getMsg(ctx, "AccessCannotUpdate"));
+			}
+		}
 	}
 
 	/**
