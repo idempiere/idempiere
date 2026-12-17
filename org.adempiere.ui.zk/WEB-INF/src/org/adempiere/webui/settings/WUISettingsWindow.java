@@ -289,9 +289,9 @@ public class WUISettingsWindow extends Window {
 				if (processId > 0) {
 					MProcess proc = MProcess.get(Env.getCtx(), processId);
 					boolean isReport = proc != null && proc.isReport();
-					String title = proc != null ? proc.get_Translation(MProcess.COLUMNNAME_Name) : null;
-					if (Util.isEmpty(title, true))
-						title = procDialog.getName();
+					String title = procDialog.getName();
+					if (Util.isEmpty(title, true) && proc != null)
+						title = proc.get_Translation(MProcess.COLUMNNAME_Name);
 					if (Util.isEmpty(title, true))
 						title = isReport
 								? getText(Env.getCtx(), "UISettings_FallbackReportTitle", "Report #{0}", String.valueOf(processId))
