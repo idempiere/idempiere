@@ -30,9 +30,11 @@ import org.compiere.model.MField;
 import org.compiere.model.MFieldGroup;
 import org.compiere.model.MTab;
 import org.compiere.model.MUserDefField;
+import org.compiere.model.MUserDefTab;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
+import org.compiere.util.Trx;
 import org.compiere.util.Util;
 
 /**
@@ -58,12 +60,26 @@ public class TabEditor
 	private Map<Integer, MField> mapField = new HashMap<Integer, MField>();
 	
 	private Map<Integer, GridField> mapGridField = new HashMap<Integer, GridField>();
+
+	private Map<Integer, Integer> loadedUserDefRowSpan = new HashMap<Integer, Integer>();
+
+	private Map<Integer, String> loadedUserDefLabelPlacement = new HashMap<Integer, String>();
+
+	private Map<Integer, Boolean> originalFieldMandatory = new HashMap<Integer, Boolean>();
+
+	private Map<Integer, Boolean> originalFieldReadOnly = new HashMap<Integer, Boolean>();
 	
 	protected boolean isBaseLang = Env.isBaseLanguage(Env.getCtx(), null);
 
 	protected boolean isSystem = true;
 
 	protected int AD_UserDef_Tab_ID;
+
+	protected String formLayoutType;
+
+	protected String layoutConfig;
+
+	private boolean layoutChanged = false;
 
 	public List<GridField> getGridFields() {
 		return gridFields;
@@ -80,6 +96,19 @@ public class TabEditor
 
 	protected void initMFields(int windowNo, int tabid) {
 		m_tab = new MTab(Env.getCtx(), tabid, null);
+		if (isSystem) {
+			formLayoutType = m_tab.getFormLayoutType();
+			layoutConfig = m_tab.getLayoutConfig();
+		} else if (AD_UserDef_Tab_ID > 0) {
+			MUserDefTab udt = new MUserDefTab(Env.getCtx(), AD_UserDef_Tab_ID, null);
+			formLayoutType = udt.getFormLayoutType();
+			layoutConfig = udt.getLayoutConfig();
+		}
+		layoutChanged = false;
+		loadedUserDefRowSpan.clear();
+		loadedUserDefLabelPlacement.clear();
+		originalFieldMandatory.clear();
+		originalFieldReadOnly.clear();
 		GridField[] l_gridFields = GridField.createFields(Env.getCtx(), windowNo, 0, tabid);
 		for (GridField gridField : l_gridFields) {
 			gridFields.add(gridField);
@@ -111,14 +140,17 @@ public class TabEditor
 					gridField.getVO().NumLines = field.getNumLines();
 					gridField.getVO().XPosition = field.getXPosition();
 					gridField.getVO().ColumnSpan = field.getColumnSpan();
+					gridField.getVO().RowSpan = field.getRowSpan() > 0 ? field.getRowSpan() : 1;
+					gridField.getVO().LabelPlacement = field.getLabelPlacement();
 					gridField.getVO().IsDisplayed = field.isDisplayed();
-					gridField.getVO().FieldGroup = getFieldGroup(field);
-					gridField.getVO().FieldGroupType = getFieldGroupType(field);
+					applyFieldGroupMetadata(gridField, field);
 				} 
 			}
 			
 			fields.add(field);
 			mapField.put(field.getAD_Field_ID(), field);
+			originalFieldMandatory.put(gridField.getAD_Field_ID(), gridField.getVO().IsMandatory);
+			originalFieldReadOnly.put(gridField.getAD_Field_ID(), gridField.getVO().IsReadOnly);
 			gridField.getVO().IsReadOnly = true;
 			gridField.getVO().IsMandatory = false;
 			gridField.getVO().IsUpdateable = false;
@@ -128,17 +160,93 @@ public class TabEditor
 	}
 
 	public boolean cmd_save() {
-			for (MField field : fields) {
-				if (field.isActive()) {
-					if (isSystem) {
-						updateTrl(field);
-						field.saveEx();
-					} else {
-						saveUserDefField(field);
+		Map<Integer, Integer> rowSpanSnapshot = new HashMap<Integer, Integer>(loadedUserDefRowSpan);
+		Map<Integer, String> labelPlacementSnapshot = new HashMap<Integer, String>(loadedUserDefLabelPlacement);
+		try {
+			Trx.run(trxName -> {
+				for (MField field : fields) {
+					if (field.isActive()) {
+						if (isSystem) {
+							String origTrxName = field.get_TrxName();
+							try {
+								updateTrl(field, trxName);
+								field.saveEx(trxName);
+							} finally {
+								field.set_TrxName(origTrxName);
+							}
+						} else {
+							saveUserDefField(field, trxName);
+						}
 					}
 				}
-			}
+				if (layoutChanged) {
+					if (isSystem) {
+						String origTrxName = m_tab.get_TrxName();
+						try {
+							m_tab.setFormLayoutType(Util.isEmpty(formLayoutType, true) ? null : formLayoutType);
+							m_tab.setLayoutConfig(Util.isEmpty(layoutConfig, true) ? null : layoutConfig);
+							m_tab.saveEx(trxName);
+						} finally {
+							m_tab.set_TrxName(origTrxName);
+						}
+					} else if (AD_UserDef_Tab_ID > 0) {
+						MUserDefTab udt = new MUserDefTab(Env.getCtx(), AD_UserDef_Tab_ID, trxName);
+						udt.setFormLayoutType(Util.isEmpty(formLayoutType, true) ? null : formLayoutType);
+						udt.setLayoutConfig(Util.isEmpty(layoutConfig, true) ? null : layoutConfig);
+						udt.saveEx();
+					}
+				}
+			});
+			layoutChanged = false;
+		} catch (RuntimeException e) {
+			loadedUserDefRowSpan.clear();
+			loadedUserDefRowSpan.putAll(rowSpanSnapshot);
+			loadedUserDefLabelPlacement.clear();
+			loadedUserDefLabelPlacement.putAll(labelPlacementSnapshot);
+			throw e;
+		}
 		return true;
+	}
+
+	/**
+	 * @return current tab FormLayoutType (null means inherit)
+	 */
+	public String getFormLayoutType() {
+		return formLayoutType;
+	}
+
+	/**
+	 * @param formLayoutType tab FormLayoutType
+	 */
+	public void setFormLayoutType(String formLayoutType) {
+		this.formLayoutType = Util.isEmpty(formLayoutType, true) ? null : formLayoutType;
+		this.layoutChanged = true;
+	}
+
+	/**
+	 * @return current tab LayoutConfig JSON
+	 */
+	public String getLayoutConfig() {
+		return layoutConfig;
+	}
+
+	/**
+	 * @param layoutConfig tab LayoutConfig JSON
+	 */
+	public void setLayoutConfig(String layoutConfig) {
+		this.layoutConfig = Util.isEmpty(layoutConfig, true) ? null : layoutConfig;
+		this.layoutChanged = true;
+	}
+
+	/**
+	 * Copy FormLayoutType and LayoutConfig from base AD_Tab (used in AD_UserDef_Tab mode)
+	 */
+	public void copyLayoutFromTab() {
+		if (m_tab != null) {
+			this.formLayoutType = m_tab.getFormLayoutType();
+			this.layoutConfig = m_tab.getLayoutConfig();
+			this.layoutChanged = true;
+		}
 	}
 
 	protected MField getMField(int fieldid) {
@@ -147,6 +255,22 @@ public class TabEditor
 
 	protected GridField getGridField(MField field) {
 		return mapGridField.get(field.getAD_Field_ID());
+	}
+
+	/**
+	 * @param AD_Field_ID
+	 * @return original {@code IsMandatory} flag captured before preview VO mutation
+	 */
+	public boolean isOriginalFieldMandatory(int AD_Field_ID) {
+		return Boolean.TRUE.equals(originalFieldMandatory.get(AD_Field_ID));
+	}
+
+	/**
+	 * @param AD_Field_ID
+	 * @return original {@code IsReadOnly} flag captured before preview VO mutation
+	 */
+	public boolean isOriginalFieldReadOnly(int AD_Field_ID) {
+		return Boolean.TRUE.equals(originalFieldReadOnly.get(AD_Field_ID));
 	}
 
 	public MField getActiveMField() {
@@ -243,6 +367,14 @@ public class TabEditor
 			field.setXPosition(userDefField.getXPosition() > 0 ? userDefField.getXPosition():field.getXPosition());
 			field.setNumLines(userDefField.getNumLines() > 0?userDefField.getNumLines():field.getNumLines());
 			field.setColumnSpan(userDefField.getColumnSpan() > 0?userDefField.getColumnSpan():field.getColumnSpan());
+			if (userDefField.getRowSpan() > 0) {
+				field.setRowSpan(userDefField.getRowSpan());
+				loadedUserDefRowSpan.putIfAbsent(field.getAD_Field_ID(), userDefField.getRowSpan());
+			}
+			if (userDefField.getLabelPlacement() != null) {
+				field.setLabelPlacement(userDefField.getLabelPlacement());
+				loadedUserDefLabelPlacement.putIfAbsent(field.getAD_Field_ID(), userDefField.getLabelPlacement());
+			}
 			field.setSortNo(BigDecimal.valueOf(userDefField.getSortNo()));
 			field.setReadOnlyLogic(userDefField.getReadOnlyLogic());
 			field.setMandatoryLogic(userDefField.getMandatoryLogic());
@@ -255,14 +387,43 @@ public class TabEditor
 		return field;
 	}
 
+	protected boolean isRowSpanOverrideChanged(MField field) {
+		if (field == null)
+			return false;
+		Integer loadedRowSpan = loadedUserDefRowSpan.get(field.getAD_Field_ID());
+		return loadedRowSpan != null && loadedRowSpan.intValue() != field.getRowSpan();
+	}
+
+	protected boolean isLabelPlacementOverrideChanged(MField field) {
+		if (field == null)
+			return false;
+		String loadedLabelPlacement = loadedUserDefLabelPlacement.get(field.getAD_Field_ID());
+		return loadedLabelPlacement != null && !loadedLabelPlacement.equals(field.getLabelPlacement());
+	}
+
+	protected boolean isFieldModified(MField field) {
+		return field != null
+				&& (field.is_Changed() || isRowSpanOverrideChanged(field) || isLabelPlacementOverrideChanged(field));
+	}
+
 	/**
 	 * Convert MField to MUserDefField and save
 	 *
 	 * @param field
 	 */
 	protected void saveUserDefField(MField field) {
+		saveUserDefField(field, null);
+	}
+
+	/**
+	 * Convert MField to MUserDefField and save within the given transaction
+	 *
+	 * @param field
+	 * @param trxName
+	 */
+	protected void saveUserDefField(MField field, String trxName) {
 		
-		MField defaultField = new MField(Env.getCtx(), field.get_ID(), null);
+		MField defaultField = new MField(Env.getCtx(), field.get_ID(), trxName);
 		
 		// check if translated values was really changed and restore default value if not
 		if (field.getName() != null && field.getName().equals(defaultField.get_Translation(MField.COLUMNNAME_Name, Env.getAD_Language(Env.getCtx()), true)))
@@ -274,15 +435,19 @@ public class TabEditor
 		if (field.getPlaceholder() != null && field.getPlaceholder().equals(defaultField.get_Translation(MField.COLUMNNAME_Placeholder, Env.getAD_Language(Env.getCtx()), true)))
 			field.setPlaceholder(defaultField.getPlaceholder());
 				
-		if (!field.is_Changed())
+		boolean rowSpanOverrideChanged = isRowSpanOverrideChanged(field);
+		boolean labelPlacementOverrideChanged = isLabelPlacementOverrideChanged(field);
+
+		if (!isFieldModified(field))
 			return;
 
 		MUserDefField udfield = MUserDefField.get(Env.getCtx(), field.getAD_Field_ID(), m_tab.getAD_Tab_ID(), m_tab.getAD_Window_ID(), true);
+
 		int AD_UserDef_Field_ID = 0;
 		if (udfield != null)
 			AD_UserDef_Field_ID = udfield.getAD_UserDef_Field_ID();
 		
-		udfield = new MUserDefField(Env.getCtx(), AD_UserDef_Field_ID, null);
+		udfield = new MUserDefField(Env.getCtx(), AD_UserDef_Field_ID, trxName);
 		udfield.setAD_Field_ID(field.get_ID());
 		udfield.setAD_UserDef_Tab_ID(AD_UserDef_Tab_ID);
 		udfield.setAD_Org_ID(m_tab.getAD_Org_ID());
@@ -313,6 +478,12 @@ public class TabEditor
 			udfield.setNumLines(field.getNumLines());
 		if (field.is_ValueChanged(MField.COLUMNNAME_ColumnSpan))
 			udfield.setColumnSpan(field.getColumnSpan());
+		boolean writeRowSpan = field.is_ValueChanged(MField.COLUMNNAME_RowSpan) || rowSpanOverrideChanged;
+		if (writeRowSpan)
+			udfield.setRowSpan(field.getRowSpan());
+		boolean writeLabelPlacement = field.is_ValueChanged(MField.COLUMNNAME_LabelPlacement) || labelPlacementOverrideChanged;
+		if (writeLabelPlacement)
+			udfield.setLabelPlacement(field.getLabelPlacement());
 		if (field.is_ValueChanged(MField.COLUMNNAME_SortNo))
 			udfield.setSortNo(field.getSortNo().intValue());
 		if (field.is_ValueChanged(MField.COLUMNNAME_MandatoryLogic))
@@ -329,6 +500,19 @@ public class TabEditor
 
 		udfield.saveEx();
 
+		if (writeRowSpan) {
+			if (field.getRowSpan() > 0)
+				loadedUserDefRowSpan.put(field.getAD_Field_ID(), field.getRowSpan());
+			else
+				loadedUserDefRowSpan.remove(field.getAD_Field_ID());
+		}
+		if (writeLabelPlacement) {
+			if (field.getLabelPlacement() != null)
+				loadedUserDefLabelPlacement.put(field.getAD_Field_ID(), field.getLabelPlacement());
+			else
+				loadedUserDefLabelPlacement.remove(field.getAD_Field_ID());
+		}
+
 	}
 
 	/**
@@ -337,7 +521,7 @@ public class TabEditor
 	 *
 	 * @param field
 	 */
-	private void updateTrl(MField field) {
+	private void updateTrl(MField field, String trxName) {
 		
 		// only execute when is not base language		
 		if (isBaseLang)
@@ -350,7 +534,7 @@ public class TabEditor
 		String placeholder = field.getPlaceholder();
 
 		// original values for compare
-		MField dbField = new MField(Env.getCtx(), field.getAD_Field_ID(), null);
+		MField dbField = new MField(Env.getCtx(), field.getAD_Field_ID(), trxName);
 		String nameDB = isBaseLang ? dbField.getName() : dbField.get_Translation(MField.COLUMNNAME_Name, Env.getAD_Language(Env.getCtx()), true);
 		String descriptionDB = isBaseLang ? dbField.getDescription() : dbField.get_Translation(MField.COLUMNNAME_Description, Env.getAD_Language(Env.getCtx()), true);
 		String helpDB = isBaseLang ? dbField.getHelp() : dbField.get_Translation(MField.COLUMNNAME_Help, Env.getAD_Language(Env.getCtx()), true);
@@ -424,7 +608,7 @@ public class TabEditor
 		mainSQL.append(" WHERE ").append(I_AD_Field.COLUMNNAME_AD_Field_ID).append("=").append(field.getAD_Field_ID()).append(" AND AD_Language =").append(DB.TO_STRING(Env.getAD_Language(Env.getCtx())));
 
 		//	Execute
-		int no = DB.executeUpdate(mainSQL.toString(), null);
+		int no = DB.executeUpdate(mainSQL.toString(), trxName);
 		if (no == 1)
 		{
 			if (log.isLoggable(Level.FINE)) log.fine(mainSQL.toString());
@@ -456,9 +640,30 @@ public class TabEditor
 				lstField.setXPosition(field.getXPosition());
 				lstField.setNumLines(field.getNumLines());
 				lstField.setColumnSpan(field.getColumnSpan());
+				lstField.setRowSpan(field.getRowSpan());
+				lstField.setLabelPlacement(field.getLabelPlacement());
 				lstField.setSortNo(field.getSortNo());
 				mapField.put(lstField.get_ID(), lstField);
 			}
+		}
+	}
+
+	/**
+	 * Populate preview {@link GridField} VO field-group metadata (name, type, UUID)
+	 * from a single {@link MFieldGroup} lookup.
+	 * @param gridField preview GridField
+	 * @param field AD_Field model
+	 */
+	protected void applyFieldGroupMetadata(GridField gridField, MField field) {
+		if (field.getAD_FieldGroup_ID() > 0) {
+			MFieldGroup fg = new MFieldGroup(field.getCtx(), field.getAD_FieldGroup_ID(), field.get_TrxName());
+			gridField.getVO().FieldGroup = isBaseLang ? fg.getName() : fg.get_Translation(MFieldGroup.COLUMNNAME_Name);
+			gridField.getVO().FieldGroupType = fg.getFieldGroupType();
+			gridField.getVO().FieldGroupUU = fg.getAD_FieldGroup_UU();
+		} else {
+			gridField.getVO().FieldGroup = "";
+			gridField.getVO().FieldGroupType = "";
+			gridField.getVO().FieldGroupUU = "";
 		}
 	}
 
@@ -479,6 +684,15 @@ public class TabEditor
 		if (field.getAD_FieldGroup_ID() > 0) {
 			MFieldGroup fg = new MFieldGroup(field.getCtx(), field.getAD_FieldGroup_ID(), field.get_TrxName());
 			return fg.getFieldGroupType();
+		}
+		return "";
+	}
+
+	/** Return the UUID of the field group of the field */
+	public String getFieldGroupUU(MField field) {
+		if (field.getAD_FieldGroup_ID() > 0) {
+			MFieldGroup fg = new MFieldGroup(field.getCtx(), field.getAD_FieldGroup_ID(), field.get_TrxName());
+			return fg.getAD_FieldGroup_UU();
 		}
 		return "";
 	}

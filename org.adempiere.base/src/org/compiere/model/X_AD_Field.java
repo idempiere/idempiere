@@ -25,7 +25,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Model for AD_Field
  *  @author iDempiere (generated)
- *  @version Release 13 - $Id$ */
+ *  @version Release 14 - $Id$ */
 @org.adempiere.base.Model(table="AD_Field")
 public class X_AD_Field extends PO implements I_AD_Field, I_Persistent
 {
@@ -33,7 +33,7 @@ public class X_AD_Field extends PO implements I_AD_Field, I_Persistent
 	/**
 	 *
 	 */
-	private static final long serialVersionUID = 20260309L;
+	private static final long serialVersionUID = 20261213L;
 
     /** Standard Constructor */
     public X_AD_Field (Properties ctx, int AD_Field_ID, String trxName)
@@ -1126,6 +1126,31 @@ public class X_AD_Field extends PO implements I_AD_Field, I_Persistent
 		return (String)get_Value(COLUMNNAME_IsUpdateable);
 	}
 
+	/** LabelPlacement AD_Reference_ID=200292 */
+	public static final int LABELPLACEMENT_AD_Reference_ID=200292;
+	/** Above = A */
+	public static final String LABELPLACEMENT_Above = "A";
+	/** Left = L */
+	public static final String LABELPLACEMENT_Left = "L";
+	/** None = N */
+	public static final String LABELPLACEMENT_None = "N";
+	/** Set Label Placement.
+		@param LabelPlacement Override label placement for this field (Left, Above, None)
+	*/
+	public void setLabelPlacement (String LabelPlacement)
+	{
+
+		set_Value (COLUMNNAME_LabelPlacement, LabelPlacement);
+	}
+
+	/** Get Label Placement.
+		@return Override label placement for this field (Left, Above, None)
+	  */
+	public String getLabelPlacement()
+	{
+		return (String)get_Value(COLUMNNAME_LabelPlacement);
+	}
+
 	/** Set Mandatory Logic.
 		@param MandatoryLogic Mandatory Logic
 	*/
@@ -1240,6 +1265,25 @@ public class X_AD_Field extends PO implements I_AD_Field, I_Persistent
 	public String getReadOnlyLogic()
 	{
 		return (String)get_Value(COLUMNNAME_ReadOnlyLogic);
+	}
+
+	/** Set Row Span.
+		@param RowSpan Number of vertical grid rows this field spans in CSS Grid layout
+	*/
+	public void setRowSpan (int RowSpan)
+	{
+		set_Value (COLUMNNAME_RowSpan, Integer.valueOf(RowSpan));
+	}
+
+	/** Get Row Span.
+		@return Number of vertical grid rows this field spans in CSS Grid layout
+	  */
+	public int getRowSpan()
+	{
+		Integer ii = (Integer)get_Value(COLUMNNAME_RowSpan);
+		if (ii == null)
+			 return 0;
+		return ii.intValue();
 	}
 
 	/** Set Sequence.

@@ -17,38 +17,25 @@
 
 package org.adempiere.webui.adwindow;
 
-import java.math.RoundingMode;
-import java.text.DecimalFormat;
 import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
-import java.util.Map.Entry;
 import java.util.logging.Level;
 
 import org.adempiere.base.Core;
 import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.util.Callback;
 import org.adempiere.webui.AdempiereIdGenerator;
-import org.adempiere.webui.AdempiereWebUI;
 import org.adempiere.webui.ClientInfo;
+import org.adempiere.webui.Extensions;
 import org.adempiere.webui.LayoutUtils;
 import org.adempiere.webui.apps.CalloutDialog;
 import org.adempiere.webui.component.Borderlayout;
-import org.adempiere.webui.component.Column;
-import org.adempiere.webui.component.Columns;
 import org.adempiere.webui.component.EditorBox;
 import org.adempiere.webui.component.Grid;
 import org.adempiere.webui.component.Group;
 import org.adempiere.webui.component.Label;
 import org.adempiere.webui.component.NumberBox;
-import org.adempiere.webui.component.Row;
-import org.adempiere.webui.component.Rows;
 import org.adempiere.webui.component.SimpleTreeModel;
-import org.adempiere.webui.component.Tab;
-import org.adempiere.webui.component.Tabbox;
-import org.adempiere.webui.component.Tabpanel;
 import org.adempiere.webui.component.Urlbox;
 import org.adempiere.webui.editor.IZoomableEditor;
 import org.adempiere.webui.editor.WButtonEditor;
@@ -87,16 +74,17 @@ import org.compiere.model.MUserPreference;
 import org.compiere.model.PO;
 import org.compiere.model.Query;
 import org.compiere.model.SystemProperties;
-import org.compiere.model.X_AD_FieldGroup;
+import org.compiere.model.X_AD_Tab;
 import org.compiere.model.X_AD_ToolBarButton;
 import org.compiere.util.CCache;
 import org.compiere.util.CLogger;
 import org.compiere.util.DefaultEvaluatee;
-import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.Evaluatee;
 import org.compiere.util.Msg;
 import org.compiere.util.Util;
+import org.idempiere.ui.zk.json.layout.LayoutConfig;
+import org.idempiere.ui.zk.json.layout.LayoutValidator;
 import org.zkoss.zk.au.out.AuFocus;
 import org.zkoss.zk.au.out.AuScript;
 import org.zkoss.zk.ui.Component;
@@ -135,7 +123,7 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = -5335610241895151024L;
+	private static final long serialVersionUID = 2026121301L;
 
 	/** event to save open/close state of detail pane as user preference for ad window **/
 	private static final String ON_SAVE_OPEN_PREFERENCE_EVENT = "onSaveOpenPreference";
@@ -173,8 +161,14 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 
     private int               windowNo;
 
-    /** form view for center of {@link #formContainer} **/
+    /** form view for center of {@link #formContainer} (populated when legacy Grid layout is active) **/
     protected Grid              form;
+
+    /** active pluggable form layout strategy **/
+    private IADTabpanelLayout   formLayout;
+
+    /** layout context bridge **/
+    private ADTabpanelLayoutContext layoutContext;
 
     /** field editors **/
     private ArrayList<WEditor> editors = new ArrayList<WEditor>();
@@ -194,20 +188,8 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
     /** list view for center of {@link #formContainer} **/
     private GridView		  listPanel;
 
-    /** content rows for group (Group Name:List of Rows) **/
-    private Map<String, List<Row>> fieldGroupContents;
-
-    /** header row for group **/
-    private Map<String, List<org.zkoss.zul.Row>> fieldGroupHeaders;
-    
-    /** tabs for group (for tab type field group) **/
-    private Map<String, List<Tab>> fieldGroupTabHeaders;
-
-    /** all rows for current group (regardless of field group type) **/
-	private ArrayList<Row> rowList;
-
-	/** all collapsible groups **/
-	protected List<Group> allCollapsibleGroups;
+	/** all collapsible groups (populated when legacy Grid layout is active) **/
+	protected List<Group> allCollapsibleGroups = new ArrayList<Group>();
 
 	/** main layout for header (center), tree (west) and detail pane (south) **/
 	private Borderlayout formContainer = null;
@@ -221,11 +203,6 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 	/** true if tab have been activated **/
 	protected boolean activated = false;
 
-	/**
-	 * current group for collapsible type field group 
-	 */
-	private Group currentGroup;
-
 	/** Panel for child tabs, south of {@link #formContainer} **/
 	private DetailPane detailPane;
 
@@ -238,9 +215,6 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 	/** Default focus field		*/
 	private WEditor	defaultFocusField = null;
 
-	/** number of columns for {@link #form} **/
-	private int numberOfFormColumns;
-
 	/** event to toggle between form and list view **/
 	public static final String ON_TOGGLE_EVENT = "onToggle";
 
@@ -248,13 +222,6 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 	private static final String DEFAULT_PANEL_WIDTH = "300px";
 
 	private static CCache<Integer, Boolean> quickFormCache = new CCache<Integer, Boolean>(null, "QuickForm", 20, false);
-	
-	/** Tab Box for Tab Type Field Groups */
-	private Tabbox tabbox = new Tabbox();
-	/** List of Grid/Form for tab type field group */
-	private List<Grid> tabGroupForms;
-	/** Current Rows for tab type field group */
-	private Rows currentTabGroupRows;
 
 	/** Event for south of {@link #formContainer} **/
 	private static enum SouthEvent {
@@ -302,43 +269,94 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
     	LayoutUtils.addSclass("adtab-content", this);
 
     	ZKUpdateUtil.setWidth(this, "100%");
-    	
-        form = new Grid();
-        ZKUpdateUtil.setHflex(form, "1");
-        ZKUpdateUtil.setHeight(form, null);
-        form.setVflex(false);
-        form.setSclass("grid-layout adwindow-form");
-        form.setClientAttribute(AdempiereWebUI.WIDGET_INSTANCE_NAME, "form");
-        //swipe listener for mobile
-        if (ClientInfo.isMobile())
+
+    	layoutContext = createLayoutContext();
+    	formLayout = new GridTabpanelLayout();
+    	formLayout.init(layoutContext);
+    	form = formLayout.getLegacyGrid();
+
+        listPanel = new GridView();
+        if( "Y".equals(Env.getContext(Env.getCtx(), "P|ToggleOnDoubleClick")) )
+        	listPanel.getListbox().addEventListener(Events.ON_DOUBLE_CLICK, this);
+    }
+
+    /**
+     * Attach mobile swipe listeners to the active layout root component.
+     * @param formRoot root component of active layout
+     */
+    private void attachSwipeListeners(HtmlBasedComponent formRoot) {
+        if (ClientInfo.isMobile() && formRoot != null)
         {
-	        form.addEventListener(ON_SWIPE_RIGHT, e -> {
+	        formRoot.addEventListener(ON_SWIPE_RIGHT, e -> {
 	        	if (windowPanel != null && windowPanel.getBreadCrumb() != null && windowPanel.getBreadCrumb().isPreviousEnabled())
 	        	{
 	        		windowPanel.saveAndNavigate(b -> {
 	        			if (b) {
-	        				LayoutUtils.addSclass(SLIDE_RIGHT_OUT_CSS, form);
+	        				LayoutUtils.addSclass(SLIDE_RIGHT_OUT_CSS, formRoot);
 	    					windowPanel.onPrevious();
 	        			}
 	        		});	        		
 	        	}
 	        });
-	        form.addEventListener(ON_SWIPE_LEFT, e -> {
+	        formRoot.addEventListener(ON_SWIPE_LEFT, e -> {
 	        	if (windowPanel != null && windowPanel.getBreadCrumb() != null && windowPanel.getBreadCrumb().isNextEnabled())
 	        	{
 	        		windowPanel.saveAndNavigate(b -> {
 	        			if (b) {
-	        				LayoutUtils.addSclass(SLIDE_LEFT_OUT_CSS, form);	        	
+	        				LayoutUtils.addSclass(SLIDE_LEFT_OUT_CSS, formRoot);	        	
 	    					windowPanel.onNext();
 	        			}
 	        		});	        		
 	        	}
 	        });
         }
-        
-        listPanel = new GridView();
-        if( "Y".equals(Env.getContext(Env.getCtx(), "P|ToggleOnDoubleClick")) )
-        	listPanel.getListbox().addEventListener(Events.ON_DOUBLE_CLICK, this);
+    }
+
+    /**
+     * Resolve form layout type for this tab using precedence:
+     * AD_UserDef_Tab.FormLayoutType -&gt; AD_Tab.FormLayoutType -&gt; auto-detect C when LayoutConfig JSON is set
+     * -&gt; AD_SysConfig ZK_TABPANEL_LAYOUT (default G).
+     * @return resolved layout type key
+     */
+    protected String resolveLayoutType() {
+    	String resolved;
+    	if (gridTab != null && !Util.isEmpty(gridTab.getFormLayoutType(), true)) {
+    		resolved = gridTab.getFormLayoutType().trim();
+    	} else if (gridTab != null && !Util.isEmpty(gridTab.getLayoutConfig(), true)) {
+    		resolved = X_AD_Tab.FORMLAYOUTTYPE_CSSGrid;
+    	} else {
+    		String sysLayout = MSysConfig.getValue(MSysConfig.ZK_TABPANEL_LAYOUT, X_AD_Tab.FORMLAYOUTTYPE_GridLegacy,
+    				Env.getAD_Client_ID(Env.getCtx()), Env.getAD_Org_ID(Env.getCtx()));
+    		resolved = Util.isEmpty(sysLayout, true) ? X_AD_Tab.FORMLAYOUTTYPE_GridLegacy : sysLayout.trim();
+    	}
+
+    	if (X_AD_Tab.FORMLAYOUTTYPE_CSSGrid.equals(resolved)
+    			&& ClientInfo.isMobile()
+    			&& gridTab != null
+    			&& !Util.isEmpty(gridTab.getLayoutConfig(), true)) {
+    		LayoutValidator.ValidationResult result = LayoutValidator.validate(gridTab.getLayoutConfig());
+    		if (result.isValid()
+    				&& result.getConfig() != null
+    				&& LayoutConfig.MOBILE_MODE_LEGACY.equals(result.getConfig().getMobileMode())) {
+    			return X_AD_Tab.FORMLAYOUTTYPE_GridLegacy;
+    		}
+    	}
+    	return resolved;
+    }
+
+    /**
+     * @return active {@link IADTabpanelLayout} instance
+     */
+    public IADTabpanelLayout getFormLayout() {
+    	return formLayout;
+    }
+
+    /**
+     * Get the root form component for the active layout strategy.
+     * @return root {@link HtmlBasedComponent} of the active layout, or legacy {@link #form}
+     */
+    public HtmlBasedComponent getFormComponent() {
+    	return formLayout != null ? formLayout.getRootComponent() : form;
     }
 
     /**
@@ -350,10 +368,11 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 		String uuid = form.getUuid();
 		StringBuilder script = new StringBuilder("(function(){let w=zk.Widget.$('")
 				.append(uuid)
-				.append("');");
-		script.append("jq(w).on('touchstart', function(e) {let w=zk.Widget.$(this);w._touchstart=e;});");
-		script.append("jq(w).on('touchmove', function(e) {let w=zk.Widget.$(this);w._touchmove=e;});");
-		script.append("jq(w).on('touchend', function(e) {let w=zk.Widget.$(this);let ts = w._touchstart; let tl = w._touchmove;"
+				.append("');if (!w) return;");
+		script.append("jq(w).off('.adtabSwipe')");
+		script.append(".on('touchstart.adtabSwipe', function(e) {let w=zk.Widget.$(this);w._touchstart=e;})");
+		script.append(".on('touchmove.adtabSwipe', function(e) {let w=zk.Widget.$(this);w._touchmove=e;})");
+		script.append(".on('touchend.adtabSwipe', function(e) {let w=zk.Widget.$(this);let ts = w._touchstart; let tl = w._touchmove;"
 				+ "w._touchstart=null;w._touchmove=null;"
 				+ "if (ts && tl) {"
 				+ "if (ts.originalEvent) ts = ts.originalEvent;"
@@ -436,6 +455,12 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 
         this.getChildren().clear();
 
+        String layoutType = resolveLayoutType();
+        formLayout = Extensions.getADTabpanelLayout(layoutType, gridTab);
+        formLayout.init(layoutContext);
+        form = formLayout.getLegacyGrid();
+        attachSwipeListeners(formLayout.getRootComponent());
+
 		if (SystemProperties.isZkUnitTest())
 			setId(AdempiereIdGenerator.escapeId(gridTab.getName()));
 
@@ -443,6 +468,12 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 		if (gridTab.isTreeTab())
 			AD_Tree_ID = MTree.getDefaultAD_Tree_ID (
 				Env.getAD_Client_ID(Env.getCtx()), gridTab.getKeyColumnName());
+
+		Vlayout div = new Vlayout();
+		div.setSclass("adtab-form");
+		formLayout.attachTo(div);
+		div.setStyle("overflow-y: visible;");
+		div.setSpacing("0px");
 
 		if (gridTab.isTreeTab() && AD_Tree_ID != 0)
 		{
@@ -467,14 +498,9 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 			}
 
 			Center center = new Center();
-			Vlayout div = new Vlayout();
-			div.appendChild(form);
 			center.appendChild(div);
 			ZKUpdateUtil.setVflex(div, "1");
 			ZKUpdateUtil.setHflex(div, "1");
-			div.setSclass("adtab-form");
-			div.setStyle("overflow-y: visible;");
-			div.setSpacing("0px");
 			layout.appendChild(center);
 
 			formContainer = layout;
@@ -483,13 +509,8 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 		}
 		else
 		{
-			Vlayout div = new Vlayout();
-			div.setSclass("adtab-form");
-			div.appendChild(form);
-			div.setStyle("overflow-y: visible;");
 			ZKUpdateUtil.setVflex(div, "1");
 			ZKUpdateUtil.setWidth(div, "100%");
-			div.setSpacing("0px");
 						
 			Borderlayout layout = new Borderlayout();
 			layout.setParent(this);
@@ -502,21 +523,14 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 			center.appendChild(div);
 			formContainer = layout;			
 		}
-		
-		form.getParent().appendChild(tabbox);
-		setGroupTabboxVisibility();
-		ZKUpdateUtil.setWidth(tabbox, "100%");
-		tabbox.setStyle("margin: 20px 0px 20px 0px; padding: 0px 20px 0px 20px; ");
-		if (ClientInfo.isMobile()) {
-			tabbox.setStyle("");
-			tabbox.setMold("accordion");
-		}
-		
 
-		form.getParent().appendChild(listPanel);
+		div.appendChild(listPanel);
         listPanel.setVisible(false);
         listPanel.setWindowNo(windowNo);
         listPanel.setADWindowPanel(winPanel);
+
+        if (getParent() != null && ClientInfo.isMobile() && formLayout.getRootComponent() != null)
+        	setupFormSwipeListener(formLayout.getRootComponent());
 
     }
 
@@ -527,13 +541,23 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
     }
 
 	private boolean isLabelAboveInput() {
-		if (isMobile())
-			if (ClientInfo.maxWidth(ClientInfo.EXTRA_SMALL_WIDTH - 1))
-				return MSysConfig.getBooleanValue(MSysConfig.ZK_FIELD_MOBILE_SMALL_WIDTH_LABEL_ABOVE_INPUT, true, Env.getAD_Client_ID(Env.getCtx()));
-			else
-				return MSysConfig.getBooleanValue(MSysConfig.ZK_FIELD_MOBILE_LABEL_ABOVE_INPUT, false, Env.getAD_Client_ID(Env.getCtx()));
-		else
-			return MSysConfig.getBooleanValue(MSysConfig.ZK_FIELD_LABEL_ABOVE_INPUT, false, Env.getAD_Client_ID(Env.getCtx()));
+		return isLabelAboveInput(isMobile(), ClientInfo.maxWidth(ClientInfo.EXTRA_SMALL_WIDTH - 1));
+	}
+
+	/**
+	 * Resolve default label-above-input policy from SysConfig for a given device/width classification.
+	 * @param mobile true when rendering for a mobile/tablet viewport
+	 * @param smallMobileWidth true when viewport width is below {@link ClientInfo#EXTRA_SMALL_WIDTH}
+	 * @return true if labels should render above inputs by default
+	 */
+	public static boolean isLabelAboveInput(boolean mobile, boolean smallMobileWidth) {
+		int clientId = Env.getAD_Client_ID(Env.getCtx());
+		if (mobile) {
+			if (smallMobileWidth)
+				return MSysConfig.getBooleanValue(MSysConfig.ZK_FIELD_MOBILE_SMALL_WIDTH_LABEL_ABOVE_INPUT, true, clientId);
+			return MSysConfig.getBooleanValue(MSysConfig.ZK_FIELD_MOBILE_LABEL_ABOVE_INPUT, false, clientId);
+		}
+		return MSysConfig.getBooleanValue(MSysConfig.ZK_FIELD_LABEL_ABOVE_INPUT, false, clientId);
 	}
 
     /**
@@ -549,446 +573,20 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
     	else
     	{
     		if (uiCreated) return;
-    		uiCreated = true;
-    	}
-    	
-    	fieldGroupContents = new HashMap<String, List<Row>>();
-    	fieldGroupHeaders = new HashMap<String, List<org.zkoss.zul.Row>>();
-    	allCollapsibleGroups = new ArrayList<Group>();
-    	
-    	tabGroupForms = new ArrayList<Grid>();
-    	fieldGroupTabHeaders = new HashMap<String, List<Tab>>();
-
-		// number of form columns
-    	int numCols=gridTab.getNumColumns();
-    	if (numCols <= 0) { 
-    		numCols=6;
     	}
 
-		//adapt layout for phone and tablet
-		int diffWithConfigureColumns = 0;
-		if (isMobile())
-		{
-			if (ClientInfo.maxWidth(ClientInfo.EXTRA_SMALL_WIDTH-1)) {
-				int limit = isLabelAboveInput() ? 1 : 3;
-	    		if (numCols > limit) {
-	    			diffWithConfigureColumns = numCols - limit;
-	    			numCols=limit;
-	    		}
-	    	} else if (ClientInfo.maxWidth(ClientInfo.MEDIUM_WIDTH-1)) {
-	    		if (numCols > 6) {
-	    			diffWithConfigureColumns = numCols - 6;
-	    			numCols=6;
-	    		}
-	    	}			
-		}
-    	
-    	this.numberOfFormColumns = numCols;
-    	
-    	if (update)
-    		form.getColumns().detach();
-    	// set size in percentage per column leaving a MARGIN on right
-    	Columns columns = new Columns();    	
-    	form.appendChild(columns);
-		// margin on right not needed for label above input layout
-    	double equalWidth = (isLabelAboveInput() ? 100.00d : 95.00d) / numCols;
-    	DecimalFormat decimalFormat = new DecimalFormat("0.00");
-    	decimalFormat.setRoundingMode(RoundingMode.DOWN);
-    	String columnWidth = decimalFormat.format(equalWidth);
-
-    	for (int h=0;h<(isLabelAboveInput() ? numCols : numCols+1);h++){
-    		Column col = new Column();
-    		if (h == numCols && !isLabelAboveInput()) {
-    			ZKUpdateUtil.setWidth(col, "5%");
-    		} else {
-    			ZKUpdateUtil.setWidth(col, columnWidth + "%");
+    	if (!update) {
+    		try {
+    			formLayout.buildLayout(layoutContext, false);
+    		} catch (RuntimeException | Error ex) {
+    			cleanupPartialInitialBuild();
+    			throw ex;
     		}
-    		columns.appendChild(col);
+    		uiCreated = true;
+    	} else {
+    		formLayout.buildLayout(layoutContext, true);
     	}
-
-    	if (update) {
-    		form.getRows().detach();
-    		rowList = null;
-    		currentGroup = null;
-    	}
-
-		if (isLabelAboveInput())
-			LayoutUtils.addSclass("form-label-above-input", form);
-
-    	Rows rows = form.newRows();
-        GridField fields[] = gridTab.getFields();
-        Row row = new Row();
-		// current x pointer
-        int actualxpos = 0;
-
-        String currentFieldGroup = null;
-        for (int i = 0; i < fields.length; i++)
-        {
-        	GridField field = fields[i];
-        	if (!field.isDisplayed())
-        		continue;
-
-        	if (field.isToolbarButton()) {
-        		WButtonEditor editor = null;
-        		if (update)
-        			editor = (WButtonEditor) findEditor(field);
-        		else
-        			editor = (WButtonEditor) WebEditorFactory.getEditor(gridTab, field, false);
-
-        		if (editor != null) {
-        			if (!update) {
-	        			if (windowPanel != null)
-	    					editor.addActionListener(windowPanel);
-	        			editor.setGridTab(this.getGridTab());
-	        			editor.setADTabpanel(this);
-	        			field.addPropertyChangeListener(editor);
-	        			editors.add(editor);
-	        			editor.getComponent().setId(field.getColumnName());
-	        			toolbarButtonEditors.add(editor);
-        			}
-                	if (field.isToolbarOnlyButton())
-                		continue;
-        		}
-        	}
-
-        	// field group
-        	String fieldGroup = field.getFieldGroup();
-        	if (!Util.isEmpty(fieldGroup) && !fieldGroup.equals(currentFieldGroup)
-        		&& !X_AD_FieldGroup.FIELDGROUPTYPE_DoNothing.equals(field.getFieldGroupType())) // group changed
-        	{
-        		currentFieldGroup = fieldGroup;
-
-				// fill remaining columns before moving to next row
-        		if (!isLabelAboveInput() && numCols - actualxpos + 1 > 0)
-        			row.appendCellChild(createSpacer(), numCols - actualxpos + 1);
-				else if (isLabelAboveInput() && (numCols - (actualxpos + 1) > 0))
-					row.appendCellChild(createSpacer(), numCols - (actualxpos + 1));
-				// tab or non tab field group
-        		if (currentTabGroupRows != null) {
-        			currentTabGroupRows.appendChild(row);
-        		} else {
-            		row.setGroup(currentGroup);
-            		rows.appendChild(row);
-        		}
-
-                if (rowList != null)
-        			rowList.add(row);
-
-        		List<org.zkoss.zul.Row> headerRows = new ArrayList<org.zkoss.zul.Row>();
-        		fieldGroupHeaders.put(fieldGroup, headerRows);
-
-        		rowList = new ArrayList<Row>();
-        		fieldGroupContents.put(fieldGroup, rowList);
-
-        		if (X_AD_FieldGroup.FIELDGROUPTYPE_Label.equals(field.getFieldGroupType()))
-        		{
-					// non collapsible group
-        			row = new Row();
-        			Label groupLabel = new Label(fieldGroup);
-        			row.appendCellChild(groupLabel, numCols);
-        			rows.appendChild(row);
-        			headerRows.add(row);
-
-        			row = new Row();
-        			Separator separator = new Separator();
-        			separator.setBar(true);
-        			row.appendCellChild(separator, numCols);
-        			rows.appendChild(row);
-        			headerRows.add(row);
-        			currentGroup = null;
-        			currentTabGroupRows = null;
-        		} else if(X_AD_FieldGroup.FIELDGROUPTYPE_Tab.equals(field.getFieldGroupType())) {
-        			// Create New Tab for FieldGroup
-            		List<Tab> headerTabs = new ArrayList<Tab>();
-            		fieldGroupTabHeaders.put(fieldGroup, headerTabs);
-
-        			Tabs tabs = tabbox.getTabs();
-    				if (tabs == null) {
-    					tabs = new Tabs();
-    					tabbox.appendChild(tabs);
-    					setGroupTabboxVisibility();
-    				}
-    				Tab tab = new Tab(fieldGroup);
-    				tabs.appendChild(tab);
-    				headerTabs.add(tab);
-
-    				Grid tabForm = new Grid();
-    				tabGroupForms.add(tabForm);
-    				ZKUpdateUtil.setHflex(tabForm, "1");
-    			    ZKUpdateUtil.setHeight(tabForm, null);
-    			    tabForm.setVflex(false);
-    			    tabForm.setSclass("grid-layout adwindow-form");
-
-    		    	Columns tabColumns = new Columns();
-    		    	tabForm.appendChild(tabColumns);
-    		    	double tabEqualWidth = 95.5d / numCols;
-    		    	DecimalFormat tabDecimalFormat = new DecimalFormat("0.00");
-    		    	decimalFormat.setRoundingMode(RoundingMode.DOWN);
-    		    	String tabColumnWidth = tabDecimalFormat.format(tabEqualWidth);
-    		    	for (int h=0;h<numCols+1;h++){
-    		    		Column col = new Column();
-    		    		if (h == numCols) {
-    		    			ZKUpdateUtil.setWidth(col, "4.5%");
-    		    		} else {
-    		    			ZKUpdateUtil.setWidth(col, tabColumnWidth + "%");
-    		    		}
-    		    		tabColumns.appendChild(col);
-    		    	}
-
-    		    	tabForm.appendChild(tabColumns);
-
-    			    Rows tabRows = tabForm.newRows();
-
-    				Tabpanels tabpanels = tabbox.getTabpanels();
-    				if (tabpanels == null) {
-    					tabpanels = new Tabpanels();
-    					ZKUpdateUtil.setWidth(tabpanels, "100%");
-    					tabbox.appendChild(tabpanels);
-    				}
-    				Tabpanel tp = new Tabpanel();
-    				tabpanels.appendChild(tp);
-    			    tp.setStyle(" padding: 20px 0px 20px 0px; ");
-    				tp.appendChild(tabForm);
-
-    				currentGroup = null;
-    				currentTabGroupRows = tabRows;
-        		}
-        		else
-        		{
-					// collapsible group
-        			Group rowg = new Group(fieldGroup);
-        			Cell cell = (Cell) rowg.getFirstChild();
-        			cell.setSclass("z-group-inner");
-        			cell.setColspan(numCols+1);
-
-    				allCollapsibleGroups.add(rowg);
-        			if (X_AD_FieldGroup.FIELDGROUPTYPE_Tab.equals(field.getFieldGroupType()) || field.getIsCollapsedByDefault())
-        			{
-        				rowg.setOpen(false);
-        			}
-        			currentTabGroupRows = null;
-        			currentGroup = rowg;
-        			rows.appendChild(rowg);
-        			headerRows.add(rowg);
-        		}
-
-        		row = new Row();
-        		actualxpos = 0;
-        	}
-
-			boolean paintLabel = ! (field.getDisplayType() == DisplayType.Button || field.getDisplayType() == DisplayType.YesNo || field.isFieldOnly());
-        	// get the column span for field
-			int columnSpan = field.getColumnSpan();
-			// get x position define at AD_Field
-        	int xpos = field.getXPosition();
-        	if (xpos + columnSpan > numCols && diffWithConfigureColumns > 0)
-        	{
-        		xpos = xpos - diffWithConfigureColumns;
-        		if (xpos <= 0)
-        			xpos = 1;
-				if (xpos > 1 && numCols == 3 && isLabelAboveInput())
-					xpos = 1;
-        		else if (xpos == 1 && !paintLabel && !isLabelAboveInput())
-        			xpos = 2;
-        	}
-
-			// condition to start new row
-        	if (xpos <= actualxpos) {
-        		// Fill remaining columns with spacers before moving to next row
-        		if (!isLabelAboveInput() && (numCols - actualxpos + 1 > 0))
-        			row.appendCellChild(createSpacer(), numCols - actualxpos + 1);
-				else if (isLabelAboveInput() && (numCols - (actualxpos + 1) > 0))
-					row.appendCellChild(createSpacer(), numCols - (actualxpos + 1));
-        		// Tab Group vs Grid Group
-        		if (currentTabGroupRows != null) {
-        			currentTabGroupRows.appendChild(row);
-        		} else {
-        			row.setGroup(currentGroup);
-            		rows.appendChild(row);
-        		}
-                if (rowList != null)
-        			rowList.add(row);
-				// start new row
-        		row=new Row();
-        		actualxpos = 0;
-        	}
-    		// Fill left side of field with space (if needed)
-        	if (!isLabelAboveInput() && (xpos-1 - actualxpos > 0))
-        		row.appendCellChild(createSpacer(), xpos-1 - actualxpos);
-
-        	// Ensure column span doesn't exceed remaining number of columns
-			int remainCols = numCols - actualxpos;
-    		if (columnSpan > remainCols)
-    			columnSpan = remainCols-1 > 0 ? remainCols-1 : 1;
-
-			// move current x pointer
-        	if (field.isHeading())
-        		actualxpos = xpos;
-        	else
-        		actualxpos = xpos + columnSpan-1 + (paintLabel && !isLabelAboveInput() ? 1 : 0);
-
-        	if (! field.isHeading()) {
-        		WEditor editor = update ? findEditor(field) : WebEditorFactory.getEditor(gridTab, field, false);
-
-        		if (editor != null) // Not heading only
-        		{
-        			if (!update)
-        			{
-        				String entityTypeInf = Env.IsShowTechnicalInfOnHelp(Env.getCtx())?"this.fieldEntityType());":"'');";
-        				editor.getComponent().setWidgetOverride("fieldHeader", HelpController.escapeJavascriptContent(field.getHeader()));
-        				editor.getComponent().setWidgetOverride("fieldDescription", HelpController.escapeJavascriptContent(field.getDescription()));
-        				editor.getComponent().setWidgetOverride("fieldHelp", HelpController.escapeJavascriptContent(field.getHelp()));
-        				editor.getComponent().setWidgetOverride("fieldEntityType", HelpController.escapeJavascriptContent(field.getEntityType()));
-        				editor.getComponent().setWidgetListener("onFocus", "zWatch.fire('onFieldTooltip', this, null, this.fieldHeader(), this.fieldDescription(), this.fieldHelp(),"+entityTypeInf);
-
-        				editor.setGridTab(this.getGridTab());
-        				field.addPropertyChangeListener(editor);
-        				editors.add(editor);
-        				editorComps.add(editor.getComponent());
-        			}
-        			if (paintLabel) {
-        				Div div = new Div();
-        				div.setSclass("form-label");
-        				Label label = editor.getLabel();
-        				div.appendChild(label);
-        				if (label.getDecorator() != null)
-        					div.appendChild(label.getDecorator());
-						if (isLabelAboveInput()) {
-							Div editorDiv = new Div();
-							editorDiv.appendChild(div);
-							editorDiv.appendChild(editor.getComponent());
-							row.appendCellChild(editorDiv, columnSpan);
-							row.getLastCell().setSclass("form-label-above-input");
-							// with label on top, space between field move from right align label to right side of input
-							if (numCols > 1)
-								row.appendCellChild(createSpacer(), 1);
-						} else {
-							row.appendCellChild(div, 1);
-						}
-        			}
-
-					if (!paintLabel) {
-						// no label, input only
-						row.appendCellChild(editor.getComponent(), columnSpan);
-						if (isLabelAboveInput()) {
-							row.appendCellChild(createSpacer(), 1);
-							row.setValign("bottom");
-						}
-					} else if (!isLabelAboveInput()) {
-						row.appendCellChild(editor.getComponent(), columnSpan);
-					}
-        			//to support float/absolute editor
-        			row.getLastCell().setStyle("position: relative; overflow: visible;");
-
-        			if (!update)
-        			{
-	        			if (editor instanceof WButtonEditor)
-	        			{
-	        				if (windowPanel != null)
-	        					((WButtonEditor)editor).addActionListener(windowPanel);
-	        			}
-	        			else
-	        			{
-	        				editor.addValueChangeListener(dataBinder);
-	        			}
-        			}
-
-        			//	Default Focus
-        			if (defaultFocusField == null && field.isDefaultFocus())
-        				defaultFocusField = editor;
-
-        			if (!update)
-        			{
-	        			//stretch component to fill grid cell
-	        			editor.fillHorizontal();
-
-	        			Component fellow = editor.getComponent().getFellowIfAny(field.getColumnName());
-	        			if (fellow == null) {
-	        				editor.getComponent().setId(field.getColumnName());
-	        			}
-
-	        			//setup editor context menu
-	        			WEditorPopupMenu popupMenu = editor.getPopupMenu();
-	        			if (popupMenu == null)
-	        			{
-	        				popupMenu = new WEditorPopupMenu(false, false, false, false, false, false, null);
-	        			}
-	        			if (popupMenu != null)
-	        			{
-	        				if (editor instanceof ContextMenuListener)
-	        					popupMenu.addMenuListener((ContextMenuListener)editor);
-	        				popupMenu.setId(field.getColumnName()+"-popup");
-	        				this.appendChild(popupMenu);
-	        				if (!field.isFieldOnly())
-	        				{
-	        					Label label = editor.getLabel();
-	        					if (ClientInfo.isMobile())
-	        					{
-	        						WEditorPopupMenu finalPopupMenu = popupMenu;
-	        						label.addEventListener(Events.ON_CLICK, evt-> finalPopupMenu.open(label, "after_start"));
-	        					}
-	        					else
-	        					{
-		        					if (popupMenu.isZoomEnabled() && editor instanceof IZoomableEditor)
-		        					{
-		        						label.addEventListener(Events.ON_CLICK, new ZoomListener((IZoomableEditor) editor));
-		        					}
-
-		        					popupMenu.addContextElement(label);
-	        					}
-	        				}
-	        				popupMenu.addSuggestion(field);
-	        				if(!ClientInfo.isMobile())
-	        				{
-	        					if (editor.getComponent() instanceof XulElement)
-	        					{
-	        						popupMenu.addContextElement((XulElement) editor.getComponent());
-	        					}
-	        				}
-	        			}
-        			}
-        		}
-        	}
-        	else // just heading
-        	{
-        		//display just a label if we are "heading only"
-        		Label label = new Label(field.getHeader());
-        		Div div = new Div();
-        		div.setSclass("form-label-heading");
-        		if (field.getAD_LabelStyle_ID() > 0) {
-            		MStyle style = MStyle.get(Env.getCtx(), field.getAD_LabelStyle_ID());
-            		String cssStyle = style.buildStyle(ThemeManager.getTheme(), field);
-            		if (MStyle.isSClass(cssStyle)) {
-    					String sclass = cssStyle.substring(MStyle.SCLASS_PREFIX.length());
-    					div.setSclass(sclass);
-    				} else if (MStyle.isZClass(cssStyle)) {
-    					String zclass = cssStyle.substring(MStyle.ZCLASS_PREFIX.length());
-    					div.setZclass(zclass);
-    				} else {
-    					div.setStyle(cssStyle);
-    				}
-        		}
-
-        		row.appendCellChild(createSpacer());
-        		div.appendChild(label);
-        		row.appendCellChild(div);
-        	}
-        }
-
-		// fill remaining columns
-		if (!isLabelAboveInput() && numCols - actualxpos + 1 > 0)
-			row.appendCellChild(createSpacer(), numCols - actualxpos + 1);
-		else if (isLabelAboveInput() && (numCols - (actualxpos + 1) > 0))
-			row.appendCellChild(createSpacer(), numCols - (actualxpos + 1));
-		// Tab Group vs Grid Group
-		if (currentTabGroupRows != null) {
-			currentTabGroupRows.appendChild(row);
-		} else {
-			row.setGroup(currentGroup);
-			rows.appendChild(row);
-		}
-        if (rowList != null)
-			rowList.add(row);
+    	allCollapsibleGroups = formLayout.getCollapsibleGroups();
 
         if (!update)
         	loadToolbarButtons();
@@ -1020,6 +618,242 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
     }
 
     /**
+     * Create context bridge for {@link IADTabpanelLayout}.
+     * @return layout context
+     */
+    protected ADTabpanelLayoutContext createLayoutContext() {
+    	return new ADTabpanelLayoutContext() {
+			@Override
+			public ADTabpanel getTabpanel() {
+				return ADTabpanel.this;
+			}
+			@Override
+			public GridTab getGridTab() {
+				return gridTab;
+			}
+			@Override
+			public AbstractADWindowContent getWindowPanel() {
+				return windowPanel;
+			}
+			@Override
+			public int getWindowNo() {
+				return windowNo;
+			}
+			@Override
+			public WEditor getOrCreateEditor(GridField field, boolean update) {
+				return ADTabpanel.this.getOrCreateEditor(field, update);
+			}
+			@Override
+			public boolean handleToolbarButton(GridField field, boolean update) {
+				return ADTabpanel.this.handleToolbarButton(field, update);
+			}
+			@Override
+			public Component createHeadingComponent(GridField field) {
+				return ADTabpanel.this.createHeadingComponent(field);
+			}
+			@Override
+			public boolean isLabelAboveInput() {
+				return ADTabpanel.this.isLabelAboveInput();
+			}
+			@Override
+			public boolean isMobile() {
+				return ADTabpanel.this.isMobile();
+			}
+			@Override
+			public List<WEditor> getEditors() {
+				return editors;
+			}
+			@Override
+			public List<Component> getEditorComponents() {
+				return editorComps;
+			}
+			@Override
+			public WEditor findEditor(GridField field) {
+				return ADTabpanel.this.findEditor(field);
+			}
+			@Override
+			public WEditor findEditorByComponent(Component component) {
+				if (component == null)
+					return null;
+				for (WEditor editor : editors) {
+					if (editor.getComponent() == component) {
+						return editor;
+					}
+				}
+				return null;
+			}
+			@Override
+			public void refreshDynamicDisplay(int col) {
+				dynamicDisplay(col);
+			}
+		};
+    }
+
+    /**
+     * Register toolbar button editor for a field.
+     * @param field button GridField
+     * @param update true when rebuilding UI
+     * @return true if field is toolbar-only
+     */
+    protected boolean handleToolbarButton(GridField field, boolean update) {
+    	WButtonEditor editor = update ? findToolbarButtonEditor(field)
+    			: (WButtonEditor) WebEditorFactory.getEditor(gridTab, field, false);
+    	if (editor != null) {
+    		if (!update) {
+    			if (windowPanel != null)
+    				editor.addActionListener(windowPanel);
+    			editor.setGridTab(this.getGridTab());
+    			editor.setADTabpanel(this);
+    			field.addPropertyChangeListener(editor);
+    			editors.add(editor);
+    			editor.getComponent().setId(field.getColumnName());
+    			toolbarButtonEditors.add(editor);
+    		}
+    		if (field.isToolbarOnlyButton())
+    			return true;
+    	}
+    	return false;
+    }
+
+    /**
+     * Find or create and wire a {@link WEditor} for a form field.
+     * @param field GridField
+     * @param update true when rebuilding UI
+     * @return WEditor or null
+     */
+    protected WEditor getOrCreateEditor(GridField field, boolean update) {
+    	WEditor editor = update ? findFormEditor(field) : WebEditorFactory.getEditor(gridTab, field, false);
+    	if (editor == null)
+    		return null;
+
+    	if (!update) {
+    		String entityTypeInf = Env.IsShowTechnicalInfOnHelp(Env.getCtx()) ? "this.fieldEntityType());" : "'');";
+    		editor.getComponent().setWidgetOverride("fieldHeader", HelpController.escapeJavascriptContent(field.getHeader()));
+    		editor.getComponent().setWidgetOverride("fieldDescription", HelpController.escapeJavascriptContent(field.getDescription()));
+    		editor.getComponent().setWidgetOverride("fieldHelp", HelpController.escapeJavascriptContent(field.getHelp()));
+    		editor.getComponent().setWidgetOverride("fieldEntityType", HelpController.escapeJavascriptContent(field.getEntityType()));
+    		editor.getComponent().setWidgetListener("onFocus", "zWatch.fire('onFieldTooltip', this, null, this.fieldHeader(), this.fieldDescription(), this.fieldHelp()," + entityTypeInf);
+
+    		editor.setGridTab(this.getGridTab());
+    		field.addPropertyChangeListener(editor);
+    		editors.add(editor);
+    		editorComps.add(editor.getComponent());
+
+    		if (editor instanceof WButtonEditor) {
+    			if (windowPanel != null)
+    				((WButtonEditor) editor).addActionListener(windowPanel);
+    		} else {
+    			editor.addValueChangeListener(dataBinder);
+    		}
+
+    		// Default Focus
+    		if (defaultFocusField == null && field.isDefaultFocus())
+    			defaultFocusField = editor;
+
+    		// stretch component to fill grid cell
+    		editor.fillHorizontal();
+
+    		Component fellow = editor.getComponent().getFellowIfAny(field.getColumnName());
+    		if (fellow == null) {
+    			editor.getComponent().setId(field.getColumnName());
+    		}
+
+    		// setup editor context menu
+    		WEditorPopupMenu popupMenu = editor.getPopupMenu();
+    		if (popupMenu == null) {
+    			popupMenu = new WEditorPopupMenu(false, false, false, false, false, false, null);
+    		}
+    		if (popupMenu != null) {
+    			if (editor instanceof ContextMenuListener)
+    				popupMenu.addMenuListener((ContextMenuListener) editor);
+    			popupMenu.setId(field.getColumnName() + "-popup");
+    			this.appendChild(popupMenu);
+    			if (!field.isFieldOnly()) {
+    				Label label = editor.getLabel();
+    				if (ClientInfo.isMobile()) {
+    					WEditorPopupMenu finalPopupMenu = popupMenu;
+    					label.addEventListener(Events.ON_CLICK, evt -> finalPopupMenu.open(label, "after_start"));
+    				} else {
+    					if (popupMenu.isZoomEnabled() && editor instanceof IZoomableEditor) {
+    						label.addEventListener(Events.ON_CLICK, new ZoomListener((IZoomableEditor) editor));
+    					}
+    					popupMenu.addContextElement(label);
+    				}
+    			}
+    			popupMenu.addSuggestion(field);
+    			if (!ClientInfo.isMobile()) {
+    				if (editor.getComponent() instanceof XulElement) {
+    					popupMenu.addContextElement((XulElement) editor.getComponent());
+    				}
+    			}
+    		}
+    	} else if (defaultFocusField == null && field.isDefaultFocus()) {
+    		defaultFocusField = editor;
+    	}
+
+    	return editor;
+    }
+
+    /**
+     * Roll back partial editor registrations, listeners, popup menus, and layout components
+     * created before an initial {@link IADTabpanelLayout#buildLayout} failure so a subsequent
+     * retry starts from a clean state.
+     */
+    private void cleanupPartialInitialBuild() {
+    	for (WEditor editor : editors) {
+    		GridField field = editor.getGridField();
+    		if (field != null) {
+    			field.removePropertyChangeListener(editor);
+    			Component popup = getFellowIfAny(field.getColumnName() + "-popup");
+    			if (popup instanceof WEditorPopupMenu) {
+    				popup.detach();
+    			}
+    		}
+    		if (editor instanceof WButtonEditor buttonEditor) {
+    			if (windowPanel != null) {
+    				buttonEditor.removeActionListener(windowPanel);
+    			}
+    		} else {
+    			editor.removeValuechangeListener(dataBinder);
+    		}
+    	}
+    	editors.clear();
+    	editorComps.clear();
+    	toolbarButtonEditors.clear();
+    	defaultFocusField = null;
+    	allCollapsibleGroups = null;
+    	if (formLayout != null) {
+    		formLayout.clearLayout();
+    	}
+    }
+
+    /**
+     * Create heading component for a heading-only {@link GridField}.
+     * @param field heading GridField
+     * @return Div containing styled Label
+     */
+    protected Component createHeadingComponent(GridField field) {
+    	Label label = new Label(field.getHeader());
+    	Div div = new Div();
+    	div.setSclass("form-label-heading");
+    	if (field.getAD_LabelStyle_ID() > 0) {
+    		MStyle style = MStyle.get(Env.getCtx(), field.getAD_LabelStyle_ID());
+    		String cssStyle = style.buildStyle(ThemeManager.getTheme(), field);
+    		if (MStyle.isSClass(cssStyle)) {
+    			String sclass = cssStyle.substring(MStyle.SCLASS_PREFIX.length());
+    			div.setSclass(sclass);
+    		} else if (MStyle.isZClass(cssStyle)) {
+    			String zclass = cssStyle.substring(MStyle.ZCLASS_PREFIX.length());
+    			div.setZclass(zclass);
+    		} else {
+    			div.setStyle(cssStyle);
+    		}
+    	}
+    	div.appendChild(label);
+    	return div;
+    }
+
+    /**
      * Find editor for field
      * @param field
      * @return {@link WEditor} or null if not found
@@ -1027,6 +861,22 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 	private WEditor findEditor(GridField field) {
 		for(WEditor editor : editors) {
 			if (editor.getGridField() == field)
+				return editor;
+		}
+		return null;
+	}
+
+	private WButtonEditor findToolbarButtonEditor(GridField field) {
+		for (WButtonEditor editor : toolbarButtonEditors) {
+			if (editor.getGridField() == field)
+				return editor;
+		}
+		return null;
+	}
+
+	private WEditor findFormEditor(GridField field) {
+		for (WEditor editor : editors) {
+			if (editor.getGridField() == field && !toolbarButtonEditors.contains(editor))
 				return editor;
 		}
 		return null;
@@ -1062,10 +912,6 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
         }
 	}
 
-	private Component createSpacer() {
-		return new Space();
-	}
-
 	@Override
 	public void dynamicDisplay (int col)
 	{
@@ -1075,25 +921,20 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
         }
 
         //css animation for slide
-        if (form.getSclass() != null && form.getSclass().contains(SLIDE_RIGHT_OUT_CSS)) {
+        HtmlBasedComponent formRoot = formLayout.getRootComponent();
+        if (formRoot != null && formRoot.getSclass() != null && formRoot.getSclass().contains(SLIDE_RIGHT_OUT_CSS)) {
         	Executions.schedule(getDesktop(), e -> {
-        		LayoutUtils.removeSclass(SLIDE_RIGHT_OUT_CSS, form);
-        		LayoutUtils.addSclass(SLIDE_RIGHT_IN_CSS, form);
-        		Executions.schedule(getDesktop(), e1 -> onAfterSlide(e1), new Event("onAfterSlide", form));
-        	}, new Event("onAfterSlideRightOut", form));
-        } else if (form.getSclass() != null && form.getSclass().contains(SLIDE_LEFT_OUT_CSS)) {
+        		LayoutUtils.removeSclass(SLIDE_RIGHT_OUT_CSS, formRoot);
+        		LayoutUtils.addSclass(SLIDE_RIGHT_IN_CSS, formRoot);
+        		Executions.schedule(getDesktop(), e1 -> onAfterSlide(e1), new Event("onAfterSlide", formRoot));
+        	}, new Event("onAfterSlideRightOut", formRoot));
+        } else if (formRoot != null && formRoot.getSclass() != null && formRoot.getSclass().contains(SLIDE_LEFT_OUT_CSS)) {
         	Executions.schedule(getDesktop(), e -> {
-        		LayoutUtils.removeSclass(SLIDE_LEFT_OUT_CSS, form);
-        		LayoutUtils.addSclass(SLIDE_LEFT_IN_CSS, form);
-        		Executions.schedule(getDesktop(), e1 -> onAfterSlide(e1), new Event("onAfterSlide", form));
-        	}, new Event("onAfterSlideLeftOut", form));
+        		LayoutUtils.removeSclass(SLIDE_LEFT_OUT_CSS, formRoot);
+        		LayoutUtils.addSclass(SLIDE_LEFT_IN_CSS, formRoot);
+        		Executions.schedule(getDesktop(), e1 -> onAfterSlide(e1), new Event("onAfterSlide", formRoot));
+        	}, new Event("onAfterSlideLeftOut", formRoot));
         }
-        
-    	List<Group> collapsedGroups = new ArrayList<Group>();
-    	for (Group group : allCollapsibleGroups) {
-    		if (! group.isOpen())
-    			collapsedGroups.add(group);
-    	}
 
         //  Selective
         if (col > 0)
@@ -1110,6 +951,10 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 				for (WEditor comp : editors)
 				{
 					comp.updateStyle();
+				}
+				if (formLayout.hasDynamicDisplayDependency(columnName))
+				{
+					formLayout.dynamicDisplay(layoutContext, col);
 				}
                 return;
             }
@@ -1151,140 +996,8 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
             comp.updateStyle();
         }   //  all components
 
-        //hide row if all editor within the row is invisible
-        List<Component> rows = form.getRows().getChildren();
-        for (Component comp : rows)
-        {
-        	if (comp instanceof Row) {
-            	Row row = (Row) comp;
-            	boolean visible = false;
-            	boolean editorRow = false;
-            	for (Component cellComponent : row.getChildren())
-            	{
-            		Component component = cellComponent.getFirstChild();
-					if (isLabelAboveInput() && component instanceof Div div && component.getFirstChild() != null)
-						component = div.getFirstChild().getNextSibling();
-            		if (editorComps.contains(component))
-            		{
-            			editorRow = true;
-            			// open the group if there is a mandatory unfilled field
-            			WEditor editor = editors.get(editorComps.indexOf(component));
-            			if (editor != null
-            					&& row.getGroup() != null 
-            					&& ! row.getGroup().isOpen()
-            					&& editor.isMandatoryStyle()) {
-            				row.getGroup().setOpen(true);
-            				if (collapsedGroups.contains(row.getGroup())) {
-            					collapsedGroups.remove(row.getGroup());
-            				}
-            			}
-            			if (component.isVisible())
-            			{
-            				visible = true;
-            				break;
-            			}
-            		}
-            	}
-            	if (editorRow && (row.isVisible() != visible))
-            	{
-            		row.setAttribute(Group.GROUP_ROW_VISIBLE_KEY, visible ? "true" : "false");
-            		row.setVisible(visible);
-            	}
-        	}
-        }
+        formLayout.dynamicDisplay(layoutContext, col);
 
-        //hide row if all editor within the row is invisible in Tabbox grid
-        for(Grid tabForm: tabGroupForms) {
-            List<Component> tabrows = tabForm.getRows().getChildren();
-            for (Component comp : tabrows)
-            {
-            	if (comp instanceof Row) {
-                	Row row = (Row) comp;
-                	boolean visible = false;
-                	boolean editorRow = false;
-                	for (Component cellComponent : row.getChildren())
-                	{
-                		Component component = cellComponent.getFirstChild();
-						if (isLabelAboveInput() && component instanceof Div div)
-							component = div.getFirstChild();
-                		if (editorComps.contains(component))
-                		{
-                			editorRow = true;
-                			if (component.isVisible())
-                			{
-                				visible = true;
-                				break;
-                			}
-                		}
-                	}
-                	if (editorRow && (row.isVisible() != visible))
-                	{
-                		row.setVisible(visible);
-                	}
-            	}
-            }
-        }
-        
-        //hide fieldgroup if all editor row within the fieldgroup is invisible
-        for(Iterator<Entry<String, List<org.zkoss.zul.Row>>> i = fieldGroupHeaders.entrySet().iterator(); i.hasNext();)
-        {
-        	Map.Entry<String, List<org.zkoss.zul.Row>> entry = i.next();
-        	List<Row> contents = fieldGroupContents.get(entry.getKey());
-        	boolean visible = false;
-        	for (Row row : contents)
-        	{
-        		if (row.isVisible())
-        		{
-        			visible = true;
-        			break;
-        		}
-        	}
-        	List<org.zkoss.zul.Row> headers = entry.getValue();
-        	for(org.zkoss.zul.Row row : headers)
-        	{
-        		if (row.isVisible() != visible)
-        			row.setVisible(visible);
-        	}
-        }
-        
-        // Check Field Group Tabs and Hide if all rows are invisible        
-        Tab visibleTab = null;	// Change Selected Tab which will become invisible to another Tab
-        boolean isSelectedTabInvisible = false;
-        for(Iterator<Entry<String, List<Tab>>> i = fieldGroupTabHeaders.entrySet().iterator(); i.hasNext();)
-        {
-        	Map.Entry<String, List<Tab>> entry = i.next();
-        	List<Row> contents = fieldGroupContents.get(entry.getKey());
-        	boolean visible = false;
-        	for (Row row : contents)
-        	{
-        		if (row.isVisible())
-        		{
-        			visible = true;
-        			break;
-        		}
-        	}
-        	List<Tab> tabs = entry.getValue();
-
-        	for(Tab tab : tabs)
-        	{
-        		if (tab.isVisible() != visible) {
-        			if(tab.isSelected() && !visible)
-        				isSelectedTabInvisible = true;
-        			tab.setVisible(visible);
-        		}
-        		if(tab.isVisible())
-        			visibleTab = tab;
-        	}
-        }
-
-        if(isSelectedTabInvisible && visibleTab != null) {
-    		tabbox.setSelectedTab(visibleTab);
-        }
-        // collapse the groups closed
-        for (Group group : collapsedGroups) {
-        	group.setOpen(false);
-        }
-        
         if (listPanel.isVisible()) {
         	listPanel.dynamicDisplay(col);
         }
@@ -1309,8 +1022,12 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 		try {
 			Thread.sleep(500);
 		} catch (InterruptedException e1) {}
-		LayoutUtils.removeSclass(SLIDE_LEFT_IN_CSS, form);
-		LayoutUtils.removeSclass(SLIDE_RIGHT_IN_CSS, form);
+		HtmlBasedComponent formRoot = (e != null && e.getTarget() instanceof HtmlBasedComponent target)
+				? target : formLayout.getRootComponent();
+		if (formRoot != null) {
+			LayoutUtils.removeSclass(SLIDE_LEFT_IN_CSS, formRoot);
+			LayoutUtils.removeSclass(SLIDE_RIGHT_IN_CSS, formRoot);
+		}
 	}
 
 	/**
@@ -1484,14 +1201,15 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 		WEditor toFocus = null;
 		
 		if (defaultFocusField != null 
-				&& defaultFocusField.isVisible() && defaultFocusField.isReadWrite() && defaultFocusField.getComponent().getParent() != null
+				&& isEditorEffectivelyVisible(defaultFocusField) && defaultFocusField.isReadWrite()
 				&& !(defaultFocusField instanceof WImageEditor)) {
 			toFocus = defaultFocusField;
 		}
 		else
-		{		
-			for (WEditor editor : editors) {
-				if (editor.isVisible() && editor.isReadWrite() && editor.getComponent().getParent() != null
+		{
+			List<WEditor> orderedEditors = formLayout != null ? formLayout.getFocusOrderEditors(editors) : editors;
+			for (WEditor editor : orderedEditors) {
+				if (isEditorEffectivelyVisible(editor) && editor.isReadWrite()
 					&& !(editor instanceof WImageEditor)) {
 					toFocus = editor;
 					break;
@@ -1501,6 +1219,36 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 		if (toFocus != null) {
 			focusToEditor(toFocus, checkCurrent);
 		}
+	}
+
+	private boolean isEditorEffectivelyVisible(WEditor editor) {
+		if (editor == null || !editor.isVisible() || editor.getComponent() == null) {
+			return false;
+		}
+		Component parent = editor.getComponent().getParent();
+		if (parent == null) {
+			return false;
+		}
+		while (parent != null && parent != this) {
+			if (!parent.isVisible()) {
+				return false;
+			}
+			if (parent instanceof Groupbox gb && !gb.isOpen()) {
+				return false;
+			}
+			if (parent instanceof org.zkoss.zul.Tabpanel tp) {
+				org.zkoss.zul.Tab linkedTab = tp.getLinkedTab();
+				if (linkedTab == null || !linkedTab.isVisible() || !linkedTab.isSelected()) {
+					return false;
+				}
+			}
+			if (parent instanceof org.adempiere.webui.component.Row row
+					&& row.getGroup() != null && !row.getGroup().isOpen()) {
+				return false;
+			}
+			parent = parent.getParent();
+		}
+		return parent == this;
 	}
 
     @SuppressWarnings("unchecked")
@@ -1968,17 +1716,18 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 
 	@Override
 	public void switchRowPresentation() {
-		if (form.isVisible()) {
-			form.setVisible(false);
-			((HtmlBasedComponent)form.getParent()).setStyle("");
+		HtmlBasedComponent formRoot = formLayout.getRootComponent();
+		if (formLayout.isVisible()) {
+			formLayout.setVisible(false);
+			if (formRoot != null && formRoot.getParent() instanceof HtmlBasedComponent parent)
+				parent.setStyle("");
 		} else {
-			form.setVisible(true);
-			((HtmlBasedComponent)form.getParent()).setStyle("overflow-y: visible;");
+			formLayout.setVisible(true);
+			if (formRoot != null && formRoot.getParent() instanceof HtmlBasedComponent parent)
+				parent.setStyle("overflow-y: visible;");
 		}
 		
-		setGroupTabboxVisibility();
-		
-		listPanel.setVisible(!form.isVisible());
+		listPanel.setVisible(!formLayout.isVisible());
 		if (listPanel.isVisible()) {
 			listPanel.refresh(gridTab);
 			listPanel.scrollToCurrentRow();
@@ -2058,7 +1807,7 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 
 	@Override
 	public void focus() {
-		if (form.isVisible() && !isMobile())
+		if (formLayout.isVisible() && !isMobile())
 			this.focusToFirstEditor(true);
 		else
 			listPanel.focus();
@@ -2069,10 +1818,20 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 	 * @param columnName
 	 */
 	public void setFocusToField(String columnName) {
-		if (formContainer.isVisible()) {
+		if (!listPanel.isVisible()) {
 			for (WEditor editor : editors) {
+				if (toolbarButtonEditors.contains(editor)) {
+					continue;
+				}
 				if (columnName.equals(editor.getColumnName())) {
-					Clients.response(new AuFocus(editor.getComponent()));
+					if (editor.isVisible()) {
+						if (formLayout != null) {
+							formLayout.revealEditor(editor);
+						}
+						if (isEditorEffectivelyVisible(editor)) {
+							Clients.response(new AuFocus(editor.getComponent()));
+						}
+					}
 					break;
 				}
 			}
@@ -2246,13 +2005,14 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 	@Override
 	public void focusToNextEditor(WEditor ref) {
 		boolean found = false;
-		for (WEditor editor : editors) {
+		List<WEditor> orderedEditors = formLayout != null ? formLayout.getFocusOrderEditors(editors) : editors;
+		for (WEditor editor : orderedEditors) {
 			if (editor == ref) {
 				found = true;
 				continue;
 			}
 			if (found) {
-				if (editor.isVisible() && editor.isReadWrite()
+				if (isEditorEffectivelyVisible(editor) && editor.isReadWrite()
 					// note, no auto focus on next button - if interested in
 					// focusing next button must implement to check if the button
 					// is just showin in toolbar, just focus on window fields must be auto focused
@@ -2296,8 +2056,8 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 		super.setParent(parent);
 		if (parent != null) {
 			listPanel.onADTabPanelParentChanged();
-			if (ClientInfo.isMobile())
-				setupFormSwipeListener(form);
+			if (ClientInfo.isMobile() && formLayout.getRootComponent() != null)
+				setupFormSwipeListener(formLayout.getRootComponent());
 		}
 	}
 
@@ -2380,25 +2140,9 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 	 */
 	protected void onClientInfo() {
 		if (!uiCreated || gridTab == null) return;
-		int numCols=gridTab.getNumColumns();
-    	if (numCols <= 0) {
-    		numCols=6;
-    	}
-
-    	if (ClientInfo.maxWidth(ClientInfo.EXTRA_SMALL_WIDTH-1)) {
-    		if (numCols > 3) {
-    			numCols=3;
-    		}
-    	} else if (ClientInfo.maxWidth(ClientInfo.MEDIUM_WIDTH-1)) {
-    		if (numCols > 6) {
-    			numCols=6;
-    		}
-    	}
-		if (numCols > 0 && numCols != numberOfFormColumns) {
-			createUI(true);
-			dynamicDisplay(0);
-		}
-	};
+		formLayout.onClientInfo(layoutContext);
+		allCollapsibleGroups = formLayout.getCollapsibleGroups();
+	}
 	
 	/**
 	 * Is client using mobile browser
@@ -2437,17 +2181,6 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 		}
 		
 		return hasQuickForm;
-	}
-	
-	/**
-	 * Set Visibility for {@link #tabbox} based on {@link #form} Visibility and whether {@link #tabbox} is empty
-	 */
-	private void setGroupTabboxVisibility() {
-		boolean isGroupTabVisible = false;
-		if(tabbox.getChildren() != null && tabbox.getChildren().size() > 0) {
-			isGroupTabVisible = form.isVisible();
-		}
-		tabbox.setVisible(isGroupTabVisible);
 	}
 
 	@Override

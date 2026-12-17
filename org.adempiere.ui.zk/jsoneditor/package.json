@@ -1,0 +1,25 @@
+{
+  "name": "idempiere-json-editor-bundle",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CodeMirror 6 + vscode-json-languageservice bundle for iDempiere JsonCodeEditor",
+  "scripts": {
+    "build": "node build.js"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.20.4",
+    "@codemirror/commands": "6.11.2",
+    "@codemirror/lang-json": "6.0.2",
+    "@codemirror/language": "6.13.1",
+    "@codemirror/lint": "6.9.8",
+    "@codemirror/search": "6.7.3",
+    "@codemirror/state": "6.7.6",
+    "@codemirror/view": "6.44.3",
+    "@lezer/highlight": "1.2.5",
+    "vscode-json-languageservice": "5.7.2",
+    "vscode-languageserver-textdocument": "1.0.16"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

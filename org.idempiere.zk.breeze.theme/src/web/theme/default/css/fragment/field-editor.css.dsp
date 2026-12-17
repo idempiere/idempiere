@@ -34,7 +34,9 @@
 .editor-button {
 	padding: 0px;
 	margin: 0px;
-	display: inline-block;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
 	background-color: transparent;
 	background-image: none;
 	width: 20px;

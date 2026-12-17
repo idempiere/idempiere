@@ -1,0 +1,407 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://docs.idempiere.org/schemas/tab-layout-config.v1.schema.json",
+  "title": "iDempiere Tab LayoutConfig (v1)",
+  "description": "Structured JSON layout configuration schema for AD_Tab.LayoutConfig and AD_UserDef_Tab.LayoutConfig used by CssGridTabpanelLayout in iDempiere 14+.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri",
+      "description": "Optional JSON Schema URI for editor validation and autocompletion."
+    },
+    "version": {
+      "type": "integer",
+      "const": 1,
+      "default": 1,
+      "description": "Layout configuration schema version (currently 1)."
+    },
+    "columns": {
+      "$ref": "#/$defs/gridBound",
+      "default": 12,
+      "description": "Default CSS Grid column count (1–24)."
+    },
+    "columnTemplate": {
+      "$ref": "#/$defs/columnTemplate"
+    },
+    "gap": {
+      "$ref": "#/$defs/cssGapLength"
+    },
+    "density": {
+      "type": "string",
+      "enum": ["compact", "comfortable", "spacious"],
+      "default": "comfortable",
+      "description": "Spacing density preset."
+    },
+    "labelPlacement": {
+      "$ref": "#/$defs/labelPlacement",
+      "default": "left",
+      "description": "Default label placement for fields in the form."
+    },
+    "labelWidth": {
+      "$ref": "#/$defs/cssSingleLength",
+      "description": "CSS width for left-aligned labels (e.g., 150px, clamp(110px, 28%, 170px))."
+    },
+    "reflowHidden": {
+      "type": "boolean",
+      "default": false,
+      "description": "Controls whether hidden fields reflow in the grid."
+    },
+    "unreferencedFields": {
+      "type": "string",
+      "enum": ["append", "hide"],
+      "default": "append",
+      "description": "Handling for displayed AD_Fields not referenced in items: append at bottom or hide."
+    },
+    "mobileMode": {
+      "type": "string",
+      "enum": ["responsive", "relational", "legacy"],
+      "default": "responsive",
+      "description": "Mobile device layout behavior: responsive (collapse JSON layout via breakpoints), relational (fall back to relational CSS Grid field order on mobile), or legacy (fall back to legacy Grid layout on mobile)."
+    },
+    "breakpoints": {
+      "type": "object",
+      "description": "Named @container responsive breakpoints. Column caps must be non-increasing as maxWidth decreases, and equal-width breakpoints must not conflict on columns or labelPlacement.",
+      "propertyNames": {
+        "minLength": 1,
+        "pattern": "\\S"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/breakpoint"
+      }
+    },
+    "items": {
+      "type": "array",
+      "description": "Ordered list of top-level layout nodes. Maximum nesting depth is 12.",
+      "items": {
+        "$ref": "#/$defs/nonTabNode"
+      }
+    }
+  },
+  "$defs": {
+    "gridBound": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 24
+    },
+    "labelPlacement": {
+      "type": "string",
+      "enum": ["left", "above", "none"],
+      "description": "Label position relative to the field editor."
+    },
+    "sclass": {
+      "type": "string",
+      "pattern": "^[a-zA-Z0-9_-]+([ \\t]+[a-zA-Z0-9_-]+)*$",
+      "description": "Space-separated CSS class tokens (alphanumeric, hyphen, underscore)."
+    },
+    "cssGapLength": {
+      "type": "string",
+      "pattern": "^(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))(?:[ \\t]+(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch)))?$|^clamp\\([ \\t]*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))[ \\t]*,[ \\t]*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch|cqi|vw))[ \\t]*,[ \\t]*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))[ \\t]*\\)$",
+      "description": "Safe CSS length, row/column length pair (e.g., 8px 12px), or clamp() expression."
+    },
+    "cssSingleLength": {
+      "type": "string",
+      "pattern": "^(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))$|^clamp\\([ \\t]*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))[ \\t]*,[ \\t]*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch|cqi|vw))[ \\t]*,[ \\t]*(?:0|\\d+(?:\\.\\d+)?(?:px|rem|em|%|ch))[ \\t]*\\)$",
+      "description": "Safe single CSS length (e.g., 150px, 10rem) or clamp() expression."
+    },
+    "columnTemplate": {
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^[0-9a-zA-Z.%(), \\t+\\-*/]+$",
+      "description": "Safe CSS grid-template-columns value (e.g., 2fr 1fr, repeat(3, minmax(0, 1fr))). Only repeat, minmax, fit-content, clamp, min, max, and calc functions with balanced parentheses and repeat count <= 24 are allowed."
+    },
+    "breakpoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxWidth"],
+      "properties": {
+        "maxWidth": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 10000,
+          "description": "Maximum container width in pixels (100–10000)."
+        },
+        "columns": {
+          "$ref": "#/$defs/gridBound",
+          "description": "Column count cap at this breakpoint (1–24)."
+        },
+        "labelPlacement": {
+          "$ref": "#/$defs/labelPlacement"
+        }
+      }
+    },
+    "nonTabNode": {
+      "oneOf": [
+        { "$ref": "#/$defs/gridNode" },
+        { "$ref": "#/$defs/sectionNode" },
+        { "$ref": "#/$defs/accordionSectionNode" },
+        { "$ref": "#/$defs/tabsNode" },
+        { "$ref": "#/$defs/fieldNode" },
+        { "$ref": "#/$defs/fieldGroupNode" },
+        { "$ref": "#/$defs/remainingNode" },
+        { "$ref": "#/$defs/spacerNode" },
+        { "$ref": "#/$defs/dividerNode" }
+      ]
+    },
+    "gridNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "grid" },
+        "id": { "type": "string", "description": "Optional node identifier." },
+        "columns": { "$ref": "#/$defs/gridBound" },
+        "columnTemplate": { "$ref": "#/$defs/columnTemplate" },
+        "gap": { "$ref": "#/$defs/cssGapLength" },
+        "colStart": { "$ref": "#/$defs/gridBound" },
+        "colSpan": { "$ref": "#/$defs/gridBound" },
+        "rowSpan": { "$ref": "#/$defs/gridBound" },
+        "labelPlacement": { "$ref": "#/$defs/labelPlacement" },
+        "labelWidth": { "$ref": "#/$defs/cssSingleLength" },
+        "sclass": { "$ref": "#/$defs/sclass" },
+        "displayLogic": {
+          "type": "string",
+          "description": "iDempiere display logic expression controlling container visibility."
+        },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonTabNode" }
+        }
+      }
+    },
+    "sectionNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "section" },
+        "id": { "type": "string", "description": "Optional node identifier." },
+        "variant": {
+          "type": "string",
+          "enum": ["plain", "label", "collapsible", "card"],
+          "default": "plain",
+          "description": "Visual section style."
+        },
+        "title": {
+          "type": "string",
+          "description": "Section title (supports @Message@ / @Element@ translation syntax)."
+        },
+        "collapsed": {
+          "type": "boolean",
+          "default": false,
+          "description": "Initial collapsed state (for collapsible sections)."
+        },
+        "columns": { "$ref": "#/$defs/gridBound" },
+        "columnTemplate": { "$ref": "#/$defs/columnTemplate" },
+        "gap": { "$ref": "#/$defs/cssGapLength" },
+        "colStart": { "$ref": "#/$defs/gridBound" },
+        "colSpan": { "$ref": "#/$defs/gridBound" },
+        "rowSpan": { "$ref": "#/$defs/gridBound" },
+        "labelPlacement": { "$ref": "#/$defs/labelPlacement" },
+        "labelWidth": { "$ref": "#/$defs/cssSingleLength" },
+        "sclass": { "$ref": "#/$defs/sclass" },
+        "displayLogic": {
+          "type": "string",
+          "description": "iDempiere display logic expression controlling section visibility."
+        },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonTabNode" }
+        }
+      }
+    },
+    "accordionSectionNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "variant"],
+      "properties": {
+        "type": { "const": "section" },
+        "id": { "type": "string", "description": "Optional node identifier." },
+        "variant": { "const": "accordion" },
+        "title": {
+          "type": "string",
+          "description": "Optional accordion title (supports @Message@ / @Element@ translation syntax)."
+        },
+        "exclusive": {
+          "type": "boolean",
+          "default": true,
+          "description": "When true, expanding one accordion pane collapses sibling panes."
+        },
+        "colStart": { "$ref": "#/$defs/gridBound" },
+        "colSpan": { "$ref": "#/$defs/gridBound" },
+        "rowSpan": { "$ref": "#/$defs/gridBound" },
+        "labelPlacement": { "$ref": "#/$defs/labelPlacement" },
+        "labelWidth": { "$ref": "#/$defs/cssSingleLength" },
+        "sclass": { "$ref": "#/$defs/sclass" },
+        "displayLogic": {
+          "type": "string",
+          "description": "iDempiere display logic expression controlling accordion visibility."
+        },
+        "items": {
+          "type": "array",
+          "description": "Direct children of an accordion must be non-accordion section nodes.",
+          "items": { "$ref": "#/$defs/sectionNode" }
+        }
+      }
+    },
+    "tabsNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "tabs" },
+        "id": { "type": "string", "description": "Optional node identifier." },
+        "colStart": { "$ref": "#/$defs/gridBound" },
+        "colSpan": { "$ref": "#/$defs/gridBound" },
+        "rowSpan": { "$ref": "#/$defs/gridBound" },
+        "labelPlacement": { "$ref": "#/$defs/labelPlacement" },
+        "labelWidth": { "$ref": "#/$defs/cssSingleLength" },
+        "sclass": { "$ref": "#/$defs/sclass" },
+        "displayLogic": {
+          "type": "string",
+          "description": "iDempiere display logic expression controlling tabs container visibility."
+        },
+        "items": {
+          "type": "array",
+          "description": "Direct children of a tabs container must be tab nodes.",
+          "items": { "$ref": "#/$defs/tabNode" }
+        }
+      }
+    },
+    "tabNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "tab" },
+        "id": { "type": "string", "description": "Optional node identifier." },
+        "title": {
+          "type": "string",
+          "description": "Tab caption (supports @Message@ / @Element@ translation syntax)."
+        },
+        "columns": { "$ref": "#/$defs/gridBound" },
+        "columnTemplate": { "$ref": "#/$defs/columnTemplate" },
+        "gap": { "$ref": "#/$defs/cssGapLength" },
+        "labelPlacement": { "$ref": "#/$defs/labelPlacement" },
+        "labelWidth": { "$ref": "#/$defs/cssSingleLength" },
+        "sclass": { "$ref": "#/$defs/sclass" },
+        "displayLogic": {
+          "type": "string",
+          "description": "iDempiere display logic expression controlling tab visibility."
+        },
+        "items": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/nonTabNode" }
+        }
+      }
+    },
+    "fieldNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "columnName"],
+      "properties": {
+        "type": { "const": "field" },
+        "id": { "type": "string", "description": "Optional node identifier." },
+        "columnName": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "AD_Column.ColumnName of the field to place (must be unique across the layout)."
+        },
+        "colStart": { "$ref": "#/$defs/gridBound" },
+        "colSpan": { "$ref": "#/$defs/gridBound" },
+        "rowSpan": { "$ref": "#/$defs/gridBound" },
+        "labelPlacement": { "$ref": "#/$defs/labelPlacement" },
+        "labelWidth": { "$ref": "#/$defs/cssSingleLength" },
+        "sclass": { "$ref": "#/$defs/sclass" }
+      }
+    },
+    "fieldGroupNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "anyOf": [
+        { "required": ["fieldGroupUU"] },
+        { "required": ["fieldGroup"] }
+      ],
+      "properties": {
+        "type": { "const": "fieldGroup" },
+        "id": { "type": "string", "description": "Optional node identifier." },
+        "fieldGroupUU": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "AD_FieldGroup_UU (preferred, translation- and 2Pack-safe)."
+        },
+        "fieldGroup": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "\\S",
+          "description": "AD_FieldGroup name fallback when fieldGroupUU is omitted or unmatched."
+        },
+        "columns": { "$ref": "#/$defs/gridBound" },
+        "columnTemplate": { "$ref": "#/$defs/columnTemplate" },
+        "gap": { "$ref": "#/$defs/cssGapLength" },
+        "colStart": { "$ref": "#/$defs/gridBound" },
+        "colSpan": { "$ref": "#/$defs/gridBound" },
+        "rowSpan": { "$ref": "#/$defs/gridBound" },
+        "labelPlacement": { "$ref": "#/$defs/labelPlacement" },
+        "labelWidth": { "$ref": "#/$defs/cssSingleLength" },
+        "sclass": { "$ref": "#/$defs/sclass" }
+      }
+    },
+    "remainingNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "remaining" },
+        "id": { "type": "string", "description": "Optional node identifier." },
+        "title": {
+          "type": "string",
+          "description": "Optional heading for the remaining fields section."
+        },
+        "columns": { "$ref": "#/$defs/gridBound" },
+        "columnTemplate": { "$ref": "#/$defs/columnTemplate" },
+        "gap": { "$ref": "#/$defs/cssGapLength" },
+        "colStart": { "$ref": "#/$defs/gridBound" },
+        "colSpan": { "$ref": "#/$defs/gridBound" },
+        "rowSpan": { "$ref": "#/$defs/gridBound" },
+        "labelPlacement": { "$ref": "#/$defs/labelPlacement" },
+        "labelWidth": { "$ref": "#/$defs/cssSingleLength" },
+        "sclass": { "$ref": "#/$defs/sclass" },
+        "displayLogic": {
+          "type": "string",
+          "description": "iDempiere display logic expression controlling visibility of the remaining fields placeholder."
+        }
+      }
+    },
+    "spacerNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "spacer" },
+        "id": { "type": "string", "description": "Optional node identifier." },
+        "colStart": { "$ref": "#/$defs/gridBound" },
+        "colSpan": { "$ref": "#/$defs/gridBound" },
+        "rowSpan": { "$ref": "#/$defs/gridBound" },
+        "sclass": { "$ref": "#/$defs/sclass" }
+      }
+    },
+    "dividerNode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "const": "divider" },
+        "id": { "type": "string", "description": "Optional node identifier." },
+        "colStart": { "$ref": "#/$defs/gridBound" },
+        "colSpan": { "$ref": "#/$defs/gridBound" },
+        "rowSpan": { "$ref": "#/$defs/gridBound" },
+        "sclass": { "$ref": "#/$defs/sclass" }
+      }
+    }
+  }
+}

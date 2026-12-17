@@ -22,13 +22,17 @@ package org.adempiere.base;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Method;
 import java.net.URL;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
 
 import javax.crypto.SecretKey;
@@ -39,6 +43,7 @@ import javax.script.ScriptEngineFactory;
 import javax.script.ScriptEngineManager;
 import javax.script.ScriptException;
 
+import org.adempiere.base.annotation.JsonSchema;
 import org.adempiere.base.event.IEventManager;
 import org.adempiere.base.markdown.IMarkdownRenderer;
 import org.adempiere.base.search.ISearchProvider;
@@ -63,6 +68,7 @@ import org.compiere.model.MBankAccountProcessor;
 import org.compiere.model.MPaymentProcessor;
 import org.compiere.model.MRule;
 import org.compiere.model.MSysConfig;
+import org.compiere.model.MTable;
 import org.compiere.model.MTaxProvider;
 import org.compiere.model.ModelValidator;
 import org.compiere.model.PO;
@@ -1554,6 +1560,132 @@ public class Core {
 	public static IMarkdownRenderer getMarkdownRenderer() {
 		IServiceReferenceHolder<IMarkdownRenderer> holder = Service.locator().locate(IMarkdownRenderer.class).getServiceReference();
 		return holder != null ? holder.getService() : null; 
+	}
+
+	private static final Map<String, String> s_jsonSchemaResourceCache = new ConcurrentHashMap<>();
+
+	/**
+	 * Resolve a JSON Schema document by identifier.
+	 * <p>
+	 * Resolution order:
+	 * <ol>
+	 *   <li>Registered {@link IJsonSchemaProvider} OSGi services (ordered by service ranking).</li>
+	 *   <li>If {@code identifier} is a fully qualified {@code TableName.ColumnName}, inspect the
+	 *       model class resolved by {@link MTable#getClass(String)} for a {@link JsonSchema}
+	 *       annotation on the column getter and load the referenced classpath resource via the
+	 *       model classloader.</li>
+	 * </ol>
+	 * @param identifier schema identifier (e.g. {@code AD_Tab.LayoutConfig})
+	 * @return JSON Schema string, or {@code null} if none found
+	 */
+	public static String getJsonSchema(String identifier) {
+		if (Util.isEmpty(identifier, true)) {
+			return null;
+		}
+		String id = identifier.trim();
+
+		// 1. OSGi IJsonSchemaProvider services
+		List<IServiceReferenceHolder<IJsonSchemaProvider>> refs = Service.locator().list(IJsonSchemaProvider.class)
+				.getServiceReferences();
+		if (refs != null) {
+			for (IServiceReferenceHolder<IJsonSchemaProvider> ref : refs) {
+				IJsonSchemaProvider provider = ref.getService();
+				if (provider != null) {
+					String schema = provider.getJsonSchema(id);
+					if (!Util.isEmpty(schema, true)) {
+						return schema;
+					}
+				}
+			}
+		}
+
+		// 2. Fallback to @JsonSchema annotation on TableName's model class getter
+		int dotIdx = id.indexOf('.');
+		if (dotIdx > 0 && dotIdx < id.length() - 1) {
+			String tableName = id.substring(0, dotIdx);
+			String columnName = id.substring(dotIdx + 1);
+			Class<?> modelClass = MTable.getClass(tableName);
+			if (modelClass != null) {
+				return getJsonSchemaFromModel(modelClass, columnName);
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Resolve a JSON Schema resource declared via {@link JsonSchema} on {@code modelClass}'s getter
+	 * for {@code columnName}.
+	 * @param modelClass model class (e.g. {@code MTab.class})
+	 * @param columnName column name (e.g. {@code LayoutConfig})
+	 * @return JSON Schema string, or {@code null} if not annotated or resource not found
+	 */
+	public static String getJsonSchemaFromModel(Class<?> modelClass, String columnName) {
+		if (modelClass == null || Util.isEmpty(columnName, true)) {
+			return null;
+		}
+		Method getter = findAnnotatedJsonSchemaGetter(modelClass, columnName.trim());
+		if (getter == null) {
+			return null;
+		}
+		JsonSchema annotation = getter.getAnnotation(JsonSchema.class);
+		if (annotation == null || Util.isEmpty(annotation.value(), true)) {
+			return null;
+		}
+		String resourcePath = annotation.value().trim();
+		Class<?> loaderClass = getter.getDeclaringClass();
+		String cacheKey = loaderClass.getName() + "#" + resourcePath;
+		String cached = s_jsonSchemaResourceCache.get(cacheKey);
+		if (cached != null) {
+			return cached;
+		}
+		try (InputStream is = openResource(loaderClass, modelClass, resourcePath)) {
+			if (is == null) {
+				s_log.warning("JSON Schema resource not found: " + resourcePath + " for " + modelClass.getName());
+				return null;
+			}
+			String content = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+			s_jsonSchemaResourceCache.put(cacheKey, content);
+			return content;
+		} catch (IOException e) {
+			s_log.log(Level.WARNING, "Failed to load JSON Schema resource: " + resourcePath + " for " + modelClass.getName(), e);
+			return null;
+		}
+	}
+
+	private static InputStream openResource(Class<?> primary, Class<?> fallback, String resourcePath) {
+		InputStream is = primary.getResourceAsStream(resourcePath);
+		if (is == null && fallback != null && fallback != primary) {
+			is = fallback.getResourceAsStream(resourcePath);
+		}
+		return is;
+	}
+
+	private static Method findAnnotatedJsonSchemaGetter(Class<?> clazz, String columnName) {
+		String expectedGetter = "get" + columnName;
+		for (Class<?> cur = clazz; cur != null && cur != Object.class; cur = cur.getSuperclass()) {
+			try {
+				Method m = cur.getDeclaredMethod(expectedGetter);
+				if (m.isAnnotationPresent(JsonSchema.class)) {
+					return m;
+				}
+			} catch (NoSuchMethodException ignored) {
+				// try case-insensitive match below
+			}
+			for (Method m : cur.getDeclaredMethods()) {
+				if (m.getParameterCount() == 0
+						&& m.getName().equalsIgnoreCase(expectedGetter)
+						&& m.isAnnotationPresent(JsonSchema.class)) {
+					return m;
+				}
+			}
+		}
+		for (Class<?> iface : clazz.getInterfaces()) {
+			Method found = findAnnotatedJsonSchemaGetter(iface, columnName);
+			if (found != null) {
+				return found;
+			}
+		}
+		return null;
 	}
 
 

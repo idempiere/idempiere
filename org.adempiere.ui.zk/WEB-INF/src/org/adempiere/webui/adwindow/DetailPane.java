@@ -559,7 +559,9 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 				RecordToolbar rtb = tp.getRecordToolbar();
 				if (rtb != null && rtb.isVisible()) {
 					if (!rtb.btnPrevious.isDisabled()) {
-						LayoutUtils.addSclass(ADTabpanel.SLIDE_RIGHT_OUT_CSS, adTabpanel.form);
+						HtmlBasedComponent formComp = adTabpanel.getFormComponent();
+						if (formComp != null)
+							LayoutUtils.addSclass(ADTabpanel.SLIDE_RIGHT_OUT_CSS, formComp);
 						Events.sendEvent(Events.ON_CLICK, rtb.btnPrevious, null);
 					}
 				}
@@ -568,7 +570,9 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 				RecordToolbar rtb = tp.getRecordToolbar();
 				if (rtb != null && rtb.isVisible()) {
 					if (!rtb.btnNext.isDisabled()) {
-						LayoutUtils.addSclass(ADTabpanel.SLIDE_LEFT_OUT_CSS, adTabpanel.form);
+						HtmlBasedComponent formComp = adTabpanel.getFormComponent();
+						if (formComp != null)
+							LayoutUtils.addSclass(ADTabpanel.SLIDE_LEFT_OUT_CSS, formComp);
 						Events.sendEvent(Events.ON_CLICK, rtb.btnNext, null);
 					}
 				}

@@ -30,11 +30,14 @@ import org.adempiere.base.IServiceReferenceHolder;
 import org.adempiere.base.Service;
 import org.adempiere.base.ServiceQuery;
 import org.adempiere.webui.adwindow.AbstractADWindowContent;
+import org.adempiere.webui.adwindow.GridTabpanelLayout;
 import org.adempiere.webui.adwindow.IADTabpanel;
+import org.adempiere.webui.adwindow.IADTabpanelLayout;
 import org.adempiere.webui.apps.IProcessParameterListener;
 import org.adempiere.webui.apps.graph.IChartRendererService;
 import org.adempiere.webui.component.Window;
 import org.adempiere.webui.factory.IADTabPanelFactory;
+import org.adempiere.webui.factory.IADTabpanelLayoutFactory;
 import org.adempiere.webui.factory.ICalendarWindowFactory;
 import org.adempiere.webui.factory.IDashboardGadgetFactory;
 import org.adempiere.webui.factory.IFindWindowFactory;
@@ -423,6 +426,39 @@ public class Extensions {
 		}
 		return null;
 	} // getADTabPanel
+
+	/**
+	 * Get {@link IADTabpanelLayout} instance for a tab's resolved layout type.
+	 * Falls back to {@link GridTabpanelLayout} if no factory handles the requested type.
+	 * @param layoutType resolved layout type (e.g., G, C, or custom plugin key)
+	 * @param gridTab target GridTab (may be null)
+	 * @return {@link IADTabpanelLayout} instance, never null
+	 */
+	public static IADTabpanelLayout getADTabpanelLayout(String layoutType, GridTab gridTab)
+	{
+		List<IADTabpanelLayoutFactory> factoryList = Service.locator().list(IADTabpanelLayoutFactory.class).getServices();
+		if (factoryList != null)
+		{
+			for (IADTabpanelLayoutFactory factory : factoryList)
+			{
+				try
+				{
+					IADTabpanelLayout layout = factory.getInstance(layoutType, gridTab);
+					if (layout != null)
+						return layout;
+				}
+				catch (RuntimeException e)
+				{
+					s_logger.log(Level.WARNING, "ADTabpanel layout factory " + factory.getClass().getName() + " failed for layoutType=" + layoutType, e);
+				}
+			}
+		}
+		if (layoutType != null && !layoutType.isBlank())
+		{
+			s_logger.log(Level.WARNING, "No IADTabpanelLayoutFactory handled layoutType=" + layoutType + ", falling back to GridTabpanelLayout");
+		}
+		return new GridTabpanelLayout();
+	}
 	
 	/**
 	 * Get the report viewer format selector from the highest ranking {@link IReportFormatSelectorFactory}

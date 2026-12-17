@@ -21,10 +21,13 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.Map.Entry;
+import java.util.Objects;
 import java.util.logging.Level;
 
 import org.adempiere.webui.LayoutUtils;
+import org.adempiere.webui.component.Button;
 import org.adempiere.webui.component.Column;
+import org.adempiere.webui.component.Combobox;
 import org.adempiere.webui.component.ConfirmPanel;
 import org.adempiere.webui.component.EditorBox;
 import org.adempiere.webui.component.Grid;
@@ -37,6 +40,9 @@ import org.adempiere.webui.component.ListItem;
 import org.adempiere.webui.component.Listbox;
 import org.adempiere.webui.component.Row;
 import org.adempiere.webui.component.Rows;
+import org.adempiere.webui.component.Tab;
+import org.adempiere.webui.component.Tabbox;
+import org.adempiere.webui.component.Tabpanel;
 import org.adempiere.webui.component.Textbox;
 import org.adempiere.webui.editor.WEditor;
 import org.adempiere.webui.editor.WImageEditor;
@@ -59,14 +65,21 @@ import org.compiere.model.MColumn;
 import org.compiere.model.MField;
 import org.compiere.model.MLookup;
 import org.compiere.model.MLookupFactory;
+import org.compiere.model.MRefList;
 import org.compiere.model.MUserDefTab;
 import org.compiere.model.MUserDefWin;
+import org.idempiere.ui.zk.json.layout.LayoutConfig;
+import org.idempiere.ui.zk.json.layout.LayoutValidator;
+import org.compiere.model.X_AD_Field;
 import org.compiere.model.X_AD_FieldGroup;
+import org.compiere.model.X_AD_Tab;
+import org.compiere.util.CLogger;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.KeyNamePair;
 import org.compiere.util.Msg;
 import org.compiere.util.Util;
+import org.compiere.util.ValueNamePair;
 import org.zkoss.zk.ui.Component;
 import org.zkoss.zk.ui.event.DropEvent;
 import org.zkoss.zk.ui.event.Event;
@@ -77,11 +90,16 @@ import org.zkoss.zul.Borderlayout;
 import org.zkoss.zul.Cell;
 import org.zkoss.zul.Center;
 import org.zkoss.zul.Columns;
+import org.zkoss.zul.Comboitem;
 import org.zkoss.zul.Div;
 import org.zkoss.zul.East;
+import org.zkoss.zul.Hlayout;
 import org.zkoss.zul.Listitem;
 import org.zkoss.zul.Separator;
+import org.zkoss.zul.South;
 import org.zkoss.zul.Space;
+import org.zkoss.zul.Tabpanels;
+import org.zkoss.zul.Tabs;
 import org.zkoss.zul.Vlayout;
 import org.zkoss.zul.West;
 
@@ -100,6 +118,8 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 
 	/** Main layout of {@link #tabform} */
 	private Borderlayout mainLayout = new Borderlayout();
+	/** Right-side relational AD_Field properties panel */
+	private East eastPanel = null;
 
 	/** Window No */
 	public int m_WindowNo = 0;
@@ -121,11 +141,21 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 	protected WEditor editorXPosition = null;
 	protected WEditor editorColumnSpan = null;
 	protected WEditor editorNumLines = null;
+	protected WEditor editorRowSpan = null;
+	protected Combobox editorLabelPlacement = null;
 	protected WEditor editorDisplayLogic = null;
 	protected WEditor editorMandatoryLogic = null;
 	protected WEditor editorReadOnlyLogic = null;
 	protected WEditor editorColumn = null;
 	protected WYesNoEditor editorIsReadOnly = null;
+
+	/** Tab-level layout toolbar and JSON designer */
+	private Combobox formLayoutTypeCombo;
+	private Button btnToggleVisualMode;
+	private boolean preferRelationalEditor = false;
+	private Tabbox centerTabbox;
+	private TabLayoutJsonDesigner jsonDesigner;
+	private Div visualCanvasHost;
 
 	//Child of westVLayout
 	/** List of visible display fields */
@@ -261,7 +291,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 				continue;
 
 			// when the field is at client level reload with customization
-			if (!isSystem && !field.is_Changed())
+			if (!isSystem && !isFieldModified(field))
 				field = loadUserDefField(field);
 
 			// field group
@@ -605,6 +635,34 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		rows.appendChild(row);
 
 		row = new Row();
+		Label labelRowSpan = new Label(Msg.getElement(Env.getCtx(), MField.COLUMNNAME_RowSpan));
+		editorRowSpan = new WNumberEditor(MField.COLUMNNAME_RowSpan, false, false, true, DisplayType.Integer, labelRowSpan.getValue());
+		row.appendChild(labelRowSpan.rightAlign());
+		row.appendChild(editorRowSpan.getComponent());
+		editorRowSpan.addValueChangeListener(this);
+		row.setGroup(group);
+		rows.appendChild(row);
+
+		row = new Row();
+		Label labelLabelPlacement = new Label(Msg.getElement(Env.getCtx(), MField.COLUMNNAME_LabelPlacement));
+		editorLabelPlacement = new Combobox();
+		editorLabelPlacement.setReadonly(true);
+		ZKUpdateUtil.setHflex(editorLabelPlacement, "1");
+		Comboitem emptyLp = new Comboitem("");
+		emptyLp.setValue("");
+		editorLabelPlacement.appendChild(emptyLp);
+		for (ValueNamePair vnp : MRefList.getList(Env.getCtx(), X_AD_Field.LABELPLACEMENT_AD_Reference_ID, false)) {
+			Comboitem ci = new Comboitem(vnp.getName());
+			ci.setValue(vnp.getValue());
+			editorLabelPlacement.appendChild(ci);
+		}
+		editorLabelPlacement.addEventListener(Events.ON_CHANGE, evt -> onLabelPlacementChanged());
+		row.appendChild(labelLabelPlacement.rightAlign());
+		row.appendChild(editorLabelPlacement);
+		row.setGroup(group);
+		rows.appendChild(row);
+
+		row = new Row();
 		Label labelDisplayLogic = new Label(Msg.getElement(Env.getCtx(), MField.COLUMNNAME_DisplayLogic));
 		editorDisplayLogic = new WStringEditor(MField.COLUMNNAME_DisplayLogic, false, false, true, 1000, 1000, null,
 				null);
@@ -646,18 +704,6 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		row.setGroup(group);
 		rows.appendChild(row);
 
-		row = new Row();
-		Separator esep = new Separator("horizontal");
-		esep.setSpacing("10px");
-		row.appendCellChild(esep, 2);
-		row.setGroup(group);
-		rows.appendChild(row);
-
-		row = new Row();
-		row.appendCellChild(confirmPanel, 2);
-		row.setGroup(group);
-		rows.appendChild(row);
-
 		return gridView;
 	}
 
@@ -680,13 +726,13 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 
 		Grid propGrid = createPropertiesGrid();
 
-		East east = new East();
-		LayoutUtils.addSclass("tab-editor-form-east-panel", east);
-		mainLayout.appendChild(east);
-		east.appendChild(propGrid);
-		ZKUpdateUtil.setWidth(east, "320px");
-		east.setCollapsible(true);
-		east.setSplittable(true);
+		eastPanel = new East();
+		LayoutUtils.addSclass("tab-editor-form-east-panel", eastPanel);
+		mainLayout.appendChild(eastPanel);
+		eastPanel.appendChild(propGrid);
+		ZKUpdateUtil.setWidth(eastPanel, "320px");
+		eastPanel.setCollapsible(true);
+		eastPanel.setSplittable(true);
 
 		ListHead visibleHead = new ListHead();
 		visibleHead.setParent(visible);
@@ -711,8 +757,50 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 
 		centerVLayout = new Vlayout();
 		ZKUpdateUtil.setHeight(centerVLayout, "100%");
-		centerVLayout.appendChild(form);
-		centerVLayout.setStyle("overflow:auto");
+		ZKUpdateUtil.setWidth(centerVLayout, "100%");
+		centerVLayout.setSpacing("0px");
+
+		centerVLayout.appendChild(createLayoutToolbar());
+
+		jsonDesigner = new TabLayoutJsonDesigner(getGridFields(), this::getMField, json -> {
+			setLayoutConfig(json);
+			refreshVisualMode();
+		}, this::isOriginalFieldMandatory, this::isOriginalFieldReadOnly);
+		jsonDesigner.setOnDraftReset(this::refreshVisualMode);
+
+		centerTabbox = new Tabbox();
+		ZKUpdateUtil.setVflex(centerTabbox, "1");
+		ZKUpdateUtil.setHflex(centerTabbox, "1");
+		Tabs centerTabs = new Tabs();
+		centerTabs.appendChild(new Tab(Msg.getMsg(Env.getCtx(), "TabEditorVisualLayout")));
+		centerTabs.appendChild(new Tab(Msg.getMsg(Env.getCtx(), "TabEditorJsonSource")));
+		centerTabbox.appendChild(centerTabs);
+
+		Tabpanels centerPanels = new Tabpanels();
+		Tabpanel visualTabPanel = new Tabpanel();
+		visualTabPanel.setStyle("overflow:auto; height:100%;");
+		visualCanvasHost = new Div();
+		visualCanvasHost.setStyle("height:100%; overflow:auto;");
+		visualTabPanel.appendChild(visualCanvasHost);
+		centerPanels.appendChild(visualTabPanel);
+
+		Tabpanel jsonTabPanel = new Tabpanel();
+		jsonTabPanel.setStyle("overflow:auto; height:100%;");
+		jsonTabPanel.appendChild(jsonDesigner.getJsonPreviewPane());
+		centerPanels.appendChild(jsonTabPanel);
+		centerTabbox.appendChild(centerPanels);
+
+		centerTabbox.addEventListener(Events.ON_SELECT, evt -> {
+			if (centerTabbox.getSelectedIndex() == 1 && jsonDesigner != null) {
+				jsonDesigner.refreshPreview();
+			}
+		});
+
+		preferRelationalEditor = X_AD_Tab.FORMLAYOUTTYPE_GridLegacy.equals(getFormLayoutType());
+		jsonDesigner.setJson(getLayoutConfig());
+		refreshVisualMode();
+
+		centerVLayout.appendChild(centerTabbox);
 
 		Center center = new Center();
 		LayoutUtils.addSclass("tab-editor-form-center-panel", center);
@@ -726,6 +814,11 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		west.setCollapsible(true);
 		west.setSplittable(true);
 		ZKUpdateUtil.setWidth(west, "200px");
+
+		South south = new South();
+		south.setSclass("dialog-footer");
+		mainLayout.appendChild(south);
+		south.appendChild(confirmPanel);
 	} // jbInit
 
 	/**
@@ -894,8 +987,41 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		// OK - Save
 		else if (e.getTarget().getId().equals("Ok"))
 		{
-			if (cmd_save())
+			if (jsonDesigner != null) {
+				String editedJson = jsonDesigner.getJson();
+				String normalizedEdited = Util.isEmpty(editedJson, true) ? null : editedJson;
+				String normalizedCurrent = Util.isEmpty(getLayoutConfig(), true) ? null : getLayoutConfig();
+				if (normalizedEdited != null) {
+					LayoutValidator.ValidationResult result = LayoutValidator.validate(normalizedEdited);
+					if (!result.isValid()) {
+						String escapedError = Util.maskHTML(result.getErrorMessage());
+						String formattedMsg = Msg.getMsg(Env.getCtx(), "InvalidLayoutConfig", new Object[] { escapedError });
+						Dialog.error(tabform.getWindowNo(), "", formattedMsg);
+						return;
+					}
+				}
+				String normalizedCurrentPretty = normalizedCurrent;
+				if (normalizedCurrent != null) {
+					try {
+						normalizedCurrentPretty = Util.prettifyJSONString(normalizedCurrent);
+					} catch (RuntimeException ignored) {
+						normalizedCurrentPretty = normalizedCurrent;
+					}
+				}
+				if (!Objects.equals(normalizedEdited, normalizedCurrent)
+						&& !Objects.equals(normalizedEdited, normalizedCurrentPretty)) {
+					setLayoutConfig(normalizedEdited);
+				}
+			}
+			if (cmd_save()) {
 				tabform.detach();
+			} else {
+				ValueNamePair err = CLogger.retrieveError();
+				if (err != null) {
+					String errMsg = !Util.isEmpty(err.getName(), true) ? err.getName() : err.getValue();
+					Dialog.error(tabform.getWindowNo(), "", Util.maskHTML(errMsg));
+				}
+			}
 		}
 	}
 
@@ -958,6 +1084,8 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		editorXPosition.setValue(field.getXPosition());
 		editorColumnSpan.setValue(field.getColumnSpan());
 		editorNumLines.setValue(field.getNumLines());
+		editorRowSpan.setValue(field.getRowSpan() > 0 ? field.getRowSpan() : 1);
+		selectLabelPlacementCombo(field.getLabelPlacement());
 		editorDisplayLogic.setValue(displayLogic);
 		editorMandatoryLogic.setValue(mandatoryLogic);
 		editorReadOnlyLogic.setValue(readOnlyLogic);
@@ -970,11 +1098,12 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		gridField.getVO().Help = field.getHelp();
 		gridField.getVO().Placeholder = field.getPlaceholder();
 		gridField.getVO().IsDisplayed = field.isDisplayed();
-		gridField.getVO().FieldGroup = getFieldGroup(field);
-		gridField.getVO().FieldGroupType = getFieldGroupType(field);
+		applyFieldGroupMetadata(gridField, field);
 		gridField.getVO().XPosition = field.getXPosition();
 		gridField.getVO().ColumnSpan = field.getColumnSpan();
 		gridField.getVO().NumLines = field.getNumLines();
+		gridField.getVO().RowSpan = field.getRowSpan() > 0 ? field.getRowSpan() : 1;
+		gridField.getVO().LabelPlacement = field.getLabelPlacement();
 		gridField.getVO().DisplayLogic = displayLogic;
 		gridField.getVO().MandatoryLogic = mandatoryLogic;
 		gridField.getVO().ReadOnlyLogic = readOnlyLogic;
@@ -1003,7 +1132,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 				continue;
 			
 			// when the field is at client level reload with customization
-			if (!isSystem && !field.is_Changed())
+			if (!isSystem && !isFieldModified(field))
 				field = loadUserDefField(field);
 
 			KeyNamePair pair = new KeyNamePair(field.getAD_Field_ID(), field.getName());
@@ -1030,7 +1159,7 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 		// changed a value on the properties editors
 		MField field = getActiveMField();
 		// when the field is at client level reload with customization
-		if (!isSystem && !field.is_Changed())
+		if (!isSystem && !isFieldModified(field))
 			field = loadUserDefField(field);
 
 		if (field != null) {
@@ -1058,6 +1187,8 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 					field.setColumnSpan(prevcolspan);
 			} else if (MField.COLUMNNAME_NumLines.equals(propertyName)) {
 				field.setNumLines(intValue);
+			} else if (MField.COLUMNNAME_RowSpan.equals(propertyName)) {
+				field.setRowSpan(intValue > 0 ? intValue : 1);
 			} else if (MField.COLUMNNAME_DisplayLogic.equals(propertyName)) {
 				field.setDisplayLogic(stringValue);
 			} else if (MField.COLUMNNAME_MandatoryLogic.equals(propertyName)) {
@@ -1086,12 +1217,186 @@ public class WTabEditor extends TabEditor implements IFormController, EventListe
 	 * Re-create {@link #form}
 	 */
 	private void repaintGrid() {
-		centerVLayout.removeChild(form);
-		if (form.getRows() != null)
+		if (form != null && form.getParent() != null)
+			form.detach();
+		if (form != null && form.getRows() != null)
 			form.removeChild(form.getRows());
 
 		createUI();
-		centerVLayout.appendChild(form);
+		refreshVisualMode();
+		if (jsonDesigner != null && centerTabbox != null && centerTabbox.getSelectedIndex() == 1) {
+			jsonDesigner.refreshPreview();
+		}
+	}
+
+	private Hlayout createLayoutToolbar() {
+		Hlayout bar = new Hlayout();
+		bar.setSclass("tab-editor-layout-toolbar");
+
+		Label lblType = new Label(Msg.getElement(Env.getCtx(), X_AD_Tab.COLUMNNAME_FormLayoutType) + ":");
+		bar.appendChild(lblType);
+
+		formLayoutTypeCombo = new Combobox();
+		formLayoutTypeCombo.setReadonly(true);
+		formLayoutTypeCombo.setWidth("150px");
+		Comboitem inheritItem = new Comboitem("(" + Msg.getMsg(Env.getCtx(), "default") + ")");
+		inheritItem.setValue("");
+		formLayoutTypeCombo.appendChild(inheritItem);
+		for (ValueNamePair vnp : MRefList.getList(Env.getCtx(), X_AD_Tab.FORMLAYOUTTYPE_AD_Reference_ID, false)) {
+			Comboitem ci = new Comboitem(vnp.getName());
+			ci.setValue(vnp.getValue());
+			formLayoutTypeCombo.appendChild(ci);
+		}
+		selectFormLayoutTypeCombo(getFormLayoutType());
+		formLayoutTypeCombo.addEventListener(Events.ON_CHANGE, evt -> {
+			String val = formLayoutTypeCombo.getSelectedItem() != null
+					? (String) formLayoutTypeCombo.getSelectedItem().getValue() : null;
+			setFormLayoutType(val);
+			preferRelationalEditor = X_AD_Tab.FORMLAYOUTTYPE_GridLegacy.equals(val);
+			refreshVisualMode();
+		});
+		bar.appendChild(formLayoutTypeCombo);
+
+		Button btnGenerateJson = new Button(Msg.getMsg(Env.getCtx(), "TabEditorGenerateJson"));
+		btnGenerateJson.addEventListener(Events.ON_CLICK, evt -> confirmDiscardDraftIfNeeded(() -> {
+			LayoutConfig generated = LayoutConfig.generateFromGridFields(getGridFields(), getNumColumns());
+			String json = generated.toJson();
+			setLayoutConfig(json);
+			if (Util.isEmpty(getFormLayoutType())) {
+				setFormLayoutType(X_AD_Tab.FORMLAYOUTTYPE_CSSGrid);
+				selectFormLayoutTypeCombo(X_AD_Tab.FORMLAYOUTTYPE_CSSGrid);
+			}
+			preferRelationalEditor = false;
+			jsonDesigner.setJson(json);
+			refreshVisualMode();
+		}));
+		bar.appendChild(btnGenerateJson);
+
+		if (!isSystem) {
+			Button btnCopyFromTab = new Button(Msg.getMsg(Env.getCtx(), "TabEditorCopyFromTab"));
+			btnCopyFromTab.addEventListener(Events.ON_CLICK, evt -> confirmDiscardDraftIfNeeded(() -> {
+				copyLayoutFromTab();
+				selectFormLayoutTypeCombo(getFormLayoutType());
+				preferRelationalEditor = X_AD_Tab.FORMLAYOUTTYPE_GridLegacy.equals(getFormLayoutType());
+				jsonDesigner.setJson(getLayoutConfig());
+				refreshVisualMode();
+			}));
+			bar.appendChild(btnCopyFromTab);
+		}
+
+		btnToggleVisualMode = new Button(TabLayoutJsonDesigner.getMsgOrFallback("TabEditorRelationalGrid", "Relational Grid"));
+		btnToggleVisualMode.setVisible(false);
+		btnToggleVisualMode.addEventListener(Events.ON_CLICK, evt -> {
+			preferRelationalEditor = !preferRelationalEditor;
+			refreshVisualMode();
+		});
+		bar.appendChild(btnToggleVisualMode);
+
+		Button btnClearJson = new Button(TabLayoutJsonDesigner.getMsgOrFallback("TabEditorResetJson", "Reset JSON"));
+		btnClearJson.setTooltiptext(TabLayoutJsonDesigner.getMsgOrFallback("TabEditorResetJsonTooltip",
+				"Clear LayoutConfig JSON and revert to relational field layout"));
+		btnClearJson.addEventListener(Events.ON_CLICK, evt -> confirmDiscardDraftIfNeeded(() -> {
+			setLayoutConfig(null);
+			preferRelationalEditor = false;
+			jsonDesigner.setJson(null);
+			refreshVisualMode();
+		}));
+		bar.appendChild(btnClearJson);
+
+		return bar;
+	}
+
+	private void confirmDiscardDraftIfNeeded(Runnable action) {
+		if (jsonDesigner == null || !jsonDesigner.hasUnappliedDraft()) {
+			action.run();
+			return;
+		}
+		Dialog.ask(tabform.getWindowNo(), "",
+				Msg.getMsg(Env.getCtx(), "TextEditorDialogResetConfirmation"),
+				ok -> {
+					if (Boolean.TRUE.equals(ok)) {
+						action.run();
+					}
+				});
+	}
+
+	private void refreshVisualMode() {
+		if (visualCanvasHost == null)
+			return;
+		visualCanvasHost.getChildren().clear();
+		if (jsonDesigner != null) {
+			jsonDesigner.setLegacyGridPreviewNotice(X_AD_Tab.FORMLAYOUTTYPE_GridLegacy.equals(getFormLayoutType()));
+		}
+		boolean hasJson = jsonDesigner != null && jsonDesigner.hasActiveJsonConfig();
+		if (!hasJson) {
+			preferRelationalEditor = false;
+		}
+		if (btnToggleVisualMode != null) {
+			btnToggleVisualMode.setVisible(hasJson);
+			if (hasJson) {
+				btnToggleVisualMode.setLabel(preferRelationalEditor
+						? TabLayoutJsonDesigner.getMsgOrFallback("TabEditorJsonDesigner", "JSON Designer")
+						: TabLayoutJsonDesigner.getMsgOrFallback("TabEditorRelationalGrid", "Relational Grid"));
+				btnToggleVisualMode.setTooltiptext(preferRelationalEditor
+						? TabLayoutJsonDesigner.getMsgOrFallback("TabEditorSwitchToJsonDesigner",
+								"Switch visual canvas to JSON layout designer")
+						: TabLayoutJsonDesigner.getMsgOrFallback("TabEditorSwitchToRelationalGrid",
+								"Switch visual canvas to relational field grid (keeps JSON)"));
+			}
+		}
+		boolean showJsonVisual = hasJson && !preferRelationalEditor;
+		if (showJsonVisual) {
+			visualCanvasHost.appendChild(jsonDesigner.getVisualPane());
+		} else if (form != null) {
+			visualCanvasHost.appendChild(form);
+		}
+		if (eastPanel != null) {
+			boolean isLegacyGrid = X_AD_Tab.FORMLAYOUTTYPE_GridLegacy.equals(getFormLayoutType());
+			eastPanel.setVisible(!(showJsonVisual && !isLegacyGrid));
+		}
+	}
+
+	private void selectFormLayoutTypeCombo(String value) {
+		if (formLayoutTypeCombo == null)
+			return;
+		String target = value == null ? "" : value;
+		for (Comboitem item : formLayoutTypeCombo.getItems()) {
+			if (target.equals(item.getValue())) {
+				formLayoutTypeCombo.setSelectedItem(item);
+				return;
+			}
+		}
+		if (!formLayoutTypeCombo.getItems().isEmpty()) {
+			formLayoutTypeCombo.setSelectedIndex(0);
+		}
+	}
+
+	private void selectLabelPlacementCombo(String value) {
+		if (editorLabelPlacement == null)
+			return;
+		String target = value == null ? "" : value;
+		for (Comboitem item : editorLabelPlacement.getItems()) {
+			if (target.equals(item.getValue())) {
+				editorLabelPlacement.setSelectedItem(item);
+				return;
+			}
+		}
+		if (!editorLabelPlacement.getItems().isEmpty()) {
+			editorLabelPlacement.setSelectedIndex(0);
+		}
+	}
+
+	private void onLabelPlacementChanged() {
+		MField field = getActiveMField();
+		if (field == null)
+			return;
+		if (!isSystem && !isFieldModified(field))
+			field = loadUserDefField(field);
+		String val = editorLabelPlacement.getSelectedItem() != null
+				? (String) editorLabelPlacement.getSelectedItem().getValue() : null;
+		field.setLabelPlacement(Util.isEmpty(val) ? null : val);
+		setProperties(field);
+		repaintGrid();
 	}
 
 } // WTabEditor

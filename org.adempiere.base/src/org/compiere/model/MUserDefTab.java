@@ -20,6 +20,7 @@ import java.sql.SQLException;
 import java.util.Properties;
 import java.util.logging.Level;
 
+import org.adempiere.base.annotation.JsonSchema;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
@@ -36,7 +37,7 @@ public class MUserDefTab extends X_AD_UserDef_Tab implements ImmutablePOSupport
 	/**
 	 * generated serial id 
 	 */
-	private static final long serialVersionUID = 20120403111900L;
+	private static final long serialVersionUID = 2026121301L;
 
 	/**	Cache of selected MUserDefTab entries 					*/
 	private static ImmutablePOCache<String,MUserDefTab> s_cache = new ImmutablePOCache<String,MUserDefTab>(Table_Name, 10);
@@ -172,6 +173,12 @@ public class MUserDefTab extends X_AD_UserDef_Tab implements ImmutablePOSupport
 			return null;
 		
 		return getMatch(ctx, AD_Tab_ID, userdefWin.getAD_UserDef_Win_ID());		
+	}
+
+	@Override
+	@JsonSchema("tab-layout-config.v1.schema.json")
+	public String getLayoutConfig() {
+		return super.getLayoutConfig();
 	}
 
 	@Override

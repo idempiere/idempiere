@@ -109,6 +109,8 @@ table.z-vbox > tbody > tr > td > table {
 
 <c:include page="fragment/form.css.dsp" />
 
+<c:include page="fragment/adtab-cssgrid.css.dsp" />
+
 <c:include page="fragment/toolbar-popup.css.dsp" />	
 
 <c:include page="fragment/setup-wizard.css.dsp" />
