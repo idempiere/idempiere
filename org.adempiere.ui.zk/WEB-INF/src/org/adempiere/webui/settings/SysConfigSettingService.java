@@ -42,11 +42,15 @@ import org.compiere.model.MUserDefTab;
 import org.compiere.model.MWindow;
 import org.compiere.model.Query;
 import org.compiere.util.CacheMgt;
+import org.compiere.util.DefaultEvaluatee;
 import org.compiere.util.Env;
+import org.compiere.util.Evaluatee;
+import org.compiere.util.Evaluator;
 import org.compiere.util.KeyNamePair;
 import org.compiere.util.Msg;
 import org.compiere.util.Util;
 import org.compiere.util.ValueNamePair;
+import org.idempiere.expression.logic.LogicEvaluator;
 
 /**
  * Service encapsulating role-based permission checks, System / Tenant / Organization
@@ -154,13 +158,55 @@ public class SysConfigSettingService {
 			if (tab.isAdvancedTab() && !role.isAccessAdvanced())
 				continue;
 			boolean readOnly = tab.isReadOnly();
+			String readOnlyLogic = tab.getReadOnlyLogic();
 			MUserDefTab userDef = MUserDefTab.get(ctx, tab.getAD_Tab_ID(), windowId);
-			if (userDef != null && userDef.getIsReadOnly() != null)
-				readOnly = MUserDefTab.ISREADONLY_Yes.equals(userDef.getIsReadOnly());
+			if (userDef != null) {
+				if (userDef.getIsReadOnly() != null)
+					readOnly = MUserDefTab.ISREADONLY_Yes.equals(userDef.getIsReadOnly());
+				if (userDef.getReadOnlyLogic() != null)
+					readOnlyLogic = userDef.getReadOnlyLogic();
+			}
+			if (!readOnly && isReadOnlyByLogic(ctx, readOnlyLogic))
+				readOnly = true;
 			if (!readOnly)
 				return true;
 		}
 		return false;
+	}
+
+	/**
+	 * Evaluate a tab's {@code ReadOnlyLogic} expression against session context.
+	 * Because this service operates without a loaded window or record, any expression
+	 * that starts with {@code @SQL=}, references non-session (window/record) variables,
+	 * or fails validation is treated conservatively as read-only ({@code true}).
+	 *
+	 * @param ctx context
+	 * @param readOnlyLogic effective tab ReadOnlyLogic (from {@code AD_Tab} or {@code AD_UserDef_Tab})
+	 * @return true if the logic evaluates to read-only or cannot be evaluated without a record
+	 */
+	public static boolean isReadOnlyByLogic(Properties ctx, String readOnlyLogic) {
+		if (Util.isEmpty(readOnlyLogic, true))
+			return false;
+		String trimmed = readOnlyLogic.trim();
+		if (trimmed.regionMatches(true, 0, "@SQL=", 0, 5))
+			return true;
+		try {
+			LogicEvaluator.validate(trimmed);
+		} catch (RuntimeException e) {
+			return true;
+		}
+		DefaultEvaluatee defaultEvaluatee = new DefaultEvaluatee();
+		boolean[] unresolved = { false };
+		Evaluatee sessionOnlyEvaluatee = variableName -> {
+			if (variableName == null || variableName.isEmpty()
+					|| (variableName.charAt(0) != '#' && variableName.charAt(0) != '$')) {
+				unresolved[0] = true;
+				return "";
+			}
+			return defaultEvaluatee.get_ValueAsString(ctx, variableName);
+		};
+		boolean result = Evaluator.evaluateLogic(sessionOnlyEvaluatee, trimmed);
+		return unresolved[0] || result;
 	}
 
 	/**

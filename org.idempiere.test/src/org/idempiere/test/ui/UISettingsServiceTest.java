@@ -443,6 +443,37 @@ public class UISettingsServiceTest extends AbstractTestCase {
 		assertTrue(patEx.getMessage().contains("Expected format AA-99"));
 	}
 
+	@Test
+	public void testTabReadOnlyLogicEvaluation() {
+		Properties ctx = new Properties();
+		Env.setContext(ctx, "#AD_Role_ID", 102);
+		Env.setContext(ctx, "#AD_User_ID", 100);
+
+		// Empty / blank logic is not read-only
+		assertFalse(SysConfigSettingService.isReadOnlyByLogic(ctx, null));
+		assertFalse(SysConfigSettingService.isReadOnlyByLogic(ctx, "   "));
+
+		// Session context expressions
+		assertTrue(SysConfigSettingService.isReadOnlyByLogic(ctx, "@#AD_Role_ID@=102"));
+		assertFalse(SysConfigSettingService.isReadOnlyByLogic(ctx, "@#AD_Role_ID@=999"));
+		assertTrue(SysConfigSettingService.isReadOnlyByLogic(ctx, "@#AD_User_ID@=100 & @#AD_Role_ID@=102"));
+		assertFalse(SysConfigSettingService.isReadOnlyByLogic(ctx, "@#AD_User_ID@=101 & @#AD_Role_ID@=102"));
+
+		// Constant expressions
+		assertTrue(SysConfigSettingService.isReadOnlyByLogic(ctx, "1=1"));
+		assertFalse(SysConfigSettingService.isReadOnlyByLogic(ctx, "1=2"));
+
+		// Record/window-dependent variables fail closed (treated as read-only)
+		assertTrue(SysConfigSettingService.isReadOnlyByLogic(ctx, "@Name@='ZK_THEME'"));
+		assertTrue(SysConfigSettingService.isReadOnlyByLogic(ctx, "@ConfigurationLevel@='S'"));
+		assertTrue(SysConfigSettingService.isReadOnlyByLogic(ctx, "@AD_Client_ID@=0"));
+		assertTrue(SysConfigSettingService.isReadOnlyByLogic(ctx, "@#AD_Role_ID@=102 & @Name@='ZK_THEME'"));
+
+		// SQL logic and invalid expressions fail closed (treated as read-only)
+		assertTrue(SysConfigSettingService.isReadOnlyByLogic(ctx, "@SQL=SELECT 'Y' FROM Dual"));
+		assertTrue(SysConfigSettingService.isReadOnlyByLogic(ctx, "@#AD_Role_ID@="));
+	}
+
 	private void seedClientLevelSysConfig(Properties ctx, String key, String value, String trxName) {
 		PO.setCrossTenantSafe();
 		try {
