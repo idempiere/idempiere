@@ -48,7 +48,7 @@ public class ImmutablePOCache<K, V extends PO & ImmutablePOSupport> extends CCac
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = -3342469152066078741L;
+	private static final long serialVersionUID = 3490867795012204191L;
 
 	/**
 	 * @param name
@@ -181,6 +181,35 @@ public class ImmutablePOCache<K, V extends PO & ImmutablePOSupport> extends CCac
 		}
 	}
 	
+	/**
+	 * Put a PO loaded from the database as {@link #put(Object, PO, UnaryOperator)} does, unless the cache
+	 * has been reset since the load started (see {@link CCache#putIfNotReset(Object, Object, long)}).
+	 * @param key
+	 * @param po PO loaded from the database
+	 * @param copyOperator operator to call copy constructor if po has transaction name or po.getCtx() != Env.getCtx()
+	 * @param resetGeneration value of {@link #getResetGeneration()} read before the load
+	 * @return true if po (or its copy) has been put, false if the cache was reset during the load
+	 *         (po is marked immutable in both cases)
+	 */
+	public boolean putIfNotReset(K key, V po, UnaryOperator<V> copyOperator, long resetGeneration) {
+		boolean put = runIfNotReset(resetGeneration, () -> put(key, po, copyOperator));
+		if (!put && po != null)
+			po.markImmutable();
+		return put;
+	}
+
+	/**
+	 * As {@link CCache#putIfNotReset(Object, Object, long)}; a PO that is not put is marked immutable,
+	 * as one that is put (also for {@link #computeIfAbsent(Object, java.util.function.Function)}).
+	 */
+	@Override
+	public boolean putIfNotReset(K key, V po, long resetGeneration) {
+		boolean put = super.putIfNotReset(key, po, resetGeneration);
+		if (!put && po != null)
+			po.markImmutable();
+		return put;
+	}
+
 	@SuppressWarnings("unchecked")
 	@Override
 	public V get(Object key) {

@@ -19,9 +19,13 @@ package org.idempiere.acct.process;
 import java.math.BigDecimal;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.logging.Level;
 
+import org.adempiere.exceptions.DBException;
 import org.compiere.model.MAcctSchema;
 import org.compiere.model.MAllocationHdr;
 import org.compiere.model.MAssetAddition;
@@ -35,6 +39,7 @@ import org.compiere.model.MInOut;
 import org.compiere.model.MInventory;
 import org.compiere.model.MInvoice;
 import org.compiere.model.MJournal;
+import org.compiere.model.MManualCostDetail;
 import org.compiere.model.MMatchInv;
 import org.compiere.model.MMatchPO;
 import org.compiere.model.MMovement;
@@ -143,6 +148,7 @@ public class FactAcctReset extends SvrProcess
 		catch (Exception e)
 		{
 			log.log(Level.SEVERE, sql, e);
+			throw e;
 		}
 		finally
 		{
@@ -163,12 +169,12 @@ public class FactAcctReset extends SvrProcess
 		String sql = "UPDATE " + TableName
 			+ " SET Processing='N' WHERE AD_Client_ID=" + p_AD_Client_ID
 			+ " AND (Processing<>'N' OR Processing IS NULL)";
-		int unlocked = DB.executeUpdate(sql, get_TrxName());
+		int unlocked = DB.executeUpdateEx(sql, get_TrxName());
 		//
 		sql = "UPDATE " + TableName
 			+ " SET Posted='N' WHERE AD_Client_ID=" + p_AD_Client_ID
 			+ " AND (Posted NOT IN ('Y','N') OR Posted IS NULL) AND Processed='Y'";
-		int invalid = DB.executeUpdate(sql, get_TrxName());
+		int invalid = DB.executeUpdateEx(sql, get_TrxName());
 		//
 		if (unlocked + invalid != 0)
 			if (log.isLoggable(Level.FINE)) log.fine(TableName + " - Unlocked=" + unlocked + " - Invalid=" + invalid);
@@ -283,7 +289,8 @@ public class FactAcctReset extends SvrProcess
 
 		if (log.isLoggable(Level.FINE))log.log(Level.FINE, sql1);
 
-		int reset = DB.executeUpdate(sql1, get_TrxName()); 
+		int reset = DB.executeUpdateEx(sql1, get_TrxName()); 
+		
 		//	Fact
 		String sql2 = "DELETE FROM Fact_Acct "
 			+ "WHERE AD_Client_ID=" + p_AD_Client_ID
@@ -302,7 +309,7 @@ public class FactAcctReset extends SvrProcess
 
 		if (log.isLoggable(Level.FINE))log.log(Level.FINE, sql2);
 		
-		int deleted = DB.executeUpdate(sql2, get_TrxName());
+		int deleted = DB.executeUpdateEx(sql2, get_TrxName());
 		//
 		m_countReset += reset;
 
@@ -345,7 +352,52 @@ public class FactAcctReset extends SvrProcess
 				sql3 += " AND TRUNC(" + TableName + "." + dateColumn + ") <= " + DB.TO_DATE(p_DateAcct_To);
 
 			if (log.isLoggable(Level.FINE))log.log(Level.FINE, sql3);
-			reset3 = DB.executeUpdate(sql3, get_TrxName());
+			reset3 = DB.executeUpdateEx(sql3, get_TrxName());
+		}
+
+		//	Manual Cost Detail (delete only for reset documents where no Fact_Acct remains)
+		if (deleted > 0 || reset3 > 0)
+		{
+			StringBuilder sqlManual = new StringBuilder("SELECT DISTINCT m.Record_ID, m.C_AcctSchema_ID ")
+				.append("FROM M_ManualCostDetail m ")
+				.append("INNER JOIN ").append(TableName).append(" d ON (d.AD_Client_ID=m.AD_Client_ID ")
+				.append("AND d.").append(TableName).append("_ID=m.Record_ID) ")
+				.append("LEFT OUTER JOIN Fact_Acct f ON (f.AD_Client_ID=m.AD_Client_ID ")
+				.append("AND f.AD_Table_ID=m.AD_Table_ID ")
+				.append("AND f.Record_ID=m.Record_ID ")
+				.append("AND f.C_AcctSchema_ID=m.C_AcctSchema_ID) ")
+				.append("WHERE m.AD_Client_ID=? AND m.AD_Table_ID=? ")
+				.append("AND d.Posted='N' AND f.Fact_Acct_ID IS NULL");
+			List<Object> params = new ArrayList<>();
+			params.add(p_AD_Client_ID);
+			params.add(AD_Table_ID);
+			if (p_DateAcct_From != null)
+			{
+				sqlManual.append(" AND TRUNC(m.DateAcct) >= ?");
+				params.add(TimeUtil.trunc(p_DateAcct_From, TimeUtil.TRUNC_DAY));
+			}
+			if (p_DateAcct_To != null)
+			{
+				sqlManual.append(" AND TRUNC(m.DateAcct) <= ?");
+				params.add(TimeUtil.trunc(p_DateAcct_To, TimeUtil.TRUNC_DAY));
+			}
+			if (log.isLoggable(Level.FINE)) log.log(Level.FINE, sqlManual.toString());
+			List<int[]> manualKeys = new ArrayList<>();
+			try (PreparedStatement pstmt = DB.prepareStatement(sqlManual.toString(), get_TrxName()))
+			{
+				DB.setParameters(pstmt, params);
+				try (ResultSet rs = pstmt.executeQuery())
+				{
+					while (rs.next())
+						manualKeys.add(new int[] { rs.getInt(1), rs.getInt(2) });
+				}
+			}
+			catch (SQLException e)
+			{
+				throw new DBException(e, sqlManual.toString());
+			}
+			for (int[] key : manualKeys)
+				MManualCostDetail.delete(AD_Table_ID, key[0], key[1], get_TrxName());
 		}
 
 		//

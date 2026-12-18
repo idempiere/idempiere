@@ -17,13 +17,21 @@
 package org.idempiere.acct.doc;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.ResultSet;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.logging.Level;
 
+import org.compiere.model.MAccount;
 import org.compiere.model.MAcctSchema;
+import org.compiere.model.MCharge;
+import org.compiere.model.MCost.ManualCost;
 import org.compiere.model.MCostDetail;
 import org.compiere.model.MInOutLine;
+import org.compiere.model.MManualCostDetail;
 import org.compiere.model.MProduct;
 import org.compiere.model.MProject;
 import org.compiere.model.MProjectIssue;
@@ -136,48 +144,175 @@ public class Doc_ProjectIssue extends Doc
 		FactLine dr = null;
 		FactLine cr = null;
 
-		//  Issue Cost
+		boolean isReversal = m_issue.isReversal();
 		BigDecimal cost = null;
-		if (m_issue.getM_InOutLine_ID() != 0)
-		{
-			MInOutLine inOutLine = new MInOutLine(getCtx(), m_issue.getM_InOutLine_ID(), getTrxName());
-			cost = inOutLine.getPOCost(as, m_line.getQty());
-		}
-		else if (m_issue.getS_TimeExpenseLine_ID() != 0)
-		{
-			MTimeExpenseLine timeExpenseLine = new MTimeExpenseLine(getCtx(), m_issue.getS_TimeExpenseLine_ID(), getTrxName());
-			cost = timeExpenseLine.getLaborCost(as);
-		}
-		if (cost == null)	//	standard Product Costs
-			cost = m_line.getProductCosts(as, getAD_Org_ID(), false);
 
-		//  Project         DR
-		int acctType = ACCTTYPE_ProjectWIP;
-		if (MProject.PROJECTCATEGORY_AssetProject.equals(ProjectCategory))
-			acctType = ACCTTYPE_ProjectAsset;
-		dr = fact.createLine(m_line,
-			getAccount(acctType, as), as.getC_Currency_ID(), cost, null);
-		dr.setQty(m_line.getQty().negate());
+		if (isReversal)
+		{
+			//  Project         DR (reversed)
+			int acctType = ACCTTYPE_ProjectWIP;
+			if (MProject.PROJECTCATEGORY_AssetProject.equals(ProjectCategory))
+				acctType = ACCTTYPE_ProjectAsset;
+			dr = fact.createLine(m_line,
+				getAccount(acctType, as), as.getC_Currency_ID(), Env.ONE, null);
+			if (dr == null || !dr.updateReverseLine(MProjectIssue.Table_ID,
+					m_issue.getReversal_ID(), m_line.getReversalLine_ID(), Env.ONE))
+			{
+				p_Error = "Original Project Issue not posted yet";
+				return null;
+			}
 
-		//  Inventory               CR
-		acctType = ProductCost.ACCTTYPE_P_Asset;
-		if (product.isService())
-			acctType = ProductCost.ACCTTYPE_P_Expense;
-		cr = fact.createLine(m_line,
-			m_line.getAccount(acctType, as),
-			as.getC_Currency_ID(), null, cost);
-		cr.setM_Locator_ID(m_line.getM_Locator_ID());
-		cr.setLocationFromLocator(m_line.getM_Locator_ID(), true);	// from Loc
+			//  Inventory               CR (reversed)
+			acctType = ProductCost.ACCTTYPE_P_Asset;
+			if (product.isService())
+				acctType = ProductCost.ACCTTYPE_P_Expense;
+			cr = fact.createLine(m_line,
+				m_line.getAccount(acctType, as),
+				as.getC_Currency_ID(), null, Env.ONE);
+			if (cr == null || !cr.updateReverseLine(MProjectIssue.Table_ID,
+					m_issue.getReversal_ID(), m_line.getReversalLine_ID(), Env.ONE, dr))
+			{
+				p_Error = "Original Project Issue not posted yet";
+				return null;
+			}
+			cost = cr.getAcctBalance();
+			int origLocFromId = cr.getC_LocFrom_ID();
+
+			List<MManualCostDetail> origDetails = MManualCostDetail.getByLine(getCtx(), as.getC_AcctSchema_ID(),
+					MProjectIssue.Table_ID, m_issue.getReversal_ID(), m_line.getReversalLine_ID(), getTrxName());
+			Map<Integer, BigDecimal> amtByVC = new LinkedHashMap<>();
+			for (MManualCostDetail orig : origDetails)
+			{
+				if (orig.getAmt() == null || orig.getAmt().signum() == 0)
+					continue;
+				amtByVC.merge(orig.getC_ValidCombination_ID(), orig.getAmt(), BigDecimal::add);
+				MManualCostDetail.build(getCtx(), m_line.getAD_Org_ID(), as.getC_AcctSchema_ID(),
+						MProjectIssue.Table_ID, get_ID(), m_line.get_ID(),
+						orig.getM_CostElement_ID(), orig.getC_Charge_ID(),
+						m_line.getM_Product_ID(), m_line.getM_AttributeSetInstance_ID(),
+						orig.getC_ValidCombination_ID(), m_line.getDateAcct(),
+						orig.getAmt().negate(), m_line.getQty(), m_line.getDescription(), getTrxName()).saveEx();
+			}
+			for (Map.Entry<Integer, BigDecimal> entry : amtByVC.entrySet())
+			{
+				if (entry.getValue().signum() == 0)
+					continue;
+				MAccount origAcct = MAccount.get(getCtx(), entry.getKey());
+				cr = fact.createLine(m_line, origAcct, as.getC_Currency_ID(), entry.getValue());
+				if (cr == null)
+				{
+					p_Error = "FactLine CR not created: " + m_line;
+					log.log(Level.WARNING, p_Error);
+					return null;
+				}
+				cr.setM_Locator_ID(m_line.getM_Locator_ID());
+				if (m_line.getM_Locator_ID() > 0 && origLocFromId > 0)
+					cr.setC_LocFrom_ID(origLocFromId);
+				if (!cr.updateReverseLineSum(MProjectIssue.Table_ID,
+						m_issue.getReversal_ID(), m_line.getReversalLine_ID(), Env.ONE, dr))
+				{
+					p_Error = "Original Project Issue not posted yet";
+					return null;
+				}
+				if (cr.getAmtAcctDr().signum() == 0 && cr.getAmtAcctCr().signum() == 0)
+					fact.remove(cr);
+			}
+		}
+		else
+		{
+			//  Issue Cost
+			ManualCost[] manualCosts = new ManualCost[0];
+			if (m_issue.getM_InOutLine_ID() != 0)
+			{
+				MInOutLine inOutLine = new MInOutLine(getCtx(), m_issue.getM_InOutLine_ID(), getTrxName());
+				cost = inOutLine.getPOCost(as, m_line.getQty());
+			}
+			else if (m_issue.getS_TimeExpenseLine_ID() != 0)
+			{
+				MTimeExpenseLine timeExpenseLine = new MTimeExpenseLine(getCtx(), m_issue.getS_TimeExpenseLine_ID(), getTrxName());
+				cost = timeExpenseLine.getLaborCost(as);
+			}
+			if (cost == null)	//	standard Product Costs
+			{
+				cost = m_line.getProductCosts(as, getAD_Org_ID(), false);
+				manualCosts = m_line.getManualCosts(as, getAD_Org_ID(), cost);
+			}
+
+			int stdPrecision = as.getStdPrecision();
+			BigDecimal drAmt = cost;
+			if (manualCosts.length > 0 && cost != null)
+			{
+				BigDecimal totalDr = cost.setScale(stdPrecision, RoundingMode.HALF_UP);
+				boolean hasManualCost = false;
+				for (ManualCost manualCost : manualCosts)
+				{
+					if (manualCost.getAmount() != null && manualCost.getAmount().signum() != 0)
+					{
+						BigDecimal manualAmt = manualCost.getAmount().setScale(stdPrecision, RoundingMode.HALF_UP);
+						if (manualAmt.signum() != 0)
+						{
+							totalDr = totalDr.add(manualAmt);
+							hasManualCost = true;
+						}
+					}
+				}
+				if (hasManualCost)
+					drAmt = totalDr;
+			}
+
+			//  Project         DR
+			int acctType = ACCTTYPE_ProjectWIP;
+			if (MProject.PROJECTCATEGORY_AssetProject.equals(ProjectCategory))
+				acctType = ACCTTYPE_ProjectAsset;
+			dr = fact.createLine(m_line,
+				getAccount(acctType, as), as.getC_Currency_ID(), drAmt, null);
+			dr.setQty(m_line.getQty().negate());
+
+			//  Inventory               CR
+			acctType = ProductCost.ACCTTYPE_P_Asset;
+			if (product.isService())
+				acctType = ProductCost.ACCTTYPE_P_Expense;
+			cr = fact.createLine(m_line,
+				m_line.getAccount(acctType, as),
+				as.getC_Currency_ID(), null, cost);
+			cr.setM_Locator_ID(m_line.getM_Locator_ID());
+			cr.setLocationFromLocator(m_line.getM_Locator_ID(), true);	// from Loc
+
+			for (ManualCost manualCost : manualCosts)
+			{
+				if (manualCost.getAmount() == null || manualCost.getAmount().signum() == 0)
+					continue;
+				BigDecimal manualAmt = manualCost.getAmount().setScale(stdPrecision, RoundingMode.HALF_UP);
+				if (manualAmt.signum() == 0)
+					continue;
+				MAccount chargeAcct = MCharge.getAccount(manualCost.getCostElement().getC_Charge_ID(), as);
+				cr = fact.createLine(m_line, chargeAcct, as.getC_Currency_ID(), null, manualAmt);
+				if (cr == null)
+				{
+					p_Error = "FactLine CR not created: " + m_line;
+					log.log(Level.WARNING, p_Error);
+					return null;
+				}
+				cr.setM_Locator_ID(m_line.getM_Locator_ID());
+				cr.setLocationFromLocator(m_line.getM_Locator_ID(), true);	// from Loc
+				MManualCostDetail.build(getCtx(), m_line.getAD_Org_ID(), as.getC_AcctSchema_ID(),
+						MProjectIssue.Table_ID, get_ID(), m_line.get_ID(),
+						manualCost.getCostElement().getM_CostElement_ID(), manualCost.getCostElement().getC_Charge_ID(),
+						m_line.getM_Product_ID(), m_line.getM_AttributeSetInstance_ID(),
+						chargeAcct.getC_ValidCombination_ID(), m_line.getDateAcct(),
+						manualAmt, m_line.getQty(), m_line.getDescription(), getTrxName()).saveEx();
+			}
+		}
 		//
 		if (product != null && product.get_ID() > 0 && !product.isService() && product.isStocked()) {
 			BigDecimal costDetailQty = m_line.getQty();
 			BigDecimal costDetailAmt = cost;
-			if (m_line.getQty().signum() != m_line.getProductCost().getQty().signum())
+			if (m_line.getQty().signum() != m_line.getProductCost().getQty().signum() && !isReversal)
 				costDetailAmt = costDetailAmt.negate();
 			int Ref_CostDetail_ID = 0;
 			if (m_line.getReversalLine_ID() > 0 && m_line.get_ID() > m_line.getReversalLine_ID())
 			{
-				MCostDetail cd = MCostDetail.getProduction(as, m_line.getM_Product_ID(), m_line.getM_AttributeSetInstance_ID(),
+				MCostDetail cd = MCostDetail.getProjectIssue(as, m_line.getM_Product_ID(), m_line.getM_AttributeSetInstance_ID(),
 						m_line.getReversalLine_ID(), 0, getTrxName());
 				if (cd != null)
 					Ref_CostDetail_ID = cd.getM_CostDetail_ID();

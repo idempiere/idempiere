@@ -126,6 +126,7 @@ public class ImmutableIntPOCache<K, V extends PO & ImmutablePOSupport> extends I
 		if (recordId <= 0)
 			return reset();
 		
+		markReset();
 		if (cache.isEmpty() && nullList.isEmpty())
 			return 0;
 

@@ -47,6 +47,7 @@ import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
 import org.zkoss.zk.ui.event.KeyEvent;
 import org.zkoss.zk.ui.event.OpenEvent;
+import org.zkoss.zk.ui.event.SelectEvent;
 import org.zkoss.zk.ui.event.SwipeEvent;
 import org.zkoss.zul.Menuitem;
 import org.zkoss.zul.Style;
@@ -136,6 +137,15 @@ public class WindowContainer extends AbstractUIPart implements EventListener<Eve
         	}
         	if (isShowTabList()) {
         		updateTabListButton();
+        	}
+        });
+        tabbox.addEventListener(Events.ON_SELECT, event -> {
+        	if (event instanceof SelectEvent<?, ?> selectEvent) {
+        		for (Object prev : selectEvent.getPreviousSelectedItems()) {
+        			if (prev instanceof org.zkoss.zul.Tab prevTab && prevTab != tabbox.getSelectedTab()) {
+        				notifyTabDeselected(prevTab);
+        			}
+        		}
         	}
         });
         
@@ -709,9 +719,26 @@ public class WindowContainer extends AbstractUIPart implements EventListener<Eve
      */
     public void setSelectedTab(org.zkoss.zul.Tab tab)
     {
+    	org.zkoss.zul.Tab prevTab = tabbox.getSelectedTab();
     	if (isMobile())
     		updateMobileTabState(tab);
     	tabbox.setSelectedTab(tab); 
+    	if (prevTab != null && prevTab != tab)
+    		notifyTabDeselected(prevTab);
+    }
+
+    /**
+     * Notify previously selected tab's {@link ITabOnSelectHandler} that it lost selection.
+     * @param prevTab previously selected tab
+     */
+    private void notifyTabDeselected(org.zkoss.zul.Tab prevTab)
+    {
+    	org.zkoss.zul.Tabpanel panel = prevTab != null ? prevTab.getLinkedPanel() : null;
+    	if (panel == null)
+    		return;
+    	Component component = panel.getFirstChild();
+    	if (component != null && component.getAttribute(ITabOnSelectHandler.ATTRIBUTE_KEY) instanceof ITabOnSelectHandler handler)
+    		handler.onDeselect();
     }
 
     /**
@@ -847,11 +874,11 @@ public class WindowContainer extends AbstractUIPart implements EventListener<Eve
 			KeyEvent keyEvent = (KeyEvent) event;
 			if (keyEvent.isAltKey() && keyEvent.getKeyCode() == KeyEvent.PAGE_DOWN
 					&& tabbox.getSelectedTab() != null && tabbox.getSelectedTab().getNextSibling() != null) {
-				tabbox.setSelectedTab((org.zkoss.zul.Tab)tabbox.getSelectedTab().getNextSibling());
+				setSelectedTab((org.zkoss.zul.Tab)tabbox.getSelectedTab().getNextSibling());
 				keyEvent.stopPropagation();
 			}else if (keyEvent.isAltKey() && keyEvent.getKeyCode() == KeyEvent.PAGE_UP
 					&& tabbox.getSelectedTab() != null && tabbox.getSelectedTab().getPreviousSibling() != null) {
-				tabbox.setSelectedTab((org.zkoss.zul.Tab)tabbox.getSelectedTab().getPreviousSibling());
+				setSelectedTab((org.zkoss.zul.Tab)tabbox.getSelectedTab().getPreviousSibling());
 				keyEvent.stopPropagation();
 			}
 		}

@@ -24,6 +24,7 @@ import java.sql.Timestamp;
 import java.util.Properties;
 import java.util.logging.Level;
 
+import org.compiere.model.MCost.ManualCost;
 import org.compiere.util.CCache;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
@@ -350,6 +351,20 @@ public class ProductCost
 		}
 		return cost;
 	}   //  getProductCosts
+
+	/**
+	 * Get Manual (non-material, charge-mapped) Costs
+	 * @param as accounting schema
+	 * @param AD_Org_ID trx org
+	 * @param productCost Total material cost (material cost * qty)
+	 * @return ManualCost[]
+	 */
+	public ManualCost[] getManualCosts(MAcctSchema as, int AD_Org_ID, BigDecimal productCost)
+	{
+		if (m_product == null || m_qty == null)
+			return new ManualCost[0];
+		return MCost.getManualCosts(m_product, m_M_AttributeSetInstance_ID, as, AD_Org_ID, productCost, m_qty, m_trxName);
+	}
 
 	/**
 	 * 	String Representation

@@ -44,6 +44,7 @@ import org.compiere.model.MConversionRate;
 import org.compiere.model.MDocType;
 import org.compiere.model.MInOut;
 import org.compiere.model.MInvoice;
+import org.compiere.model.MManualCostDetail;
 import org.compiere.model.MMatchInv;
 import org.compiere.model.MMatchPO;
 import org.compiere.model.MNote;
@@ -563,6 +564,7 @@ public abstract class Doc implements IDoc
 
 		//  Create Fact per AcctSchema
 		m_fact = new ArrayList<Fact>();
+		m_reversedFactAcctIds = null;
 
 		getPO().setDoc(this);
 		try
@@ -709,6 +711,9 @@ public abstract class Doc implements IDoc
 		if (no != 0)
 			if (log.isLoggable(Level.INFO)) log.info("updated=" + no);
 		
+		// delete manual cost detail records
+		MManualCostDetail.delete(get_Table_ID(), p_po.get_ID(), m_as.getC_AcctSchema_ID(), getTrxName());
+
 		// delete the posting records
 		sql = new StringBuilder ("DELETE FROM Fact_Acct ")
 			.append("WHERE AD_Table_ID=?")
@@ -833,6 +838,10 @@ public abstract class Doc implements IDoc
 						return STATUS_Error;
 					}
 				}
+			}
+			else
+			{
+				MManualCostDetail.delete(get_Table_ID(), p_po.get_ID(), m_as.getC_AcctSchema_ID(), getTrxName());
 			}
 
 			unlock();
@@ -2499,6 +2508,32 @@ public abstract class Doc implements IDoc
 	
 	/** In a Back-Date Posting Process **/
 	private boolean isInBackDatePostingProcess;
+
+	/** Fact_Acct_IDs already reversed during the current posting */
+	private HashSet<Integer> m_reversedFactAcctIds = null;
+
+	/**
+	 * Track an original Fact_Acct_ID that has already been reversed during this posting.
+	 * @param factAcctId original Fact_Acct_ID
+	 */
+	void addReversedFactAcctId(int factAcctId)
+	{
+		if (factAcctId <= 0)
+			return;
+		if (m_reversedFactAcctIds == null)
+			m_reversedFactAcctIds = new HashSet<Integer>();
+		m_reversedFactAcctIds.add(factAcctId);
+	}
+
+	/**
+	 * Check whether an original Fact_Acct_ID has already been reversed during this posting.
+	 * @param factAcctId original Fact_Acct_ID
+	 * @return true if already reversed
+	 */
+	boolean isFactAcctReversed(int factAcctId)
+	{
+		return m_reversedFactAcctIds != null && m_reversedFactAcctIds.contains(factAcctId);
+	}
 	
 	/**
 	 * Is in a back-date posting process?
