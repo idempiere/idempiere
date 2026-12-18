@@ -65,11 +65,13 @@ import org.compiere.model.MTest;
 import org.compiere.model.MTestUU;
 import org.compiere.model.MUser;
 import org.compiere.model.MViewComponent;
+import org.compiere.model.M_Element;
 import org.compiere.model.PO;
 import org.compiere.model.X_AD_TablePartition;
 import org.compiere.process.ProcessInfo;
 import org.compiere.util.CacheMgt;
 import org.compiere.util.DB;
+import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.Language;
 import org.compiere.util.Trx;
@@ -1094,16 +1096,7 @@ public class MTableTest extends AbstractTestCase {
 		String marker = "IDEMPIERE-7243 " + System.currentTimeMillis();
 		MTable.get(otherCtx, testTableId).getColumns(false);	// cached with the original column
 
-		// run the scheduled cache reset in this thread instead of the server thread pool
-		ScheduledThreadPoolExecutor executor = mock(ScheduledThreadPoolExecutor.class);
-		when(executor.submit(any(Callable.class))).thenAnswer(invocation -> {
-			Object result = ((Callable<?>) invocation.getArgument(0)).call();
-			return CompletableFuture.completedFuture(result);
-		});
-		when(executor.submit(any(Runnable.class))).thenAnswer(invocation -> {
-			((Runnable) invocation.getArgument(0)).run();
-			return CompletableFuture.completedFuture(null);
-		});
+		ScheduledThreadPoolExecutor executor = sameThreadExecutor();
 		try (MockedStatic<Adempiere> adempiere = mockStatic(Adempiere.class, Mockito.CALLS_REAL_METHODS)) {
 			adempiere.when(Adempiere::getThreadPoolExecutor).thenReturn(executor);
 			column.setDescription(marker);
@@ -1113,6 +1106,60 @@ public class MTableTest extends AbstractTestCase {
 		} finally {
 			column.setDescription(original);
 			column.saveEx();
+		}
+	}
+
+	/** an executor that runs the scheduled cache reset in this thread instead of the server thread pool */
+	@SuppressWarnings("unchecked")
+	private ScheduledThreadPoolExecutor sameThreadExecutor() {
+		ScheduledThreadPoolExecutor executor = mock(ScheduledThreadPoolExecutor.class);
+		when(executor.submit(any(Callable.class))).thenAnswer(invocation -> {
+			Object result = ((Callable<?>) invocation.getArgument(0)).call();
+			return CompletableFuture.completedFuture(result);
+		});
+		when(executor.submit(any(Runnable.class))).thenAnswer(invocation -> {
+			((Runnable) invocation.getArgument(0)).run();
+			return CompletableFuture.completedFuture(null);
+		});
+		return executor;
+	}
+
+	/**
+	 * IDEMPIERE-7243: an element change updates its columns with SQL and resets the cached tables too
+	 */
+	@Test
+	public void testElementChangeResetsCachedTable() {
+		Properties otherCtx = new Properties();
+		otherCtx.putAll(Env.getCtx());
+		String columnName = "X_IDEMPIERE7243_" + System.currentTimeMillis();
+		M_Element element = new M_Element(Env.getCtx(), columnName, "U", null);
+		MColumn column = null;
+		try (MockedStatic<Adempiere> adempiere = mockStatic(Adempiere.class, Mockito.CALLS_REAL_METHODS)) {
+			ScheduledThreadPoolExecutor executor = sameThreadExecutor();
+			adempiere.when(Adempiere::getThreadPoolExecutor).thenReturn(executor);
+			element.saveEx();
+			column = new MColumn(MTable.get(Env.getCtx(), MTest.Table_ID));
+			column.setColumnName(columnName);
+			column.setName(columnName);
+			column.setAD_Element_ID(element.getAD_Element_ID());
+			column.setAD_Reference_ID(DisplayType.Integer);
+			column.setFieldLength(10);
+			column.setEntityType("U");
+			column.setColumnSQL("0");	// virtual, the database table is not changed
+			column.saveEx();
+			MTable.get(otherCtx, MTest.Table_ID).getColumns(false);	// cached with the original column
+
+			element.setDescription("IDEMPIERE-7243 changed");
+			element.saveEx();
+			assertEquals("IDEMPIERE-7243 changed",
+					MTable.get(otherCtx, MTest.Table_ID).getColumn(columnName).getDescription(),
+					"A copy of the cached table must see the column changed by its element");
+		} finally {
+			if (column != null && column.get_ID() > 0)
+				column.deleteEx(true);
+			if (element.get_ID() > 0)
+				element.deleteEx(true);
+			CacheMgt.get().reset(MTable.Table_Name);
 		}
 	}
 

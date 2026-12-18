@@ -24,6 +24,7 @@ import java.util.logging.Level;
 import org.adempiere.exceptions.DBException;
 import org.compiere.db.Database;
 import org.compiere.process.ProcessInfo;
+import org.compiere.util.CacheMgt;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
@@ -238,6 +239,9 @@ public class M_Element extends X_AD_Element
 					.append(" WHERE AD_Element_ID=").append(get_ID());
 				no = DB.executeUpdate(sql.toString(), get_TrxName());
 				if (log.isLoggable(Level.FINE)) log.fine("afterSave - Columns updated #" + no);
+				// tables are cached with their columns
+				if (no > 0)
+					CacheMgt.scheduleCacheReset(MTable.Table_Name, -1, false, get_TrxName());
 
 				//	Process Parameter 
 				sql = new StringBuilder("UPDATE AD_Process_Para SET ColumnName=")
