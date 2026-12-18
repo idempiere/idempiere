@@ -1169,6 +1169,110 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
     	saveAndNavigate(callback);
     }
 
+    /**
+     * Save pending changes if needed and navigate to target row index.
+     * @param gt target GridTab
+     * @param rowIndex 0-based target row index
+     * @param afterNavigate optional callback invoked after saveAndNavigate completes
+     */
+    public void onRecordNavigate(final GridTab gt, final int rowIndex, final Callback<Boolean> afterNavigate)
+    {
+    	final int initialRowCount = gt.getRowCount();
+    	if (rowIndex < 0 || rowIndex >= initialRowCount) {
+    		if (afterNavigate != null) {
+    			afterNavigate.onCallback(Boolean.FALSE);
+    		}
+    		return;
+    	}
+    	final int oldCurrentRow = gt.getCurrentRow();
+    	if (rowIndex == oldCurrentRow) {
+    		if (afterNavigate != null) {
+    			afterNavigate.onCallback(Boolean.TRUE);
+    		}
+    		return;
+    	}
+    	final boolean wasNew = gt.isNew();
+    	final String keyCol = gt.getKeyColumnName();
+    	final boolean hasIdKey = !Util.isEmpty(keyCol, true) && keyCol.endsWith("_ID");
+    	final boolean allowZeroId = !Util.isEmpty(gt.getTableName(), true) && MTable.isZeroIDTable(gt.getTableName());
+    	final int selectedKeyId;
+    	final String selectedKeyUU;
+    	if (hasIdKey) {
+    		selectedKeyId = gt.getKeyID(rowIndex);
+    		selectedKeyUU = null;
+    		boolean hasValidKeyId = selectedKeyId > 0 || (selectedKeyId == 0 && allowZeroId);
+    		if (gt.getRowCount() < initialRowCount || !hasValidKeyId) {
+    			if (afterNavigate != null) {
+    				afterNavigate.onCallback(Boolean.FALSE);
+    			}
+    			return;
+    		}
+    	} else {
+    		selectedKeyId = -1;
+    		selectedKeyUU = gt.getTableModel() != null ? gt.getTableModel().getKeyUUID(rowIndex) : null;
+    		if (gt.getRowCount() < initialRowCount) {
+    			if (afterNavigate != null) {
+    				afterNavigate.onCallback(Boolean.FALSE);
+    			}
+    			return;
+    		}
+    	}
+    	final int oldRowCount = gt.getRowCount();
+
+    	saveAndNavigate(result -> {
+    		boolean navigated = false;
+    		if (result != null && result.booleanValue()) {
+    			int targetRow = resolveTargetRow(gt, rowIndex, selectedKeyId, allowZeroId, selectedKeyUU, wasNew, oldCurrentRow, oldRowCount);
+    			if (targetRow >= 0) {
+    				navigated = gt.navigate(targetRow) == targetRow;
+    			}
+    		}
+    		if (afterNavigate != null) {
+    			afterNavigate.onCallback(Boolean.valueOf(navigated));
+    		}
+    	});
+    }
+
+    private int resolveTargetRow(GridTab gt, int rowIndex, int selectedKeyId, boolean allowZeroId, String selectedKeyUU,
+    		boolean wasNew, int oldCurrentRow, int oldRowCount)
+    {
+    	int rowCount = gt.getRowCount();
+    	if (rowCount <= 0)
+    		return -1;
+
+    	if (selectedKeyId > 0 || (selectedKeyId == 0 && allowZeroId)) {
+    		if (rowIndex >= 0 && rowIndex < rowCount && gt.getKeyID(rowIndex) == selectedKeyId)
+    			return rowIndex;
+    		if (rowIndex - 1 >= 0 && rowIndex - 1 < rowCount && gt.getKeyID(rowIndex - 1) == selectedKeyId)
+    			return rowIndex - 1;
+    		for (int i = 0; i < rowCount; i++) {
+    			if (gt.getKeyID(i) == selectedKeyId)
+    				return i;
+    		}
+    		return -1;
+    	} else if (!Util.isEmpty(selectedKeyUU, true) && gt.getTableModel() != null) {
+    		if (rowIndex >= 0 && rowIndex < rowCount && selectedKeyUU.equals(gt.getTableModel().getKeyUUID(rowIndex)))
+    			return rowIndex;
+    		if (rowIndex - 1 >= 0 && rowIndex - 1 < rowCount && selectedKeyUU.equals(gt.getTableModel().getKeyUUID(rowIndex - 1)))
+    			return rowIndex - 1;
+    		for (int i = 0; i < rowCount; i++) {
+    			if (selectedKeyUU.equals(gt.getTableModel().getKeyUUID(i)))
+    				return i;
+    		}
+    		return -1;
+    	}
+
+    	int targetRow = rowIndex;
+    	if (wasNew && oldCurrentRow >= 0 && rowCount == oldRowCount - 1) {
+    		if (rowIndex > oldCurrentRow) {
+    			targetRow = rowIndex - 1;
+    		}
+    	} else if (rowCount != oldRowCount) {
+    		return -1;
+    	}
+    	return (targetRow >= 0 && targetRow < rowCount) ? targetRow : -1;
+    }
+
 	private Menupopup 	m_popup = null;
 	private Menuitem 	m_lock = null;
 	private Menuitem 	m_access = null;
@@ -1635,8 +1739,13 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
     	}
     	else if (event.getName().equals(ON_FOCUS_DEFER_EVENT) && !ClientInfo.isMobile()) {
     		HtmlBasedComponent comp = (HtmlBasedComponent) event.getData();
-    		if (comp instanceof ADTabpanel)
-    			((ADTabpanel)comp).focusToFirstEditor(false);
+    		if (comp instanceof ADTabpanel) {
+    			ADTabpanel tabPanel = (ADTabpanel) comp;
+    			if (tabPanel.isGridView())
+    				tabPanel.getGridView().focus();
+    			else
+    				tabPanel.focusToFirstEditor(false);
+    		}
     		else
     			comp.focus();
     		// 
