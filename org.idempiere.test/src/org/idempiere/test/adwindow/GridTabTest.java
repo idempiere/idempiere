@@ -825,6 +825,72 @@ public class GridTabTest extends AbstractTestCase {
 			: "";
 	}
 	
+	@Test
+	void testFindOverMaxOnPostSaveRefresh() throws Exception {
+		var gridWindow = GridWindowTest.createGridWindow(SystemIDs.WINDOW_BUSINESS_PARTNER);
+		var gridTab = gridWindow.getTab(0);
+		var table = gridTab.getTableModel();
+		var events = Collections.synchronizedList(new ArrayList<OverflowEvent>());
+		DataStatusListener listener = event -> {
+			if (GridTable.FIND_OVER_MAX_ERROR_MESSAGE.equals(event.getAD_Message())) {
+				events.add(new OverflowEvent(event.getInfo(), event.getLoadedRows(),
+						event.isLoading(), event.isError(), event.isWarning()));
+			}
+		};
+		table.addDataStatusListener(listener);
+
+		try {
+			var expectedWarning = new OverflowEvent(" > 3", 3, true, false, true);
+			var expectedStatus = new OverflowEvent(" > 3", 3, true, false, false);
+			int treeFarmId = DictionaryIDs.C_BPartner.TREE_FARM.id;
+			int cAndWId = DictionaryIDs.C_BPartner.C_AND_W.id;
+			int joeBlockId = DictionaryIDs.C_BPartner.JOE_BLOCK.id;
+			int seedFarmId = DictionaryIDs.C_BPartner.SEED_FARM.id;
+			table.setOrderClause("C_BPartner.C_BPartner_ID");
+			MQuery query = new MQuery(MBPartner.Table_Name);
+			query.addRestriction(new SQLFragment("C_BPartner.C_BPartner_ID IN (?, ?, ?, ?)",
+					List.of(treeFarmId, cAndWId, joeBlockId, seedFarmId)));
+			gridTab.setQuery(query);
+			gridTab.query(false, 0, 3);
+			table.waitLoading(10_000);
+			assertEquals(List.of(expectedWarning), events, "Initial query should warn on overflow");
+			assertEquals(3, gridTab.getRowCount());
+
+			gridTab.navigate(1);
+			assertEquals(cAndWId, gridTab.getRecord_ID(), "The second fixture row should be selected");
+			for (int repeat = 0; repeat < 2; repeat++) {
+				events.clear();
+				gridTab.dataRefreshAllAfterSave();
+				table.waitLoading(10_000);
+				assertEquals(List.of(expectedStatus), events, "Post-save reload should report overflow in status");
+				assertEquals(3, gridTab.getRowCount());
+				assertEquals(cAndWId, gridTab.getRecord_ID());
+			}
+
+			events.clear();
+			gridTab.dataRefreshAll(true, true);
+			table.waitLoading(10_000);
+			assertEquals(List.of(expectedWarning), events, "Ordinary refresh should still warn");
+			assertEquals(3, gridTab.getRowCount());
+
+			MQuery exactLimit = new MQuery(MBPartner.Table_Name);
+			exactLimit.addRestriction(new SQLFragment("C_BPartner.C_BPartner_ID IN (?, ?, ?)",
+					List.of(treeFarmId, cAndWId, joeBlockId)));
+			events.clear();
+			gridTab.setQuery(exactLimit);
+			gridTab.query(false, 0, 3);
+			table.waitLoading(10_000);
+			assertEquals(3, gridTab.getRowCount());
+			assertTrue(events.isEmpty(), "Exactly three matches should not signal overflow");
+		} finally {
+			table.removeDataStatusListener(listener);
+			table.close(false);
+		}
+	}
+
+	private record OverflowEvent(String info, int loadedRows, boolean loading, boolean error, boolean warning) {
+	}
+
 	/**
 	 * Test dataRefreshAll(boolean fireEvent, boolean retainedCurrentRow)
 	 * Scenario:
