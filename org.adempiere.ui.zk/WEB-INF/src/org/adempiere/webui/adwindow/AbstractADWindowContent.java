@@ -2510,7 +2510,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 			return;
 		}
 		
-		adTabbox.getSelectedGridTab().refreshParentTabs();		
+		refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());		
 		headerTab.dynamicDisplay(0);
 		if (detailTab != null)
 		{
@@ -2914,7 +2914,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 						statusLine = statusBar.getStatusLine();
 					}
 					adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
-					adTabbox.getSelectedGridTab().refreshParentTabs();
+					refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());
 					if (getActiveGridTab().isQuickForm)
 					{
 						statusBarQF.setStatusLine(statusLine);
@@ -3120,13 +3120,28 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 		    }
 		}
 
-		if (dirtyTabpanel != null && dirtyTabpanel != adTabbox.getSelectedTabpanel()) {
-			Executions.getCurrent().setAttribute(DETAIL_TABPANEL_SAVED_ATTR, dirtyTabpanel);
-			dirtyTabpanel.getGridTab().refreshParentTabs();
+		if (dirtyTabpanel != null) {
+			if (dirtyTabpanel != adTabbox.getSelectedTabpanel()) {
+				Executions.getCurrent().setAttribute(DETAIL_TABPANEL_SAVED_ATTR, dirtyTabpanel);
+				refreshParentTabsAndBreadCrumb(dirtyTabpanel.getGridTab());
+			} else if (!onSaveEvent) {
+				refreshParentTabsAndBreadCrumb(dirtyTabpanel.getGridTab());
+			}
 		}
 		
 		if (callback != null)
 			callback.onCallback(true);
+	}
+
+	/**
+	 * Refresh parent tabs and update breadcrumb parent context summaries.
+	 * @param gridTab active tab whose parent tabs should be refreshed
+	 */
+	private void refreshParentTabsAndBreadCrumb(GridTab gridTab) {
+		gridTab.refreshParentTabs();
+		if (breadCrumb != null && breadCrumb.hasParentLink()) {
+			breadCrumb.refreshParentContext();
+		}
 	}
 
 	/**
@@ -3191,7 +3206,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 				if(result)
 		    	{
 		    		adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
-		    		adTabbox.getSelectedGridTab().refreshParentTabs();
+		    		refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());
 		    		IADTabpanel dirtyTabpanel = (IADTabpanel) Executions.getCurrent().removeAttribute(DETAIL_TABPANEL_SAVED_ATTR);
 		    		if (dirtyTabpanel != null && dirtyTabpanel.getGridTab().isDetail()) {
 		    			try {
@@ -3265,7 +3280,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 			        	//error will be catch in the dataStatusChanged event
 			            boolean success = adTabbox.getSelectedGridTab().dataDelete();
 			            adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
-			    		adTabbox.getSelectedGridTab().refreshParentTabs();
+			    		refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());
 			    		if (!success)
 			    			showLastWarning();
 	
@@ -3299,7 +3314,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 					if(result.getValue().equals(deleteConfirmationLogic)) {
 						boolean success = adTabbox.getSelectedGridTab().dataDelete();
 			            adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
-			    		adTabbox.getSelectedGridTab().refreshParentTabs();
+			    		refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());
 			    		if (!success)
 			    			showLastWarning();
 	
@@ -3352,7 +3367,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 								}
 							}
 				            adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
-				    		adTabbox.getSelectedGridTab().refreshParentTabs();
+				    		refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());
 							
 							adTabbox.getSelectedTabpanel().dynamicDisplay(0);
 							if (getActiveGridTab().isQuickForm)
@@ -3400,7 +3415,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 								}
 							}
 				            adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
-				    		adTabbox.getSelectedGridTab().refreshParentTabs();
+				    		refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());
 							
 							adTabbox.getSelectedTabpanel().dynamicDisplay(0);
 							if (getActiveGridTab().isQuickForm)
@@ -4597,6 +4612,13 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 			LayoutUtils.openEmbeddedWindow(getComponent().getParent(), getCurrentFindWindow(), "overlap");
 		} else {
 			focusToLastFocusEditor();
+		}
+	}
+
+	@Override
+	public void onDeselect() {
+		if (breadCrumb != null) {
+			breadCrumb.closeParentContextPopup();
 		}
 	}
 

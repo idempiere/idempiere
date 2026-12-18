@@ -192,6 +192,10 @@ public class CompositeADTabbox extends AbstractADTabbox
 					} else {
 						tabPanel.getGridTab().dataRefreshAll(true, true);
 						tabPanel.getGridTab().refreshParentTabs(true);
+						BreadCrumb breadCrumb = getBreadCrumb();
+						if (breadCrumb != null && breadCrumb.hasParentLink()) {
+							breadCrumb.refreshParentContext();
+						}
 					}
 				}
 				else if (DetailPane.ON_DELETE_EVENT.equals(event.getName())) {
@@ -806,7 +810,9 @@ public class CompositeADTabbox extends AbstractADTabbox
 			Collections.reverse(parentIndex);
 			for(ADTabLabel tabLabel : parents) {
 				int index = parentIndex.remove(0);
-				breadCrumb.addPath(tabLabel.label, Integer.toString(index), true);
+				IADTabpanel parentPanel = tabPanelList.get(index);
+				GridTab parentGridTab = parentPanel != null ? parentPanel.getGridTab() : null;
+				breadCrumb.addPath(tabLabel.label, Integer.toString(index), true, parentGridTab);
 			}
 		}
 		ADTabLabel tabLabel = tabLabelList.get(selectedIndex);
