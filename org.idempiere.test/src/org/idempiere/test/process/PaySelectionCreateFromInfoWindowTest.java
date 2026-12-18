@@ -1,0 +1,372 @@
+/***********************************************************************
+ * This file is part of iDempiere ERP Open Source                      *
+ * http://www.idempiere.org                                            *
+ *                                                                     *
+ * Copyright (C) Contributors                                          *
+ *                                                                     *
+ * This program is free software; you can redistribute it and/or       *
+ * modify it under the terms of the GNU General Public License         *
+ * as published by the Free Software Foundation; either version 2      *
+ * of the License, or (at your option) any later version.              *
+ *                                                                     *
+ * This program is distributed in the hope that it will be useful,     *
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of      *
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the        *
+ * GNU General Public License for more details.                        *
+ *                                                                     *
+ * You should have received a copy of the GNU General Public License   *
+ * along with this program; if not, write to the Free Software         *
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston,          *
+ * MA 02110-1301, USA.                                                 *
+ *                                                                     *
+ * Contributors:                                                       *
+ * - Logilite Technologies                                             *
+ **********************************************************************/
+package org.idempiere.test.process;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.util.List;
+
+import org.compiere.model.MBPartner;
+import org.compiere.model.MInvoice;
+import org.compiere.model.MInvoiceLine;
+import org.compiere.model.MInvoicePaySchedule;
+import org.compiere.model.MPInstance;
+import org.compiere.model.MPaySelection;
+import org.compiere.model.MPaySelectionCheck;
+import org.compiere.model.MPaySelectionLine;
+import org.compiere.model.MPayment;
+import org.compiere.model.MProcess;
+import org.compiere.model.Query;
+import org.compiere.model.X_C_BankAccountDoc;
+import org.compiere.process.DocAction;
+import org.compiere.process.ProcessInfo;
+import org.compiere.process.ProcessInfoParameter;
+import org.compiere.process.ServerProcessCtl;
+import org.compiere.util.DB;
+import org.compiere.util.Env;
+import org.compiere.util.TimeUtil;
+import org.compiere.wf.MWorkflow;
+import org.idempiere.test.AbstractTestCase;
+import org.idempiere.test.DictionaryIDs;
+import org.junit.jupiter.api.Test;
+
+/**
+ * IDEMPIERE-7188 Tests for {@link org.compiere.process.PaySelectionCreateFromInfoWindow}
+ */
+public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
+
+	private static final String PROCESS_VALUE = "PaySelectionCreateFromInfoWindow";
+
+	/**
+	 * Only the selected invoice gets a payment selection line.
+	 */
+	@Test
+	public void testCreateLinesForSelectedInvoiceOnly() {
+		MInvoice selected = createCompletedVendorInvoice(new BigDecimal("10"));
+		MInvoice notSelected = createCompletedVendorInvoice(new BigDecimal("20"));
+
+		ProcessInfo pi = runProcess(List.of(-selected.getC_Invoice_ID()), MInvoice.PAYMENTRULE_Check);
+		assertFalse(pi.isError(), pi.getSummary());
+
+		int paySelectionID = DB.getSQLValueEx(getTrxName(),
+				"SELECT MAX(C_PaySelection_ID) FROM C_PaySelectionLine WHERE C_Invoice_ID=?", selected.getC_Invoice_ID());
+		assertTrue(paySelectionID > 0, "Payment selection line not created for selected invoice");
+
+		List<MPaySelectionLine> lines = new Query(Env.getCtx(), MPaySelectionLine.Table_Name, MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
+				.setParameters(paySelectionID)
+				.list();
+		assertEquals(1, lines.size(), "Unexpected number of payment selection lines");
+		assertEquals(selected.getC_Invoice_ID(), lines.get(0).getC_Invoice_ID());
+		assertFalse(lines.get(0).isSOTrx(), "Vendor invoice line must not be a sales transaction");
+		assertTrue(lines.stream().noneMatch(l -> l.getC_Invoice_ID() == notSelected.getC_Invoice_ID()));
+	}
+
+	/**
+	 * Direct Debit only applies to customer invoices; a vendor invoice must be rejected.
+	 */
+	@Test
+	public void testDirectDebitRejectsVendorInvoice() {
+		MInvoice invoice = createCompletedVendorInvoice(new BigDecimal("10"));
+
+		ProcessInfo pi = runProcess(List.of(-invoice.getC_Invoice_ID()), MInvoice.PAYMENTRULE_DirectDebit);
+		assertTrue(pi.isError(), "Direct Debit must not accept a vendor invoice");
+	}
+
+	/**
+	 * For an invoice with multi-installment payment schedule (using built-in 50% Immediate / 50% in 30 days),
+	 * selecting only the 1st scheduled installment creates a payment selection line for that installment amount only.
+	 */
+	@Test
+	public void testPayFirstScheduledPayment() {
+		// Invoice of 100 USD (Schedule 1 = 50 USD, Schedule 2 = 50 USD)
+		MInvoice invoice = createCompletedVendorInvoice(new BigDecimal("100"), DictionaryIDs.C_PaymentTerm.FIFTY_IMMEDIATE_FIFTY_30DAYS.id);
+
+		// Verify 2 payment schedule lines were generated on completion
+		List<MInvoicePaySchedule> schedules = new Query(Env.getCtx(), MInvoicePaySchedule.Table_Name,
+				"C_Invoice_ID = ?", getTrxName())
+				.setParameters(invoice.getC_Invoice_ID())
+				.setOrderBy(MInvoicePaySchedule.COLUMNNAME_C_InvoicePaySchedule_ID)
+				.list();
+		assertEquals(2, schedules.size(), "Expected 2 invoice pay schedule lines");
+		MInvoicePaySchedule schedule1 = schedules.get(0);
+		MInvoicePaySchedule schedule2 = schedules.get(1);
+
+		assertEquals(0, new BigDecimal("50.00").compareTo(schedule1.getDueAmt()), "Schedule 1 due amount must be 50.00");
+		assertEquals(0, new BigDecimal("50.00").compareTo(schedule2.getDueAmt()), "Schedule 2 due amount must be 50.00");
+
+		// Select ONLY the 1st scheduled payment (positive C_InvoicePaySchedule_ID in Info Window key)
+		ProcessInfo pi = runProcess(List.of(schedule1.getC_InvoicePaySchedule_ID()), MInvoice.PAYMENTRULE_Check);
+		assertFalse(pi.isError(), pi.getSummary());
+
+		int paySelectionID = DB.getSQLValueEx(getTrxName(),
+				"SELECT MAX(C_PaySelection_ID) FROM C_PaySelectionLine WHERE C_Invoice_ID=?", invoice.getC_Invoice_ID());
+		assertTrue(paySelectionID > 0, "Payment selection line not created for selected schedule");
+
+		List<MPaySelectionLine> lines = new Query(Env.getCtx(), MPaySelectionLine.Table_Name,
+				MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
+				.setParameters(paySelectionID)
+				.list();
+		assertEquals(1, lines.size(), "Only 1 payment selection line should be created for the selected schedule");
+
+		MPaySelectionLine line = lines.get(0);
+		assertEquals(invoice.getC_Invoice_ID(), line.getC_Invoice_ID());
+		// Open amount for schedule 1 is 50.00 (not the entire invoice total 100.00)
+		assertEquals(0, new BigDecimal("50.00").compareTo(line.getOpenAmt()), "Expected open amount 50.00");
+		assertEquals(0, schedule1.getDiscountAmt().compareTo(line.getDiscountAmt()), "Discount amount must match schedule discount");
+		assertEquals(0, schedule1.getDueAmt().subtract(schedule1.getDiscountAmt()).compareTo(line.getPayAmt()), "Expected pay amount matching schedule");
+		assertEquals(0, BigDecimal.ZERO.compareTo(line.getDifferenceAmt()), "Expected difference amount 0.00");
+	}
+
+	/**
+	 * Creating payments immediately for Check assigns bank account check numbers,
+	 * advances CurrentNext, and creates a C_Payment.
+	 */
+	@Test
+	public void testCreatePaymentsImmediatelyWithCheck() {
+		X_C_BankAccountDoc bankAccountDoc = new Query(Env.getCtx(), X_C_BankAccountDoc.Table_Name,
+				"C_BankAccount_ID=? AND PaymentRule=? AND CurrentNext > 0", getTrxName())
+				.setParameters(DictionaryIDs.C_BankAccount.ACCOUNT_1234.id, MInvoice.PAYMENTRULE_Check)
+				.setOnlyActiveRecords(true)
+				.setOrderBy(X_C_BankAccountDoc.COLUMNNAME_C_BankAccountDoc_ID)
+				.first();
+		assertTrue(bankAccountDoc != null && bankAccountDoc.get_ID() > 0, "Expected active Check C_BankAccountDoc");
+		int expectedDocNo = bankAccountDoc.getCurrentNext();
+
+		MInvoice invoice = createCompletedVendorInvoice(new BigDecimal("25"));
+		ProcessInfo pi = runProcess(List.of(-invoice.getC_Invoice_ID()), MInvoice.PAYMENTRULE_Check, "Y");
+		assertFalse(pi.isError(), pi.getSummary());
+
+		int paySelectionID = DB.getSQLValueEx(getTrxName(),
+				"SELECT MAX(C_PaySelection_ID) FROM C_PaySelectionLine WHERE C_Invoice_ID=?", invoice.getC_Invoice_ID());
+		assertTrue(paySelectionID > 0, "Payment selection line not created");
+
+		List<MPaySelectionCheck> checks = new Query(Env.getCtx(), MPaySelectionCheck.Table_Name,
+				MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
+				.setParameters(paySelectionID)
+				.list();
+		assertEquals(1, checks.size(), "Expected 1 payment selection check");
+		MPaySelectionCheck check = checks.get(0);
+		assertEquals(String.valueOf(expectedDocNo), check.getDocumentNo(), "Check DocumentNo must come from C_BankAccountDoc");
+		assertTrue(check.getC_Payment_ID() > 0, "Payment must be created when IsCreatePayments=Y");
+
+		bankAccountDoc.load(getTrxName());
+		assertEquals(expectedDocNo + 1, bankAccountDoc.getCurrentNext(), "C_BankAccountDoc.CurrentNext must advance by 1");
+	}
+
+	/**
+	 * Unsupported payment rules (such as Cash) are rejected when IsCreatePayments=Y,
+	 * while selection-only creation (IsCreatePayments=N) remains allowed.
+	 */
+	@Test
+	public void testCreatePaymentsRejectsUnsupportedPaymentRule() {
+		MInvoice invoice = createCompletedVendorInvoice(new BigDecimal("15"));
+
+		ProcessInfo rejected = runProcess(List.of(-invoice.getC_Invoice_ID()), MInvoice.PAYMENTRULE_Cash, "Y");
+		assertTrue(rejected.isError(), "Cash payment rule must be rejected when IsCreatePayments=Y");
+		assertFalse(rejected.getSummary().contains("@"), "Error message must not contain untranslated tokens: " + rejected.getSummary());
+
+		ProcessInfo allowed = runProcess(List.of(-invoice.getC_Invoice_ID()), MInvoice.PAYMENTRULE_Cash, "N");
+		assertFalse(allowed.isError(), allowed.getSummary());
+	}
+
+	/**
+	 * Direct Debit on customer invoices: succeeds when invoice PaymentRule is DirectDebit,
+	 * rejects customer invoice with OnCredit, and rejects Check on customer invoice.
+	 */
+	@Test
+	public void testDirectDebitCustomerInvoiceValidation() {
+		MInvoice ddCustomer = createCompletedInvoice(true, MInvoice.PAYMENTRULE_DirectDebit, new BigDecimal("40"), DictionaryIDs.C_PaymentTerm.IMMEDIATE.id);
+		MInvoice creditCustomer = createCompletedInvoice(true, MInvoice.PAYMENTRULE_OnCredit, new BigDecimal("40"), DictionaryIDs.C_PaymentTerm.IMMEDIATE.id);
+
+		// Customer invoice with OnCredit must be rejected by DirectDebit
+		ProcessInfo wrongInvRule = runProcess(List.of(-creditCustomer.getC_Invoice_ID()), MInvoice.PAYMENTRULE_DirectDebit, "N");
+		assertTrue(wrongInvRule.isError(), "Direct Debit must reject customer invoice with PaymentRule=OnCredit");
+
+		// Customer invoice must be rejected by Check (non-DirectDebit rule)
+		ProcessInfo checkOnCustomer = runProcess(List.of(-ddCustomer.getC_Invoice_ID()), MInvoice.PAYMENTRULE_Check, "N");
+		assertTrue(checkOnCustomer.isError(), "Check payment rule must reject customer invoice");
+
+		// Customer invoice with DirectDebit must succeed with DirectDebit
+		ProcessInfo validDD = runProcess(List.of(-ddCustomer.getC_Invoice_ID()), MInvoice.PAYMENTRULE_DirectDebit, "N");
+		assertFalse(validDD.isError(), validDD.getSummary());
+
+		int paySelectionID = DB.getSQLValueEx(getTrxName(),
+				"SELECT MAX(C_PaySelection_ID) FROM C_PaySelectionLine WHERE C_Invoice_ID=?", ddCustomer.getC_Invoice_ID());
+		assertTrue(paySelectionID > 0, "Payment selection line not created for Direct Debit customer invoice");
+		List<MPaySelectionLine> lines = new Query(Env.getCtx(), MPaySelectionLine.Table_Name,
+				MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
+				.setParameters(paySelectionID)
+				.list();
+		assertEquals(1, lines.size());
+		assertTrue(lines.get(0).isSOTrx(), "Customer invoice line must be a sales transaction");
+	}
+
+	/**
+	 * With IsOnePaymentPerInvoice=Y and IsCreatePayments=Y for 2 invoices of the same BPartner,
+	 * 2 checks with consecutive bank account check numbers and 2 payments are created.
+	 */
+	@Test
+	public void testOnePaymentPerInvoiceCreatesConsecutiveChecks() {
+		X_C_BankAccountDoc bankAccountDoc = new Query(Env.getCtx(), X_C_BankAccountDoc.Table_Name,
+				"C_BankAccount_ID=? AND PaymentRule=? AND CurrentNext > 0", getTrxName())
+				.setParameters(DictionaryIDs.C_BankAccount.ACCOUNT_1234.id, MInvoice.PAYMENTRULE_Check)
+				.setOnlyActiveRecords(true)
+				.setOrderBy(X_C_BankAccountDoc.COLUMNNAME_C_BankAccountDoc_ID)
+				.first();
+		assertTrue(bankAccountDoc != null && bankAccountDoc.get_ID() > 0, "Expected active Check C_BankAccountDoc");
+		int expectedDocNo = bankAccountDoc.getCurrentNext();
+
+		MInvoice inv1 = createCompletedVendorInvoice(new BigDecimal("10"));
+		MInvoice inv2 = createCompletedVendorInvoice(new BigDecimal("20"));
+
+		ProcessInfo pi = runProcess(List.of(-inv1.getC_Invoice_ID(), -inv2.getC_Invoice_ID()), MInvoice.PAYMENTRULE_Check, "Y", "Y");
+		assertFalse(pi.isError(), pi.getSummary());
+
+		int paySelectionID = DB.getSQLValueEx(getTrxName(),
+				"SELECT MAX(C_PaySelection_ID) FROM C_PaySelectionLine WHERE C_Invoice_ID=?", inv1.getC_Invoice_ID());
+		List<MPaySelectionCheck> checks = new Query(Env.getCtx(), MPaySelectionCheck.Table_Name,
+				MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
+				.setParameters(paySelectionID)
+				.setOrderBy(MPaySelectionCheck.COLUMNNAME_C_PaySelectionCheck_ID)
+				.list();
+		assertEquals(2, checks.size(), "IsOnePaymentPerInvoice=Y must create 1 check per invoice");
+		assertEquals(String.valueOf(expectedDocNo), checks.get(0).getDocumentNo());
+		assertEquals(String.valueOf(expectedDocNo + 1), checks.get(1).getDocumentNo());
+		assertTrue(checks.get(0).getC_Payment_ID() > 0 && checks.get(1).getC_Payment_ID() > 0);
+
+		bankAccountDoc.load(getTrxName());
+		assertEquals(expectedDocNo + 2, bankAccountDoc.getCurrentNext(), "CurrentNext must advance by 2");
+	}
+
+	/**
+	 * Duplicate check numbers already used on an active payment or pay selection check
+	 * for the same bank account must be rejected before saving/committing the check.
+	 */
+	@Test
+	public void testCreatePaymentsRejectsDuplicateCheckNumber() {
+		X_C_BankAccountDoc bankAccountDoc = new Query(Env.getCtx(), X_C_BankAccountDoc.Table_Name,
+				"C_BankAccount_ID=? AND PaymentRule=? AND CurrentNext > 0", getTrxName())
+				.setParameters(DictionaryIDs.C_BankAccount.ACCOUNT_1234.id, MInvoice.PAYMENTRULE_Check)
+				.setOnlyActiveRecords(true)
+				.setOrderBy(X_C_BankAccountDoc.COLUMNNAME_C_BankAccountDoc_ID)
+				.first();
+		assertTrue(bankAccountDoc != null && bankAccountDoc.get_ID() > 0, "Expected active Check C_BankAccountDoc");
+		int currentNext = bankAccountDoc.getCurrentNext();
+
+		MPayment existingCheck = new MPayment(Env.getCtx(), 0, getTrxName());
+		existingCheck.setC_BPartner_ID(DictionaryIDs.C_BPartner.PATIO.id);
+		existingCheck.setBankCheck(DictionaryIDs.C_BankAccount.ACCOUNT_1234.id, false, String.valueOf(currentNext));
+		existingCheck.setAmount(DictionaryIDs.C_Currency.USD.id, new BigDecimal("10"));
+		existingCheck.saveEx();
+
+		MInvoice invoice = createCompletedVendorInvoice(new BigDecimal("25"));
+		ProcessInfo pi = runProcess(List.of(-invoice.getC_Invoice_ID()), MInvoice.PAYMENTRULE_Check, "Y");
+		assertTrue(pi.isError(), "Duplicate check number must be rejected");
+		assertFalse(pi.getSummary().contains("@"), "Error message must not contain untranslated tokens: " + pi.getSummary());
+
+		bankAccountDoc.load(getTrxName());
+		assertEquals(currentNext, bankAccountDoc.getCurrentNext(), "CurrentNext must not advance when duplicate check is rejected");
+	}
+
+	/**
+	 * Empty selection (no rows in T_Selection) must fail with @NoSelection@.
+	 */
+	@Test
+	public void testEmptySelectionThrowsError() {
+		ProcessInfo pi = runProcess(List.of(), MInvoice.PAYMENTRULE_Check, "N", "N");
+		assertTrue(pi.isError(), "Empty selection must fail");
+	}
+
+	private MInvoice createCompletedVendorInvoice(BigDecimal price) {
+		return createCompletedVendorInvoice(price, DictionaryIDs.C_PaymentTerm.IMMEDIATE.id);
+	}
+
+	private MInvoice createCompletedVendorInvoice(BigDecimal price, int paymentTermID) {
+		return createCompletedInvoice(false, MInvoice.PAYMENTRULE_OnCredit, price, paymentTermID);
+	}
+
+	private MInvoice createCompletedInvoice(boolean isSOTrx, String paymentRule, BigDecimal price, int paymentTermID) {
+		MInvoice invoice = new MInvoice(Env.getCtx(), 0, getTrxName());
+		invoice.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+		invoice.setIsSOTrx(isSOTrx);
+		invoice.setC_DocTypeTarget_ID();
+		invoice.setC_Currency_ID(DictionaryIDs.C_Currency.USD.id);
+		invoice.setPaymentRule(paymentRule);
+		invoice.setC_PaymentTerm_ID(paymentTermID);
+		invoice.setDateAcct(TimeUtil.getDay(System.currentTimeMillis()));
+		invoice.setDateOrdered(invoice.getDateAcct());
+		invoice.saveEx();
+
+		MInvoiceLine line = new MInvoiceLine(invoice);
+		line.setC_Charge_ID(DictionaryIDs.C_Charge.COMMISSIONS.id);
+		line.setQty(BigDecimal.ONE);
+		line.setPrice(price);
+		line.saveEx();
+
+		ProcessInfo info = MWorkflow.runDocumentActionWorkflow(invoice, DocAction.ACTION_Complete);
+		assertFalse(info.isError(), info.getSummary());
+		invoice.load(getTrxName());
+		assertEquals(DocAction.STATUS_Completed, invoice.getDocStatus());
+		return invoice;
+	}
+
+	private ProcessInfo runProcess(List<Integer> selectedKeys, String paymentRule) {
+		return runProcess(selectedKeys, paymentRule, "N");
+	}
+
+	private ProcessInfo runProcess(List<Integer> selectedKeys, String paymentRule, String isCreatePayments) {
+		return runProcess(selectedKeys, paymentRule, isCreatePayments, "N");
+	}
+
+	private ProcessInfo runProcess(List<Integer> selectedKeys, String paymentRule, String isCreatePayments, String isOnePaymentPerInvoice) {
+		int processId = MProcess.getProcess_ID(PROCESS_VALUE, getTrxName());
+		assertTrue(processId > 0, "Process not found: " + PROCESS_VALUE);
+		MProcess process = MProcess.get(Env.getCtx(), processId);
+
+		MPInstance instance = new MPInstance(Env.getCtx(), processId, 0, 0, null);
+		instance.saveEx();
+		DB.createT_Selection(instance.getAD_PInstance_ID(), selectedKeys, getTrxName());
+
+		Timestamp payDate = TimeUtil.getDay(System.currentTimeMillis());
+		ProcessInfo pi = new ProcessInfo(process.getName(), processId);
+		pi.setAD_PInstance_ID(instance.getAD_PInstance_ID());
+		pi.setAD_Client_ID(getAD_Client_ID());
+		pi.setAD_User_ID(getAD_User_ID());
+		pi.setTransactionName(getTrxName());
+		pi.setParameter(new ProcessInfoParameter[] {
+			new ProcessInfoParameter("C_BankAccount_ID", BigDecimal.valueOf(DictionaryIDs.C_BankAccount.ACCOUNT_1234.id), null, null, null),
+			new ProcessInfoParameter("PayDate", payDate, null, null, null),
+			new ProcessInfoParameter("PaymentRule", paymentRule, null, null, null),
+			new ProcessInfoParameter(MPaySelection.COLUMNNAME_IsOnePaymentPerInvoice, isOnePaymentPerInvoice, null, null, null),
+			new ProcessInfoParameter("IsCreatePayments", isCreatePayments, null, null, null)
+		});
+		ServerProcessCtl.process(pi, getTrx(), false);
+		return pi;
+	}
+}
