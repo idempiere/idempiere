@@ -636,6 +636,57 @@ public class TrxTest extends AbstractTestCase {
 	 * @throws Exception
 	 */
 	@Test
+	public void testSavepointRollbackDiscardsOnlyPostSavepointListeners() throws Exception {
+		Trx trx = null;
+		Field connField = Trx.class.getDeclaredField("m_connection");
+		connField.setAccessible(true);
+		try {
+			trx = Trx.get(Trx.createTrxName("TestSavepointListeners"), true);
+			Connection connection = mock(Connection.class);
+			Savepoint savepoint = mock(Savepoint.class);
+			when(connection.setSavepoint()).thenReturn(savepoint);
+			connField.set(trx, connection);
+
+			AtomicBoolean beforeSavepointCommit = new AtomicBoolean(false);
+			AtomicBoolean postSavepointCommit = new AtomicBoolean(false);
+			AtomicBoolean postSavepointRollback = new AtomicBoolean(false);
+			trx.addTrxEventListener(new TrxEventListener() {
+				@Override public void afterRollback(Trx trx, boolean success) {}
+				@Override public void afterCommit(Trx trx, boolean success) {
+					beforeSavepointCommit.set(success);
+				}
+				@Override public void afterClose(Trx trx) {}
+				@Override public void beforeCommit(Trx trx) {}
+			});
+
+			assertNotNull(trx.setSavepoint(null), "Savepoint should be created");
+			trx.addTrxEventListener(new TrxEventListener() {
+				@Override public void afterRollback(Trx trx, boolean success) {
+					postSavepointRollback.set(success);
+				}
+				@Override public void afterCommit(Trx trx, boolean success) {
+					postSavepointCommit.set(success);
+				}
+				@Override public void afterClose(Trx trx) {}
+				@Override public void beforeCommit(Trx trx) {}
+			});
+
+			assertTrue(trx.rollback(savepoint), "Savepoint rollback should succeed");
+			assertTrue(postSavepointRollback.get(), "Post-savepoint listener should receive rollback cleanup");
+			assertFalse(postSavepointCommit.get(), "Post-savepoint listener should not receive commit");
+
+			trx.commit();
+			assertTrue(beforeSavepointCommit.get(), "Pre-savepoint listener should remain active");
+			assertFalse(postSavepointCommit.get(), "Rolled-back listener must stay discarded");
+		} finally {
+			if (trx != null) {
+				connField.set(trx, null);
+				trx.close();
+			}
+		}
+	}
+
+	@Test
 	public void testRollbackMethods() throws Exception {
 	    Connection realConn = DB.getConnection(false);
 	    Trx trx = null;
