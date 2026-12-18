@@ -106,7 +106,7 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 	{
 		Integer key = Integer.valueOf(AD_Table_ID);
 		MTable retValue = s_cache.get (ctx, key, e -> new MTable(ctx, e));
-		if (retValue != null) 
+		if (retValue != null && !isColumnsOnlyInTrx(retValue, trxName)) 
 			return retValue;
 		
 		// read before the load, a reset during the load must keep the loaded value out of the cache
@@ -167,7 +167,7 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 			return null;
 		
 		MTable retValue = s_cacheByName.get (ctx, tableName.toUpperCase(), e -> new MTable(ctx, e));
-		if (retValue != null) 
+		if (retValue != null && !isColumnsOnlyInTrx(retValue, trxName)) 
 			return retValue;
 		
 		// read before the load, a reset during the load must keep the loaded value out of the cache
@@ -208,19 +208,35 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 	}	//	get
 
 	/**
+	 * @param cached table from the cache
+	 * @param trxName transaction of the caller
+	 * @return true if the caller has a transaction and the cached table has no columns, so they may exist only in that
+	 * transaction and the table has to be read again
+	 */
+	private static boolean isColumnsOnlyInTrx(MTable cached, String trxName)
+	{
+		return !Util.isEmpty(trxName, true) && cached.getColumns(false).length == 0;
+	}
+
+	/**
 	 * Get the instance to put into the cache, with its columns loaded, so copies handed out by the cache get the
 	 * columns from memory. Columns are read outside the table's transaction, so uncommitted columns never reach the
 	 * shared cache; a table loaded in a transaction or another context is cached as a copy and keeps lazy loading.
 	 * @param table table just loaded
 	 * @return table itself or a copy, with columns loaded; null if the columns could not be read, so that a failed
-	 * read is not cached
+	 * read is not cached. A table loaded in a transaction without committed columns (e.g. a new table during 2Pack
+	 * pack in) is returned with its columns not loaded
 	 */
 	private static MTable withCommittedColumns(MTable table)
 	{
 		MTable cached = Util.isEmpty(table.get_TrxName(), true) && table.getCtx() == Env.getCtx()
 				? table : new MTable(Env.getCtx(), table, (String) null);
-		cached.getColumns(false);
-		return cached.m_columnsLoadFailed ? null : cached;
+		MColumn[] columns = cached.getColumns(false);
+		if (cached.m_columnsLoadFailed)
+			return null;
+		if (columns.length == 0 && !Util.isEmpty(table.get_TrxName(), true))
+			cached.m_columns = null;
+		return cached;
 	}
 
 	/**

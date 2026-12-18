@@ -1233,4 +1233,33 @@ public class MTableTest extends AbstractTestCase {
 		}
 		assertNotSame(loaded, get.get(), "A table loaded during a cache reset must not be cached");
 	}
+
+	/**
+	 * IDEMPIERE-7243: a table that exists only in a transaction (2Pack pack in) keeps its columns in that transaction
+	 */
+	@Test
+	public void testNewTableInTrxKeepsItsColumns() {
+		String tableName = "X_IDEMPIERE7243_" + System.currentTimeMillis();
+		MTable table = new MTable(Env.getCtx(), 0, getTrxName());
+		table.setTableName(tableName);
+		table.setName(tableName);
+		table.setEntityType("U");
+		table.setAccessLevel(MTable.ACCESSLEVEL_All);
+		table.saveEx();
+		MColumn column = new MColumn(table);
+		column.setColumnName("Description");
+		column.setName("Description");
+		column.setAD_Element_ID(M_Element.get(Env.getCtx(), "Description", getTrxName()).getAD_Element_ID());
+		column.setAD_Reference_ID(DisplayType.String);
+		column.setFieldLength(255);
+		column.setEntityType("U");
+		column.saveEx();	// not committed, rolled back after the test
+
+		assertNotNull(MTable.get(Env.getCtx(), table.getAD_Table_ID(), getTrxName()), "by ID");
+		assertNotNull(MTable.get(Env.getCtx(), table.getAD_Table_ID()), "The new table must still be found without a transaction");
+		for (int i = 0; i < 2; i++) {	// a cached table without columns must be read again in the transaction
+			assertNotNull(MTable.get(Env.getCtx(), table.getAD_Table_ID(), getTrxName()).getColumn("Description"), "by ID");
+			assertNotNull(MTable.get(Env.getCtx(), tableName, getTrxName()).getColumn("Description"), "by name");
+		}
+	}
 }
