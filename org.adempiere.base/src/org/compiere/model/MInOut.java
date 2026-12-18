@@ -2060,17 +2060,9 @@ public class MInOut extends X_M_InOut implements DocAction, IDocsPostProcess
 								m_processMsg = "Could not create PO Matching";
 								return DocAction.STATUS_Invalid;
 							}
-							if (po.getQty().compareTo(matchQty) != 0) {
-								// Post deferred Match POs already linked to a receipt (excluding the current Match PO)
-								String whereClause = "C_OrderLine_ID=? AND Posted=? AND M_MatchPO_ID<>? AND M_InOutLine_ID IS NOT NULL";
-								List<MMatchPO> mpos = new Query(getCtx(), MMatchPO.Table_Name, whereClause, get_TrxName())
-										.setParameters(po.getC_OrderLine_ID(), IDoc.STATUS_Deferred, po.getM_MatchPO_ID())
-										.list();
-								for (MMatchPO mpo : mpos)
-									addDocsPostProcess(mpo);
-							}
-							if (!po.isPosted())
+							if (!po.isPosted() && !docsPostProcess.contains(po))
 								addDocsPostProcess(po);
+							addDeferredMatchPOForPostProcess(po);
 							
 							MMatchInv[] matchInvList = MMatchInv.getInOutLine(getCtx(), sLine.getM_InOutLine_ID(), get_TrxName());
 							for (MMatchInv matchInvCreated : matchInvList) {
@@ -2102,8 +2094,9 @@ public class MInOut extends X_M_InOut implements DocAction, IDocsPostProcess
 									m_processMsg = "Could not create PO(Inv) Matching";
 									return DocAction.STATUS_Invalid;
 								}
-								if (!po.isPosted())
+								if (!po.isPosted() && !docsPostProcess.contains(po))
 									addDocsPostProcess(po);
+								addDeferredMatchPOForPostProcess(po);
 							}
 							
 							//	Update PO with ASI
@@ -2222,6 +2215,25 @@ public class MInOut extends X_M_InOut implements DocAction, IDocsPostProcess
 	 */
 	protected void addDocsPostProcess(PO doc) {
 		docsPostProcess.add(doc);
+	}
+
+	/**
+	 * Add deferred Match PO records for the same order line to post-process list.
+	 * @param matchPO current Match PO record
+	 */
+	private void addDeferredMatchPOForPostProcess(MMatchPO matchPO) {
+		if (matchPO.getC_OrderLine_ID() <= 0)
+			return;
+		String whereClause = "C_OrderLine_ID=? AND Posted=? AND M_MatchPO_ID<>? AND Reversal_ID IS NULL AND Ref_MatchPO_ID IS NULL AND Processed='Y'";
+		List<MMatchPO> mpos = new Query(getCtx(), MMatchPO.Table_Name, whereClause, get_TrxName())
+				.setParameters(matchPO.getC_OrderLine_ID(), IDoc.STATUS_Deferred, matchPO.getM_MatchPO_ID())
+				.setOnlyActiveRecords(true)
+				.setOrderBy(MMatchPO.COLUMNNAME_M_MatchPO_ID)
+				.list();
+		for (MMatchPO mpo : mpos) {
+			if (!docsPostProcess.contains(mpo))
+				addDocsPostProcess(mpo);
+		}
 	}
 
 	@Override
