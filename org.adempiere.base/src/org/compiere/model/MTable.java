@@ -109,14 +109,17 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 		if (retValue != null) 
 			return retValue;
 		
+		// read before the load, a reset during the load must keep the loaded value out of the cache
+		long generation = s_cache.getResetGeneration();
+		long nameGeneration = s_cacheByName.getResetGeneration();
 		retValue = new MTable (ctx, AD_Table_ID, trxName);
 		if (retValue.get_ID () == AD_Table_ID) 
 		{
 			if (retValue.getTableName() != null) {
 				MTable cached = withCommittedColumns(retValue);
 				if (cached != null) {
-					s_cache.put (key, cached, e -> new MTable(Env.getCtx(), e));
-					s_cacheByName.put (retValue.getTableName().toUpperCase(), cached, e -> new MTable(Env.getCtx(), e));
+					s_cache.putIfNotReset (key, cached, e -> new MTable(Env.getCtx(), e), generation);
+					s_cacheByName.putIfNotReset (retValue.getTableName().toUpperCase(), cached, e -> new MTable(Env.getCtx(), e), nameGeneration);
 				}
 			}
 			//maintain backward compatibility that MTable.get(0) should return a new instance of MTable
@@ -167,6 +170,9 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 		if (retValue != null) 
 			return retValue;
 		
+		// read before the load, a reset during the load must keep the loaded value out of the cache
+		long generation = s_cache.getResetGeneration();
+		long nameGeneration = s_cacheByName.getResetGeneration();
 		String sql = "SELECT * FROM AD_Table WHERE UPPER(TableName)=?";
 		PreparedStatement pstmt = null;
 		ResultSet rs = null;
@@ -194,8 +200,8 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 			MTable cached = withCommittedColumns(retValue);
 			if (cached != null)
 			{
-				s_cache.put (key, cached, e -> new MTable(Env.getCtx(), e));
-				s_cacheByName.put (tableName.toUpperCase(), cached, e -> new MTable(Env.getCtx(), e));
+				s_cache.putIfNotReset (key, cached, e -> new MTable(Env.getCtx(), e), generation);
+				s_cacheByName.putIfNotReset (tableName.toUpperCase(), cached, e -> new MTable(Env.getCtx(), e), nameGeneration);
 			}
 		}
 		return retValue;

@@ -49,6 +49,7 @@ import java.util.Properties;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.function.Supplier;
 
 import org.adempiere.exceptions.DBException;
 import org.compiere.Adempiere;
@@ -1199,5 +1200,37 @@ public class MTableTest extends AbstractTestCase {
 		otherCtx.putAll(Env.getCtx());
 		assertTrue(MTable.get(otherCtx, testTableId).getColumns(false).length > 0,
 				"A failed column read must not be cached");
+	}
+
+	/**
+	 * IDEMPIERE-7243: a table loaded by ID while its cache is reset is not cached
+	 */
+	@Test
+	public void testResetDuringLoadByIdIsNotCached() {
+		assertNotCachedIfResetDuringLoad(() -> MTable.get(Env.getCtx(), testTableId));
+	}
+
+	/**
+	 * IDEMPIERE-7243: a table loaded by name while its cache is reset is not cached
+	 */
+	@Test
+	public void testResetDuringLoadByNameIsNotCached() {
+		String tableName = MTable.getTableName(Env.getCtx(), testTableId);
+		assertNotCachedIfResetDuringLoad(() -> MTable.get(Env.getCtx(), tableName));
+	}
+
+	/** reset the cache while the columns are read, then the next get must load the table again */
+	private void assertNotCachedIfResetDuringLoad(Supplier<MTable> get) {
+		CacheMgt.get().reset(MTable.Table_Name);
+		MTable loaded;
+		try (MockedStatic<DB> db = mockStatic(DB.class, Mockito.CALLS_REAL_METHODS)) {
+			db.when(() -> DB.prepareStatement(startsWith("SELECT * FROM AD_Column WHERE AD_Table_ID=?"), nullable(String.class)))
+				.thenAnswer(invocation -> {
+					CacheMgt.get().reset(MTable.Table_Name);
+					return invocation.callRealMethod();
+				});
+			loaded = get.get();
+		}
+		assertNotSame(loaded, get.get(), "A table loaded during a cache reset must not be cached");
 	}
 }
