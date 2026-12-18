@@ -233,10 +233,12 @@ public class MCostElement extends X_M_CostElement implements ImmutablePOSupport
 		MCostElement retValue = s_cache.get (ctx, key, e -> new MCostElement(ctx, e));
 		if (retValue != null)
 			return retValue;
+		// not stored if the cache is reset during the load, so a committed change is not overwritten
+		long resetGeneration = s_cache.getResetGeneration();
 		retValue = new MCostElement (ctx, M_CostElement_ID, (String)null);
 		if (retValue.get_ID () == M_CostElement_ID)
 		{
-			s_cache.put (key, retValue, e -> new MCostElement(Env.getCtx(), e));
+			s_cache.putIfNotReset (key, retValue, e -> new MCostElement(Env.getCtx(), e), resetGeneration);
 			return retValue;
 		}
 		return null;
