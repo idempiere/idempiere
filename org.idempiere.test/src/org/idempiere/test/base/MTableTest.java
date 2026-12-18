@@ -1262,4 +1262,36 @@ public class MTableTest extends AbstractTestCase {
 			assertNotNull(MTable.get(Env.getCtx(), tableName, getTrxName()).getColumn("Description"), "by name");
 		}
 	}
+
+	/**
+	 * IDEMPIERE-7243: a table loaded in a transaction is returned immutable, with the columns of that transaction
+	 */
+	@Test
+	public void testTableLoadedInTrxIsImmutable() {
+		CacheMgt.get().reset(MTable.Table_Name);
+		MTable byId = MTable.get(Env.getCtx(), testTableId, getTrxName());
+		assertTrue(byId.is_Immutable(), "by ID");
+		assertNotNull(byId.getColumn("Description"));
+
+		String tableName = byId.getTableName();
+		CacheMgt.get().reset(MTable.Table_Name);
+		MTable byName = MTable.get(Env.getCtx(), tableName, getTrxName());
+		assertTrue(byName.is_Immutable(), "by name");
+		assertNotNull(byName.getColumn("Description"));
+	}
+
+	/**
+	 * IDEMPIERE-7243: a table returned after a failed column read reads its columns again
+	 */
+	@Test
+	public void testFailedColumnReadIsRetried() {
+		CacheMgt.get().reset(MTable.Table_Name);
+		MTable table;
+		try (MockedStatic<DB> db = mockStatic(DB.class, Mockito.CALLS_REAL_METHODS)) {
+			db.when(() -> DB.prepareStatement(startsWith("SELECT * FROM AD_Column WHERE AD_Table_ID=?"), nullable(String.class)))
+				.thenThrow(new DBException("IDEMPIERE-7243 test"));
+			table = MTable.get(Env.getCtx(), testTableId);
+		}
+		assertTrue(table.getColumns(false).length > 0, "The columns must be read again after a failed read");
+	}
 }

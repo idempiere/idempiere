@@ -60,6 +60,18 @@ public class CleanOrphanCascade extends SvrProcess
 	}	//	prepare
 
 	/**
+	 * Get the column as it is in the database, not from the cache, because its constraint type decides what is deleted.
+	 * @param tableName
+	 * @param columnName
+	 * @return column or null if the table has no such column
+	 */
+	private MColumn getCurrentColumn(String tableName, String columnName)
+	{
+		MColumn column = MColumn.get(getCtx(), tableName, columnName, get_TrxName());
+		return column != null ? new MColumn(getCtx(), column.getAD_Column_ID(), get_TrxName()) : null;
+	}
+
+	/**
 	 *  Perform process.
 	 *  @return Message
 	 *  @throws Exception
@@ -121,8 +133,8 @@ public class CleanOrphanCascade extends SvrProcess
 				continue;
 			statusUpdate("Processing " + tableName);
 
-			MColumn colRecordID = MColumn.get(getCtx(), tableName, "Record_ID", get_TrxName());
-			MColumn colRecordUU = MColumn.get(getCtx(), tableName, "Record_UU", get_TrxName());
+			MColumn colRecordID = getCurrentColumn(tableName, "Record_ID");
+			MColumn colRecordUU = getCurrentColumn(tableName, "Record_UU");
 
 			// get the tables referenced within the Record_ID/UU table
 			StringBuilder sqlRef = new StringBuilder();

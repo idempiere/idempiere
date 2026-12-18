@@ -121,6 +121,7 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 					s_cache.putIfNotReset (key, cached, e -> new MTable(Env.getCtx(), e), generation);
 					s_cacheByName.putIfNotReset (retValue.getTableName().toUpperCase(), cached, e -> new MTable(Env.getCtx(), e), nameGeneration);
 				}
+				markLoadedTableImmutable(retValue);
 			}
 			//maintain backward compatibility that MTable.get(0) should return a new instance of MTable
 			return retValue;
@@ -203,9 +204,26 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 				s_cache.putIfNotReset (key, cached, e -> new MTable(Env.getCtx(), e), generation);
 				s_cacheByName.putIfNotReset (tableName.toUpperCase(), cached, e -> new MTable(Env.getCtx(), e), nameGeneration);
 			}
+			markLoadedTableImmutable(retValue);
 		}
 		return retValue;
 	}	//	get
+
+	/**
+	 * Make a table just loaded immutable, as the one in the cache is. Columns of a table loaded in a transaction are
+	 * read first, because an immutable table has no transaction anymore.
+	 * @param table table just loaded
+	 */
+	private static void markLoadedTableImmutable(MTable table)
+	{
+		if (!Util.isEmpty(table.get_TrxName(), true))
+		{
+			table.getColumns(false);
+			if (table.m_columnsLoadFailed)
+				table.m_columns = null;
+		}
+		table.markImmutable();
+	}
 
 	/**
 	 * @param cached table from the cache
@@ -233,7 +251,10 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 				? table : new MTable(Env.getCtx(), table, (String) null);
 		MColumn[] columns = cached.getColumns(false);
 		if (cached.m_columnsLoadFailed)
+		{
+			cached.m_columns = null;	// read again on next use
 			return null;
+		}
 		if (columns.length == 0 && !Util.isEmpty(table.get_TrxName(), true))
 			cached.m_columns = null;
 		return cached;
