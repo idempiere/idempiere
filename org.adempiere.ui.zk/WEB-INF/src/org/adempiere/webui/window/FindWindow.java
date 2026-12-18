@@ -2603,6 +2603,7 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 	            GridField field = null;
 				boolean isProductCategoryField = false;
 				String ColumnSQL = null;
+				GridTab unresolvedLinkTab = null;
 
 				if (table.getSelectedItem() != null && table.getSelectedItem().getValue().toString().equals(MAttribute.COLUMNNAME_M_Attribute_ID)) {					
 					ColumnSQL = getAttributeSQL(Integer.valueOf(ColumnName));            	
@@ -2615,24 +2616,30 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 		            ColumnSQL = field.getSearchColumnSQL() != null ? field.getSearchColumnSQL() : field.getColumnSQL(false);
 		            if (table.getSelectedItem() != null && !table.getSelectedItem().getValue().equals(m_AD_Tab_UU))
 					{
-						// Each EXISTS has its own scope; reuse a stable alias on every rebuild.
-						String relatedAlias = getRelatedSearchAlias(m_tableName, m_gridTab.getTableName());
-						ColumnSQL = getRelatedSearchColumnSQL(field, m_gridTab, relatedAlias);
-						if (!isCompositeExists) {
-							MTable refTable = MTable.get(Env.getCtx(), m_tableName);
-							exists.append("SELECT 1 FROM ").append(m_gridTab.getTableName()).append(" ").append(relatedAlias)
-							.append(" WHERE ").append(relatedAlias).append(".").append(m_gridTab.getLinkColumnName())
-							.append(" = ").append(m_tableName).append(".");
-							if (refTable.isUUIDKeyTable())
-								exists.append(PO.getUUIDColumnName(m_tableName));
-							else
-								exists.append(m_tableName).append("_ID ");
-							
-							exists.append(" AND ")
-								.append(getLeftBracketValue(row))
-								.append(ColumnSQL);
-							ColumnSQL = exists.toString();
-						}         
+						String linkColumnName = m_gridTab.getLinkColumnName();
+						if (Util.isEmpty(linkColumnName, true)) {
+							// Reject the link only if this row contributes a restriction.
+							unresolvedLinkTab = m_gridTab;
+						} else {
+							// Each EXISTS has its own scope; reuse a stable alias on every rebuild.
+							String relatedAlias = getRelatedSearchAlias(m_tableName, m_gridTab.getTableName());
+							ColumnSQL = getRelatedSearchColumnSQL(field, m_gridTab, relatedAlias);
+							if (!isCompositeExists) {
+								MTable refTable = MTable.get(Env.getCtx(), m_tableName);
+								exists.append("SELECT 1 FROM ").append(m_gridTab.getTableName()).append(" ").append(relatedAlias)
+								.append(" WHERE ").append(relatedAlias).append(".").append(linkColumnName)
+								.append(" = ").append(m_tableName).append(".");
+								if (refTable.isUUIDKeyTable())
+									exists.append(PO.getUUIDColumnName(m_tableName));
+								else
+									exists.append(m_tableName).append("_ID ");
+
+								exists.append(" AND ")
+									.append(getLeftBracketValue(row))
+									.append(ColumnSQL);
+								ColumnSQL = exists.toString();
+							}
+						}
 
 						isExists = true;
 					}
@@ -2702,6 +2709,7 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 	            {
 	            	if(Operator.equals(MQuery.NULL) || Operator.equals(MQuery.NOT_NULL))
 	            	{
+					validateRelatedLink(unresolvedLinkTab);
 	            		//Foreign Table for OPERAND NULL/NOT NULL
 	            		if (table.getSelectedItem().getValue().toString().equals(MAttribute.COLUMNNAME_M_Attribute_ID)
 	                   			|| isExists) {
@@ -2787,6 +2795,7 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 	                String infoDisplay_to = value2.toString();
 	                if (parsedValue2 == null)
 	                    continue;
+	                validateRelatedLink(unresolvedLinkTab);
 	                if (table.getSelectedItem() != null && table.getSelectedItem().getValue().toString().equals(MAttribute.COLUMNNAME_M_Attribute_ID)
 	               			|| isExists) {
 
@@ -2811,6 +2820,7 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 	                if (!(parsedValue instanceof Integer)) {
 	                    continue;
 	                }
+	                validateRelatedLink(unresolvedLinkTab);
 	                String where_rest= getSubCategoryWhereClause(field, ((Integer) parsedValue).intValue());
 	                if (isExists && !isCompositeExists)
 	                	where_rest="EXISTS("+where_rest+")";
@@ -2819,10 +2829,12 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 	            else if (field != null && (field.getDisplayType()==DisplayType.ChosenMultipleSelectionList||field.getDisplayType()==DisplayType.ChosenMultipleSelectionSearch||field.getDisplayType()==DisplayType.ChosenMultipleSelectionTable) &&
 	            		(MQuery.OPERATORS[MQuery.EQUAL_INDEX].getValue().equals(Operator) || MQuery.OPERATORS[MQuery.NOT_EQUAL_INDEX].getValue().equals(Operator)))
 	            {
+				validateRelatedLink(unresolvedLinkTab);
 	            	boolean notIntersect = !(MQuery.OPERATORS[MQuery.EQUAL_INDEX].getValue().equals(Operator));
 	            	SQLFragment clause = DB.intersectFilterForCSV(ColumnSQL, parsedValue.toString(), notIntersect);
                     query.addRestriction(clause, openBrackets, andOr);
 	            } else {
+				validateRelatedLink(unresolvedLinkTab);
 	            	if (table.getSelectedItem() != null && table.getSelectedItem().getValue().toString().equals(MAttribute.COLUMNNAME_M_Attribute_ID)
 	               			|| isExists) {
 
@@ -2864,7 +2876,14 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 		}
 
 	}	//	cmd_saveAdvanced
-    
+
+	private void validateRelatedLink(GridTab unresolvedLinkTab)
+	{
+		if (unresolvedLinkTab != null)
+			throw new AdempiereException(Msg.getMsg(Env.getCtx(), "NoParentLink")
+					+ " (" + unresolvedLinkTab.getName() + ")");
+	}
+
     /**
      * Returns the value selected for the left bracket list item
      * in the current row 
