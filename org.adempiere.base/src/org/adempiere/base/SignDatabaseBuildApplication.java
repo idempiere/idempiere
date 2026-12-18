@@ -23,6 +23,7 @@ import org.compiere.Adempiere;
 import org.compiere.util.CLogMgt;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
+import org.compiere.util.Ini;
 import org.eclipse.equinox.app.IApplication;
 import org.eclipse.equinox.app.IApplicationContext;
 
@@ -41,7 +42,10 @@ public class SignDatabaseBuildApplication implements IApplication {
 	 */
 	@Override
 	public Object start(IApplicationContext context) throws Exception {
-		Adempiere.startupEnvironment(false);
+		Ini.setClient(false);
+		CLogMgt.initialize(false);
+		Ini.loadProperties(false);
+		Adempiere.initializeDatabaseConnection();
 		CLogMgt.setLevel(Level.WARNING);
 		s_log.info("Sign Database Build");
 		s_log.info("-------------------");

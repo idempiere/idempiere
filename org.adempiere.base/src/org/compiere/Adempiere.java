@@ -599,10 +599,7 @@ public final class Adempiere
 				log.log(Level.FINEST, System.getProperties().toString());
 		}
 
-		loadDBProvider();
-		
-		//  Set Default Database Connection from Ini
-		DB.setDBTarget(CConnection.get());
+		initializeDatabaseConnection();
 
 		createThreadPool();
 		
@@ -618,6 +615,15 @@ public final class Adempiere
 
 		return startupEnvironment(isClient);
 	}   //  startup
+
+	/**
+	 * Load the database providers and configure the default database connection.
+	 * Call after loading the application properties.
+	 */
+	public static void initializeDatabaseConnection() {
+		loadDBProvider();
+		DB.setDBTarget(CConnection.get());
+	}
 
 	private static void loadDBProvider() {
 		try {
