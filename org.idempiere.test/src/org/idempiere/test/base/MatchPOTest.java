@@ -1270,5 +1270,275 @@ public class MatchPOTest extends AbstractTestCase {
 		for (MMatchPO matchPO : matchPOs) 
 			assertTrue(matchPO.isPosted(), "Match PO record should be posted");
 	}
+
+	/**
+	 * Deferred Invoice-only Match PO (M_InOutLine_ID IS NULL) posted upon subsequent Receipt-only Match PO
+	 * PO Qty=22
+	 * MR1 Qty=10 (against PO)
+	 * PI1 Qty=6 (against PO)
+	 * PI2 Qty=10 (against PO) -> Match PO deferred (M_InOutLine_ID IS NULL)
+	 * MR2 Qty=12 (against PO) -> creates Receipt-only Match PO; deferred PI2 Match PO should be posted
+	 */
+	@Test
+	public void testDeferredMatchedPOUnlinkedReceiptOnly() {
+		MProduct product = new MProduct(Env.getCtx(), DictionaryIDs.M_Product.MULCH.id, getTrxName());
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+
+		// PO Qty=22
+		MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+		order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+		order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+		order.setIsSOTrx(false);
+		order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+		order.setDocStatus(DocAction.STATUS_Drafted);
+		order.setDocAction(DocAction.ACTION_Complete);
+		order.setDateOrdered(today);
+		order.setDatePromised(today);
+		order.saveEx();
+
+		MOrderLine orderLine = new MOrderLine(order);
+		orderLine.setLine(10);
+		orderLine.setProduct(product);
+		orderLine.setQty(new BigDecimal("22"));
+		orderLine.setDatePromised(today);
+		orderLine.saveEx();
+
+		ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+		assertFalse(info.isError(), info.getSummary());
+		order.load(getTrxName());
+		assertEquals(DocAction.STATUS_Completed, order.getDocStatus());
+
+		// MR1 Qty=10
+		MInOut receipt1 = new MInOut(order, DictionaryIDs.C_DocType.MM_RECEIPT.id, today);
+		receipt1.setDocStatus(DocAction.STATUS_Drafted);
+		receipt1.setDocAction(DocAction.ACTION_Complete);
+		receipt1.saveEx();
+
+		MInOutLine receiptLine1 = new MInOutLine(receipt1);
+		receiptLine1.setOrderLine(orderLine, 0, new BigDecimal("10"));
+		receiptLine1.setQty(new BigDecimal("10"));
+		receiptLine1.saveEx();
+
+		info = MWorkflow.runDocumentActionWorkflow(receipt1, DocAction.ACTION_Complete);
+		assertFalse(info.isError(), info.getSummary());
+		receipt1.load(getTrxName());
+		assertEquals(DocAction.STATUS_Completed, receipt1.getDocStatus());
+		if (!receipt1.isPosted()) {
+			String error = DocumentEngine.postImmediate(Env.getCtx(), receipt1.getAD_Client_ID(), MInOut.Table_ID, receipt1.get_ID(), false, getTrxName());
+			assertNull(error, error);
+		}
+
+		// PI1 Qty=6
+		MInvoice invoice1 = new MInvoice(order, DictionaryIDs.C_DocType.AP_INVOICE.id, today);
+		invoice1.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+		invoice1.setDocStatus(DocAction.STATUS_Drafted);
+		invoice1.setDocAction(DocAction.ACTION_Complete);
+		invoice1.saveEx();
+
+		MInvoiceLine invoiceLine1 = new MInvoiceLine(invoice1);
+		invoiceLine1.setOrderLine(orderLine);
+		invoiceLine1.setLine(10);
+		invoiceLine1.setProduct(orderLine.getProduct());
+		invoiceLine1.setQty(new BigDecimal("6"));
+		invoiceLine1.saveEx();
+
+		info = MWorkflow.runDocumentActionWorkflow(invoice1, DocAction.ACTION_Complete);
+		assertFalse(info.isError(), info.getSummary());
+		invoice1.load(getTrxName());
+		assertEquals(DocAction.STATUS_Completed, invoice1.getDocStatus());
+		if (!invoice1.isPosted()) {
+			String error = DocumentEngine.postImmediate(Env.getCtx(), invoice1.getAD_Client_ID(), MInvoice.Table_ID, invoice1.get_ID(), false, getTrxName());
+			assertNull(error, error);
+		}
+
+		// PI2 Qty=10 -> Match PO is deferred with M_InOutLine_ID IS NULL
+		MInvoice invoice2 = new MInvoice(order, DictionaryIDs.C_DocType.AP_INVOICE.id, today);
+		invoice2.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+		invoice2.setDocStatus(DocAction.STATUS_Drafted);
+		invoice2.setDocAction(DocAction.ACTION_Complete);
+		invoice2.saveEx();
+
+		MInvoiceLine invoiceLine2 = new MInvoiceLine(invoice2);
+		invoiceLine2.setOrderLine(orderLine);
+		invoiceLine2.setLine(10);
+		invoiceLine2.setProduct(orderLine.getProduct());
+		invoiceLine2.setQty(new BigDecimal("10"));
+		invoiceLine2.saveEx();
+
+		info = MWorkflow.runDocumentActionWorkflow(invoice2, DocAction.ACTION_Complete);
+		assertFalse(info.isError(), info.getSummary());
+		invoice2.load(getTrxName());
+		assertEquals(DocAction.STATUS_Completed, invoice2.getDocStatus());
+		if (!invoice2.isPosted()) {
+			String error = DocumentEngine.postImmediate(Env.getCtx(), invoice2.getAD_Client_ID(), MInvoice.Table_ID, invoice2.get_ID(), false, getTrxName());
+			assertNull(error, error);
+		}
+
+		MMatchPO[] pi2MatchPOs = MMatchPO.get(Env.getCtx(), orderLine.get_ID(), invoiceLine2.get_ID(), getTrxName());
+		assertEquals(1, pi2MatchPOs.length, "Exactly one Match PO record should exist for PI2");
+		assertEquals(0, pi2MatchPOs[0].getM_InOutLine_ID(), "PI2 Match PO should not be linked to a receipt line");
+		String posted = DB.getSQLValueStringEx(getTrxName(), "SELECT Posted FROM M_MatchPO WHERE M_MatchPO_ID=?", pi2MatchPOs[0].getM_MatchPO_ID());
+		assertEquals(Doc.STATUS_Deferred, posted, "PI2 Match PO posting status should be 'Deferred'");
+
+		// MR2 Qty=12
+		MInOut receipt2 = new MInOut(order, DictionaryIDs.C_DocType.MM_RECEIPT.id, today);
+		receipt2.setDocStatus(DocAction.STATUS_Drafted);
+		receipt2.setDocAction(DocAction.ACTION_Complete);
+		receipt2.saveEx();
+
+		MInOutLine receiptLine2 = new MInOutLine(receipt2);
+		receiptLine2.setOrderLine(orderLine, 0, new BigDecimal("12"));
+		receiptLine2.setQty(new BigDecimal("12"));
+		receiptLine2.saveEx();
+
+		info = MWorkflow.runDocumentActionWorkflow(receipt2, DocAction.ACTION_Complete);
+		assertFalse(info.isError(), info.getSummary());
+		receipt2.load(getTrxName());
+		assertEquals(DocAction.STATUS_Completed, receipt2.getDocStatus());
+		if (!receipt2.isPosted()) {
+			String error = DocumentEngine.postImmediate(Env.getCtx(), receipt2.getAD_Client_ID(), MInOut.Table_ID, receipt2.get_ID(), false, getTrxName());
+			assertNull(error, error);
+		}
+
+		MMatchPO[] matchPOs = MMatchPO.getOrderLine(Env.getCtx(), orderLine.get_ID(), getTrxName());
+		assertEquals(4, matchPOs.length, "Exactly four Match PO records should exist");
+		for (MMatchPO matchPO : matchPOs)
+			assertTrue(matchPO.isPosted(), "Match PO record should be posted: " + matchPO);
+	}
+
+	/**
+	 * Deferred Invoice-only Match PO (M_InOutLine_ID IS NULL) split by subsequent receipt should be posted
+	 * PO Qty=14
+	 * MR1 Qty=10 (against PO)
+	 * PI1 Qty=6 (against PO)
+	 * PI2 Qty=8 (against PO) -> Match PO deferred (M_InOutLine_ID IS NULL)
+	 * MR2 Qty=4 (against PO) -> splits PI2 Match PO down to qty=4 (covered by MR1 remaining 4); all Match POs should be posted
+	 */
+	@Test
+	public void testDeferredMatchedPOSplitByReceipt() {
+		MProduct product = new MProduct(Env.getCtx(), DictionaryIDs.M_Product.MULCH.id, getTrxName());
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+
+		// PO Qty=14
+		MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+		order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+		order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+		order.setIsSOTrx(false);
+		order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+		order.setDocStatus(DocAction.STATUS_Drafted);
+		order.setDocAction(DocAction.ACTION_Complete);
+		order.setDateOrdered(today);
+		order.setDatePromised(today);
+		order.saveEx();
+
+		MOrderLine orderLine = new MOrderLine(order);
+		orderLine.setLine(10);
+		orderLine.setProduct(product);
+		orderLine.setQty(new BigDecimal("14"));
+		orderLine.setDatePromised(today);
+		orderLine.saveEx();
+
+		ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+		assertFalse(info.isError(), info.getSummary());
+		order.load(getTrxName());
+		assertEquals(DocAction.STATUS_Completed, order.getDocStatus());
+
+		// MR1 Qty=10
+		MInOut receipt1 = new MInOut(order, DictionaryIDs.C_DocType.MM_RECEIPT.id, today);
+		receipt1.setDocStatus(DocAction.STATUS_Drafted);
+		receipt1.setDocAction(DocAction.ACTION_Complete);
+		receipt1.saveEx();
+
+		MInOutLine receiptLine1 = new MInOutLine(receipt1);
+		receiptLine1.setOrderLine(orderLine, 0, new BigDecimal("10"));
+		receiptLine1.setQty(new BigDecimal("10"));
+		receiptLine1.saveEx();
+
+		info = MWorkflow.runDocumentActionWorkflow(receipt1, DocAction.ACTION_Complete);
+		assertFalse(info.isError(), info.getSummary());
+		receipt1.load(getTrxName());
+		assertEquals(DocAction.STATUS_Completed, receipt1.getDocStatus());
+		if (!receipt1.isPosted()) {
+			String error = DocumentEngine.postImmediate(Env.getCtx(), receipt1.getAD_Client_ID(), MInOut.Table_ID, receipt1.get_ID(), false, getTrxName());
+			assertNull(error, error);
+		}
+
+		// PI1 Qty=6
+		MInvoice invoice1 = new MInvoice(order, DictionaryIDs.C_DocType.AP_INVOICE.id, today);
+		invoice1.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+		invoice1.setDocStatus(DocAction.STATUS_Drafted);
+		invoice1.setDocAction(DocAction.ACTION_Complete);
+		invoice1.saveEx();
+
+		MInvoiceLine invoiceLine1 = new MInvoiceLine(invoice1);
+		invoiceLine1.setOrderLine(orderLine);
+		invoiceLine1.setLine(10);
+		invoiceLine1.setProduct(orderLine.getProduct());
+		invoiceLine1.setQty(new BigDecimal("6"));
+		invoiceLine1.saveEx();
+
+		info = MWorkflow.runDocumentActionWorkflow(invoice1, DocAction.ACTION_Complete);
+		assertFalse(info.isError(), info.getSummary());
+		invoice1.load(getTrxName());
+		assertEquals(DocAction.STATUS_Completed, invoice1.getDocStatus());
+		if (!invoice1.isPosted()) {
+			String error = DocumentEngine.postImmediate(Env.getCtx(), invoice1.getAD_Client_ID(), MInvoice.Table_ID, invoice1.get_ID(), false, getTrxName());
+			assertNull(error, error);
+		}
+
+		// PI2 Qty=8 -> Match PO is deferred with M_InOutLine_ID IS NULL
+		MInvoice invoice2 = new MInvoice(order, DictionaryIDs.C_DocType.AP_INVOICE.id, today);
+		invoice2.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+		invoice2.setDocStatus(DocAction.STATUS_Drafted);
+		invoice2.setDocAction(DocAction.ACTION_Complete);
+		invoice2.saveEx();
+
+		MInvoiceLine invoiceLine2 = new MInvoiceLine(invoice2);
+		invoiceLine2.setOrderLine(orderLine);
+		invoiceLine2.setLine(10);
+		invoiceLine2.setProduct(orderLine.getProduct());
+		invoiceLine2.setQty(new BigDecimal("8"));
+		invoiceLine2.saveEx();
+
+		info = MWorkflow.runDocumentActionWorkflow(invoice2, DocAction.ACTION_Complete);
+		assertFalse(info.isError(), info.getSummary());
+		invoice2.load(getTrxName());
+		assertEquals(DocAction.STATUS_Completed, invoice2.getDocStatus());
+		if (!invoice2.isPosted()) {
+			String error = DocumentEngine.postImmediate(Env.getCtx(), invoice2.getAD_Client_ID(), MInvoice.Table_ID, invoice2.get_ID(), false, getTrxName());
+			assertNull(error, error);
+		}
+
+		MMatchPO[] pi2MatchPOs = MMatchPO.get(Env.getCtx(), orderLine.get_ID(), invoiceLine2.get_ID(), getTrxName());
+		assertEquals(1, pi2MatchPOs.length, "Exactly one Match PO record should exist for PI2");
+		assertEquals(0, pi2MatchPOs[0].getM_InOutLine_ID(), "PI2 Match PO should not be linked to a receipt line");
+		String posted = DB.getSQLValueStringEx(getTrxName(), "SELECT Posted FROM M_MatchPO WHERE M_MatchPO_ID=?", pi2MatchPOs[0].getM_MatchPO_ID());
+		assertEquals(Doc.STATUS_Deferred, posted, "PI2 Match PO posting status should be 'Deferred'");
+
+		// MR2 Qty=4 -> splits PI2 Match PO to qty=4 and creates linked Match PO qty=4
+		MInOut receipt2 = new MInOut(order, DictionaryIDs.C_DocType.MM_RECEIPT.id, today);
+		receipt2.setDocStatus(DocAction.STATUS_Drafted);
+		receipt2.setDocAction(DocAction.ACTION_Complete);
+		receipt2.saveEx();
+
+		MInOutLine receiptLine2 = new MInOutLine(receipt2);
+		receiptLine2.setOrderLine(orderLine, 0, new BigDecimal("4"));
+		receiptLine2.setQty(new BigDecimal("4"));
+		receiptLine2.saveEx();
+
+		info = MWorkflow.runDocumentActionWorkflow(receipt2, DocAction.ACTION_Complete);
+		assertFalse(info.isError(), info.getSummary());
+		receipt2.load(getTrxName());
+		assertEquals(DocAction.STATUS_Completed, receipt2.getDocStatus());
+		if (!receipt2.isPosted()) {
+			String error = DocumentEngine.postImmediate(Env.getCtx(), receipt2.getAD_Client_ID(), MInOut.Table_ID, receipt2.get_ID(), false, getTrxName());
+			assertNull(error, error);
+		}
+
+		MMatchPO[] matchPOs = MMatchPO.getOrderLine(Env.getCtx(), orderLine.get_ID(), getTrxName());
+		assertEquals(4, matchPOs.length, "Exactly four Match PO records should exist");
+		for (MMatchPO matchPO : matchPOs)
+			assertTrue(matchPO.isPosted(), "Match PO record should be posted: " + matchPO);
+	}
 	
 }
