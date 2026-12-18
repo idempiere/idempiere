@@ -599,6 +599,8 @@ public class MClient extends X_AD_Client implements ImmutablePOSupport
 			}
 			else
 			{
+				if (msg != null)
+					Env.getCtx().put(EMail.EMAIL_SEND_MSG, msg);
 				log.warning("Could NOT send Test EMail from "
 					+ getSMTPHost() + ": " + getRequestEMail()
 					+ " (" + getRequestUser()
@@ -707,7 +709,10 @@ public class MClient extends X_AD_Client implements ImmutablePOSupport
 	{
 		EMail email = createEMail(from, to, subject, message, isHtml);
 		if (email == null)
+		{
+			Env.getCtx().put(EMail.EMAIL_SEND_MSG, "Invalid email address or email server configuration");
 			return false;
+		}
 
 		if (attachments != null && !attachments.isEmpty())
 		{
@@ -768,6 +773,8 @@ public class MClient extends X_AD_Client implements ImmutablePOSupport
 			}
 			else
 			{
+				if (msg != null)
+					Env.getCtx().put(EMail.EMAIL_SEND_MSG, msg);
 				log.warning("Could NOT Send Email: " + subject
 					+ " to " + to + ": " + msg
 					+ " (" + getName() + ")");
@@ -856,6 +863,8 @@ public class MClient extends X_AD_Client implements ImmutablePOSupport
 		{
 			um.setMessageID(email.getSentMsg());
 			um.setIsDelivered(X_AD_UserMail.ISDELIVERED_No);
+			if (email.getSentMsg() != null)
+				Env.getCtx().put(EMail.EMAIL_SEND_MSG, email.getSentMsg());
 		}
 		um.saveEx();
 

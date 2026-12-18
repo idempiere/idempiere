@@ -987,5 +987,98 @@ public class MClientTest extends AbstractTestCase {
 	    	}
 		}
 	}
+
+	/**
+	 * Test cases for setting {@link EMail#EMAIL_SEND_MSG} in context on email send failures.
+	 * @throws Exception
+	 */
+	@Test
+	public void testEmailSendMsgInContext() throws Exception {
+		MClient client = Mockito.spy(new MClient(Env.getCtx(), CLIENT_ID, getTrxName()));
+		MUser from = new MUser(Env.getCtx(), DictionaryIDs.AD_User.GARDEN_ADMIN.id, getTrxName());
+		MUser to = new MUser(Env.getCtx(), DictionaryIDs.AD_User.GARDEN_USER.id, getTrxName());
+
+		EMail email = mock(EMail.class);
+		when(email.getSubject()).thenReturn("Test Subject");
+		when(email.getMessageCRLF()).thenReturn("Test Body");
+		when(email.getFrom()).thenReturn(new InternetAddress("from@test.com"));
+		when(email.getTos()).thenReturn(new InternetAddress[] { new InternetAddress("to@test.com") });
+		when(email.getCcs()).thenReturn(null);
+		when(email.getBccs()).thenReturn(null);
+
+		doReturn("request@test.com").when(client).getRequestEMail();
+		doReturn(email).when(client).createEMail(anyString(), anyString(), anyString());
+		doReturn(email).when(client).createEMail(anyString(), anyString(), anyString(), anyBoolean());
+
+		try {
+			// 1. testEMail() failure sets EMAIL_SEND_MSG
+			Env.getCtx().remove(EMail.EMAIL_SEND_MSG);
+			when(email.send()).thenReturn("SMTP test error");
+			assertEquals("SMTP test error", client.testEMail(), "testEMail should return error message");
+			assertEquals("SMTP test error", Env.getCtx().get(EMail.EMAIL_SEND_MSG), "testEMail failure should store EMAIL_SEND_MSG in context");
+
+			// testEMail() null error does not throw NPE
+			Env.getCtx().remove(EMail.EMAIL_SEND_MSG);
+			when(email.send()).thenReturn(null);
+			assertNull(client.testEMail(), "testEMail should return null when send returns null");
+			assertNull(Env.getCtx().get(EMail.EMAIL_SEND_MSG), "testEMail should not store null EMAIL_SEND_MSG in context");
+
+			// testEMail() success does not set EMAIL_SEND_MSG
+			Env.getCtx().remove(EMail.EMAIL_SEND_MSG);
+			when(email.send()).thenReturn(EMail.SENT_OK);
+			assertEquals("", client.testEMail(), "testEMail should return empty string on success");
+			assertNull(Env.getCtx().get(EMail.EMAIL_SEND_MSG), "testEMail success should not set EMAIL_SEND_MSG");
+
+			// 2. sendEMailAttachments(MUser, MUser, ...) when createEMail returns null
+			Env.getCtx().remove(EMail.EMAIL_SEND_MSG);
+			doReturn(null).when(client).createEMail(any(MUser.class), any(MUser.class), anyString(), anyString(), anyBoolean());
+			assertFalse(client.sendEMailAttachments(from, to, "Sub", "Msg", Collections.emptyList(), false),
+					"sendEMailAttachments should return false when createEMail returns null");
+			assertEquals("Invalid email address or email server configuration", Env.getCtx().get(EMail.EMAIL_SEND_MSG),
+					"sendEMailAttachments should store configuration error in EMAIL_SEND_MSG");
+
+			// 3. sendEMail(String, ...) failure sets EMAIL_SEND_MSG
+			Env.getCtx().remove(EMail.EMAIL_SEND_MSG);
+			when(email.send()).thenReturn("SMTP send error");
+			assertFalse(client.sendEMail("to@test.com", "Sub", "Msg", null, false),
+					"sendEMail(String, ...) should return false on failure");
+			assertEquals("SMTP send error", Env.getCtx().get(EMail.EMAIL_SEND_MSG),
+					"sendEMail(String, ...) failure should store EMAIL_SEND_MSG in context");
+
+			// sendEMail(String, ...) null error does not throw NPE
+			Env.getCtx().remove(EMail.EMAIL_SEND_MSG);
+			when(email.send()).thenReturn(null);
+			assertFalse(client.sendEMail("to@test.com", "Sub", "Msg", null, false),
+					"sendEMail(String, ...) should return false when send returns null");
+			assertNull(Env.getCtx().get(EMail.EMAIL_SEND_MSG),
+					"sendEMail(String, ...) should not store null EMAIL_SEND_MSG in context");
+
+			// 4. sendEmailNow(...) failure sets EMAIL_SEND_MSG
+			Env.getCtx().remove(EMail.EMAIL_SEND_MSG);
+			when(email.send()).thenReturn("SMTP delivery failed");
+			when(email.isSentOK()).thenReturn(false);
+			when(email.getSentMsg()).thenReturn("SMTP delivery failed");
+			assertFalse(client.sendEmailNow(from, to, email), "sendEmailNow should return false on failure");
+			assertEquals("SMTP delivery failed", Env.getCtx().get(EMail.EMAIL_SEND_MSG),
+					"sendEmailNow failure should store EMAIL_SEND_MSG in context");
+
+			// sendEmailNow(...) null sentMsg does not throw NPE
+			Env.getCtx().remove(EMail.EMAIL_SEND_MSG);
+			when(email.getSentMsg()).thenReturn(null);
+			assertFalse(client.sendEmailNow(from, to, email), "sendEmailNow should return false when sentMsg is null");
+			assertNull(Env.getCtx().get(EMail.EMAIL_SEND_MSG),
+					"sendEmailNow should not store null EMAIL_SEND_MSG in context");
+
+			// sendEmailNow(...) success does not set EMAIL_SEND_MSG
+			Env.getCtx().remove(EMail.EMAIL_SEND_MSG);
+			when(email.send()).thenReturn(EMail.SENT_OK);
+			when(email.isSentOK()).thenReturn(true);
+			when(email.getMessageID()).thenReturn("<msg-id@test.com>");
+			assertTrue(client.sendEmailNow(from, to, email), "sendEmailNow should return true on success");
+			assertNull(Env.getCtx().get(EMail.EMAIL_SEND_MSG), "sendEmailNow success should not set EMAIL_SEND_MSG");
+		} finally {
+			Env.getCtx().remove(EMail.EMAIL_SEND_MSG);
+		}
+	}
 	
 }
