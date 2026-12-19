@@ -40,6 +40,7 @@ import org.zkoss.zul.DefaultTreeNode;
 import org.zkoss.zul.Menuitem;
 import org.zkoss.zul.Menupopup;
 import org.zkoss.zul.Tree;
+import org.zkoss.zul.TreeNode;
 import org.zkoss.zul.Treeitem;
 import org.zkoss.zul.Treerow;
 
@@ -94,7 +95,7 @@ public class ADTreeOnDropListener implements EventListener<Event> {
 		if (log.isLoggable(Level.INFO))
 			log.info(movingNode.toString() + " to " + toNode.toString());
 
-		if (movingNode == toNode)
+		if (movingNode == toNode || isDescendant(movingNode, toNode))
 			return;
 		
 		MTreeNode toMNode = (MTreeNode) toNode.getData();
@@ -127,6 +128,22 @@ public class ADTreeOnDropListener implements EventListener<Event> {
 		}
 		
 	}	//	moveNode
+
+	/**
+	 * Check whether candidate is a descendant of ancestor
+	 * @param ancestor
+	 * @param candidate
+	 * @return true if candidate is inside ancestor's subtree
+	 */
+	private boolean isDescendant(DefaultTreeNode<Object> ancestor, DefaultTreeNode<Object> candidate) {
+		TreeNode<Object> parent = candidate.getParent();
+		while (parent != null) {
+			if (parent == ancestor)
+				return true;
+			parent = parent.getParent();
+		}
+		return false;
+	}
 	
 	/**
 	 * Move movingNode to after toNode or into toNode (if moveInto is true)

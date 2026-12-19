@@ -21,11 +21,11 @@ import java.util.List;
 import java.util.Set;
 import java.util.TreeMap;
 
-import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.adwindow.ADTreePanel;
 import org.adempiere.webui.component.AutoComplete;
 import org.adempiere.webui.component.Label;
 import org.adempiere.webui.component.Panel;
+import org.adempiere.webui.component.SimpleTreeModel;
 import org.adempiere.webui.component.ToolBarButton;
 import org.adempiere.webui.theme.ThemeManager;
 import org.adempiere.webui.util.DocumentSearch;
@@ -190,34 +190,72 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
 
         layout.appendChild(lblSearch);
         layout.appendChild(cmbSearch);
-        //move selected treeitem for mobile, alternative to dnd
-        if (ClientInfo.isMobile())
-        {
-	        moveItemBtn = new ToolBarButton();
-	        moveItemBtn.setSclass("tree-moveitem-btn");
-	        moveItemBtn.setIconSclass("z-icon-arrows-alt");
-	        layout.appendChild(moveItemBtn);
-	        moveItemBtn.addEventListener(Events.ON_CLICK, evt -> onMoveBtnClicked());
-	        tree.addEventListener("onPostMove", evt -> onPostMove(evt));
-        }
+        //move selected treeitem, alternative to dnd
+        moveItemBtn = new ToolBarButton();
+        moveItemBtn.setSclass("tree-moveitem-btn");
+        moveItemBtn.setIconSclass("z-icon-arrows-alt");
+        moveItemBtn.setTooltiptext(Msg.getMsg(Env.getCtx(), "MoveSelectedTreeItem"));
+        moveItemBtn.setVisible(false);
+        layout.appendChild(moveItemBtn);
+        moveItemBtn.addEventListener(Events.ON_CLICK, evt -> onMoveBtnClicked());
+        tree.addEventListener("onPostMove", evt -> onPostMove(evt));
+        tree.addEventListener(Events.ON_CANCEL, evt -> cancelMove());
+        this.addEventListener(Events.ON_CANCEL, evt -> cancelMove());
         this.appendChild(layout);
         
         addEventListener(ON_POST_FIRE_TREE_EVENT, this);
         
-        if (ClientInfo.isMobile()) {
-        	tree.addEventListener(Events.ON_SELECT, evt -> onSelect(evt));
-        }
+        tree.addEventListener(Events.ON_SELECT, evt -> onSelect(evt));
     }
 
     /**
-     * Handle onSelect event (for mobile only)
+     * Cancel active move mode if any
+     */
+    public void cancelMove() {
+    	if (moveItemBox != null) {
+    		clearMovingRowStyle((Component) moveItemBox.getAttribute("draggedComponent"));
+    		moveItemBox.detach();
+    		moveItemBox = null;
+    	}
+    	if (moveItemBtn != null) {
+    		moveItemBtn.setSclass("tree-moveitem-btn");
+    	}
+    	Treeitem ti = tree.getSelectedItem();
+    	if (ti != null)
+    		ti.focus();
+    }
+
+    /**
+     * Remove moving highlight style from treerow
+     * @param dragged
+     */
+    private void clearMovingRowStyle(Component dragged) {
+    	if (dragged instanceof Treerow) {
+    		Treerow row = (Treerow) dragged;
+    		String sclass = row.getSclass();
+    		if (sclass != null && sclass.contains("tree-row-moving")) {
+    			row.setSclass(sclass.replace("tree-row-moving", "").trim());
+    		}
+    	}
+    }
+
+    /**
+     * Handle onSelect event when move mode is active
      * @param evt
      */
     private void onSelect(Event evt) {
 		if (moveItemBox != null) {
+			evt.stopPropagation();
 			Treeitem selected = tree.getSelectedItem();
+			if (selected == null)
+				return;
 			Treerow selectedRow = selected.getTreerow();
 			Component dragged = (Component) moveItemBox.getAttribute("draggedComponent");
+			if (selectedRow == null || dragged == null || dragged.getPage() == null || selectedRow == dragged) {
+				cancelMove();
+				return;
+			}
+			clearMovingRowStyle(dragged);
 			DropEvent event = new DropEvent(Events.ON_DROP, selectedRow, dragged, 0, 0, 0, 0, 0);	
 			moveItemBox.detach();
 			moveItemBox = null;
@@ -229,17 +267,18 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
 	}
     
     /**
-     * Handle onPostMove event (for mobile only)
+     * Handle onPostMove event
      * @param evt
      */
     private void onPostMove(Event evt) {
     	Treeitem item = (Treeitem) evt.getData();
-    	Treerow dragged = (Treerow) moveItemBtn.getAttribute("draggedComponent");
-    	if (dragged == null) return;
+    	Treerow dragged = (Treerow) moveItemBtn.removeAttribute("draggedComponent");
+    	if (dragged == null || item == null) return;
     	Treeitem draggedItem = (Treeitem) dragged.getParent();
+    	if (draggedItem == null) return;
     	if (item.getNextSibling() != null) {
     		Treeitem next = (Treeitem) item.getNextSibling();
-    		if (next.getValue().equals(draggedItem.getValue())) {
+    		if (next.getValue() != null && next.getValue().equals(draggedItem.getValue())) {
 	    		tree.setSelectedItem(next);
 	        	next.focus();
 	        	Events.postEvent(Events.ON_SELECT, tree, next);
@@ -248,45 +287,43 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
     }
 
     /**
-     * Handle onClick event of {@link #moveItemBtn} (for mobile only)
+     * Handle onClick event of {@link #moveItemBtn}
      */
 	private void onMoveBtnClicked() {
 		if (moveItemBox != null) {
-			moveItemBox.detach();
-			moveItemBox = null;
-			moveItemBtn.setSclass("tree-moveitem-btn");
-			Treeitem ti = tree.getSelectedItem();
-			if (ti != null)
-				ti.focus();
+			cancelMove();
 			return;
 		}
-		moveItemBtn.setSclass("tree-moveitem-btn pressed");
 		Treeitem ti = tree.getSelectedItem();
 		if (ti == null) return;
 		Treerow tr = ti.getTreerow();
 		if (tr == null) return;
 		if (tr.getAttribute(TREE_ROW_MOVABLE) == null) return;
+		moveItemBtn.setSclass("tree-moveitem-btn pressed");
+		String existingSclass = tr.getSclass();
+		tr.setSclass(Util.isEmpty(existingSclass) ? "tree-row-moving" : existingSclass + " tree-row-moving");
 		moveItemBox = new Hlayout();
-		Label l = new Label(Msg.getMsg(Env.getCtx(), "MoveSelectedTreeItem"));
-		l.setStyle("font-weight: 600");
+		moveItemBox.setSclass("tree-moveitem-box");
+		ZKUpdateUtil.setHflex(moveItemBox, "1");
+		String itemLabel = getLabel(ti);
+		if (Util.isEmpty(itemLabel) && ti.getValue() != null) {
+			itemLabel = ti.getValue().toString();
+		}
+		String msgText = Msg.getMsg(Env.getCtx(), "MoveSelectedTreeItem");
+		String bannerText = Util.isEmpty(itemLabel) ? msgText : msgText + ": " + itemLabel;
+		Label l = new Label(bannerText);
+		l.setSclass("tree-moveitem-label");
+		l.setTooltiptext(bannerText);
+		ZKUpdateUtil.setHflex(l, "1");
 		moveItemBox.appendChild(l);
 		moveItemBox.setValign("middle");
 		ToolBarButton btn = new ToolBarButton();
 		btn.setIconSclass(Icon.getIconSclass(Icon.REMOVE));
+		btn.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "Cancel")));
 		moveItemBox.appendChild(btn);
 		moveItemBox.setAttribute("draggedComponent", tr);
-		btn.addEventListener(Events.ON_CLICK, e -> {
-			moveItemBox.detach();
-			moveItemBox = null;
-			moveItemBtn.setSclass("tree-moveitem-btn");
-			if (tree.getSelectedItem() != null)
-				tree.getSelectedItem().focus();
-		});
+		btn.addEventListener(Events.ON_CLICK, e -> cancelMove());
 		this.insertBefore(moveItemBox, layout);
-		String script = "(function(){let w=zk.Widget.$('#" + moveItemBox.getUuid() + "'); ";
-		script += "let e=jq('#" + layout.getUuid() + "'); "; 
-		script += "w.setWidth(e.css('width'));})() ";
-		Clients.response(new AuScript(script));
 		ti.focus();
 	}
 
@@ -322,6 +359,16 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
         if (tree.getModel() != null)
         {
         	tree.getModel().addTreeDataListener(this);
+        }
+        if (moveItemBtn != null)
+        {
+        	Object model = tree.getModel();
+        	boolean movable = model instanceof SimpleTreeModel && ((SimpleTreeModel) model).isItemDraggable();
+        	moveItemBtn.setVisible(movable);
+        	if (!movable)
+        	{
+        		cancelMove();
+        	}
         }
     }
 
