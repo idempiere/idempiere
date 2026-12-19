@@ -88,13 +88,13 @@ public class FieldGroupElementHandler extends AbstractElementHandler {
 				
 				if (fieldGroup.save(getTrxName(ctx)) == true) {
 					logImportDetail(ctx, impDetail, 1, fieldGroup.getName(),
-							fieldGroup.get_ID(), action);
+							fieldGroup.get_ID(), fieldGroup.get_UUID(), action);
 					processedFieldGroups.add(fieldGroup.getAD_FieldGroup_ID());
 					element.recordId = fieldGroup.getAD_FieldGroup_ID();
 	
 				} else {
 					logImportDetail(ctx, impDetail, 0, fieldGroup.getName(),
-							fieldGroup.get_ID(), action);
+							fieldGroup.get_ID(), fieldGroup.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save Field Group " + fieldGroup.getName());
 				}
 			}

@@ -94,13 +94,13 @@ public class WindowElementHandler extends AbstractElementHandler {
 				}
 				if (mWindow.save(getTrxName(ctx)) == true) {
 					logImportDetail(ctx, impDetail, 1, mWindow.getName(), mWindow
-							.get_ID(), action);
+							.get_ID(), mWindow.get_UUID(), action);
 					windows.add(mWindow.getAD_Window_ID());
 					element.recordId = mWindow.get_ID();
 					element.requireRoleAccessUpdate = true;
 				} else {
 					logImportDetail(ctx, impDetail, 0, mWindow.getName(), mWindow
-							.get_ID(), action);
+							.get_ID(), mWindow.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save Window " + mWindow.getName());
 				}
 			}

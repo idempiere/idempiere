@@ -92,10 +92,10 @@ public class PreferenceElementHandler extends AbstractElementHandler {
 	
 			if (mPreference.save(getTrxName(ctx)) == true) {
 				logImportDetail(ctx, impDetail, 1, mPreference.getAttribute(),
-						mPreference.get_ID(), action);
+						mPreference.get_ID(), mPreference.get_UUID(), action);
 			} else {
 				logImportDetail(ctx, impDetail, 0, mPreference.getAttribute(),
-						mPreference.get_ID(), action);
+						mPreference.get_ID(), mPreference.get_UUID(), action);
 				throw new POSaveFailedException("Failed to save Preference " + mPreference.getAttribute());
 			}
 		}

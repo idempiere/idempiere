@@ -24,6 +24,7 @@ import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
@@ -50,10 +51,27 @@ public class IDFinder {
 
 	private static final Map<String, Object> globalIdCache = new ConcurrentHashMap<String, Object>();
 	private static final ThreadLocal<Map<String, Object>> localIdCache = new ThreadLocal<Map<String, Object>>();
+	private static final ThreadLocal<Map<String, Integer>> localClientIdCache = new ThreadLocal<Map<String, Integer>>();
 
 	private static Map<String, Object> getCache() {
 		Map<String, Object> cache = localIdCache.get();
 		return cache != null ? cache : globalIdCache;
+	}
+
+	/**
+	 * Return cached {@code AD_Client_ID} for a record previously resolved by {@link #findIdByColumn},
+	 * or {@code null} if not in the current import's cache.
+	 * @param tableName table name
+	 * @param id record ID or UUID
+	 * @return AD_Client_ID or null
+	 */
+	public static Integer getCachedClientId(String tableName, Object id) {
+		if (tableName == null || id == null)
+			return null;
+		Map<String, Integer> cache = localClientIdCache.get();
+		if (cache == null)
+			return null;
+		return cache.get(tableName.toUpperCase(Locale.ROOT) + "|" + id);
 	}
 
 	/**
@@ -94,7 +112,7 @@ public class IDFinder {
 
 		StringBuilder sqlB = new StringBuilder ("SELECT ")
 		 	.append(keycol)
-		 	.append(" FROM ")
+		 	.append(", AD_Client_ID FROM ")
 		 	.append(tableName)
 		 	.append(" WHERE ")
 		 	.append(" AD_Client_ID IN (0, ?) AND ");
@@ -177,6 +195,10 @@ public class IDFinder {
 					id = rs.getString(1);
 				else
 					id = rs.getInt(1);
+				Map<String, Integer> clientCache = localClientIdCache.get();
+				if (clientCache != null && id != null) {
+					clientCache.put(tableName.toUpperCase(Locale.ROOT) + "|" + id, Integer.valueOf(rs.getInt(2)));
+				}
 			}
 		}
 		catch (Exception e) {
@@ -513,11 +535,13 @@ public class IDFinder {
 	
 	public static void initIDCache() {
 		localIdCache.set(new HashMap<String, Object>());
+		localClientIdCache.set(new HashMap<String, Integer>());
 	}
 
 	public static void clearIDCache() {
 		if (localIdCache.get() != null) {
 			localIdCache.remove();
+			localClientIdCache.remove();
 		} else {
 			globalIdCache.clear();
 		}

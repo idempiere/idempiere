@@ -84,13 +84,13 @@ public class AdElementHandler extends AbstractElementHandler {
 	
 				if (mElement.save(getTrxName(ctx)) == true) {
 					logImportDetail(ctx, impDetail, 1, mElement.getName(),
-							mElement.get_ID(), action);
+							mElement.get_ID(), mElement.get_UUID(), action);
 	
 					processedElements.add(mElement.getAD_Element_ID());
 	
 				} else {
 					logImportDetail(ctx, impDetail, 0, mElement.getName(),
-							mElement.get_ID(), action);
+							mElement.get_ID(), mElement.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save Element " + mElement.getName());
 				}
 			}

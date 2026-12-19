@@ -58,7 +58,7 @@ public abstract class AbstractElementHandler implements ElementHandler {
 	 * @return X_AD_Package_Imp_Detail
 	 */
 	public X_AD_Package_Imp_Detail createImportDetail(PIPOContext ctx, String type, String tableName, int tableId) {
-		X_AD_Package_Imp_Detail impDetail = new X_AD_Package_Imp_Detail(ctx.ctx, 0, getTrxName(ctx));
+		MPackageImpDetail impDetail = new MPackageImpDetail(ctx.ctx, 0, getTrxName(ctx));
 		impDetail.setAD_Package_Imp_ID(getPackageImpId(ctx.ctx));
 		impDetail.setAD_Org_ID(Env.getAD_Org_ID(ctx.ctx) );
 		impDetail.setType(type);
@@ -67,7 +67,15 @@ public abstract class AbstractElementHandler implements ElementHandler {
 		impDetail.setRecord_ID(0);
 		impDetail.setTableName(tableName);
 		impDetail.setAD_Table_ID(tableId);
-		impDetail.saveEx(getTrxName(ctx));
+		if (ctx.packIn != null) {
+			int id = DB.getNextID(impDetail.getAD_Client_ID(), X_AD_Package_Imp_Detail.Table_Name, getTrxName(ctx));
+			if (id > 0)
+				impDetail.setAD_Package_Imp_Detail_ID(id);
+			else
+				impDetail.saveEx(getTrxName(ctx));
+		} else {
+			impDetail.saveEx(getTrxName(ctx));
+		}
 
 		return impDetail;
 	}
@@ -149,11 +157,14 @@ public abstract class AbstractElementHandler implements ElementHandler {
 		if (Util.isEmpty(objectUU) && objectID > 0 && detail.getAD_Table_ID() > 0) {
 			MTable table = MTable.get(ctx.ctx, detail.getAD_Table_ID(), getTrxName(ctx));
 			if (table != null && !table.isUUIDKeyTable()) {
-				String uuidCol = PO.getUUIDColumnName(table.getTableName());
-				if (table.getColumn(uuidCol) != null) {
-					objectUU = DB.getSQLValueString(getTrxName(ctx),
-							"SELECT " + uuidCol + " FROM " + table.getTableName() + " WHERE " + table.getTableName() + "_ID=?",
-							objectID);
+				String[] keyColumns = table.getKeyColumns();
+				if (keyColumns != null && keyColumns.length == 1 && keyColumns[0].endsWith("_ID")) {
+					String uuidCol = PO.getUUIDColumnName(table.getTableName());
+					if (table.getColumn(uuidCol) != null) {
+						objectUU = DB.getSQLValueString(getTrxName(ctx),
+								"SELECT " + uuidCol + " FROM " + table.getTableName() + " WHERE " + keyColumns[0] + "=?",
+								objectID);
+					}
 				}
 			}
 		}
@@ -211,7 +222,10 @@ public abstract class AbstractElementHandler implements ElementHandler {
 				Object value = from.get_ValueOld(i);
 				backup.setColValue(value != null ? value.toString() : null);
 
-				backup.saveEx();
+				if (ctx.packIn != null)
+					ctx.packIn.addImportBackup(backup);
+				else
+					backup.saveEx();
 			}
 		}
     }

@@ -284,35 +284,61 @@ public class PoFiller{
 			if (cached != null)
 				return cached.booleanValue();
 		}
-		/* Allow to read here from another tenant, cross tenant control is implemented later in a safe way */
-		PO subPo = null;
-		try {
-			PO.setCrossTenantSafe();
-			if (id instanceof String) {
-				if (isMulti) {
-					subPo = foreignTable.getPO(Integer.valueOf(id.toString()), po.get_TrxName());
-				} else {
-					subPo = foreignTable.getPOByUU((String)id, po.get_TrxName());
+
+		Object keyValue = null;
+		String keyCol = null;
+		if (id instanceof String) {
+			if (isMulti) {
+				int intId = Integer.parseInt(id.toString());
+				if (intId == 0 && MTable.isZeroIDTable(foreignTable.getTableName()))
+					return true;
+				if (intId == 0)
+					return false;
+				String[] keys = foreignTable.getKeyColumns();
+				if (keys != null && keys.length == 1 && keys[0].endsWith("_ID")) {
+					keyCol = keys[0];
+					keyValue = Integer.valueOf(intId);
 				}
 			} else {
-				if (((Number)id).intValue() == 0 && MTable.isZeroIDTable(foreignTable.getTableName()))
-					return true;
-				subPo = foreignTable.getPO(((Number)id).intValue(), po.get_TrxName());
+				String uuidCol = PO.getUUIDColumnName(foreignTable.getTableName());
+				if (foreignTable.getColumn(uuidCol) != null) {
+					keyCol = uuidCol;
+					keyValue = id;
+				}
 			}
-		} finally {
-			PO.clearCrossTenantSafe();
+		} else {
+			int intId = ((Number)id).intValue();
+			if (intId == 0 && MTable.isZeroIDTable(foreignTable.getTableName()))
+				return true;
+			if (intId == 0)
+				return false;
+			String[] keys = foreignTable.getKeyColumns();
+			if (keys != null && keys.length == 1 && keys[0].endsWith("_ID")) {
+				keyCol = keys[0];
+				keyValue = Integer.valueOf(intId);
+			}
 		}
+
 		boolean valid = true;
-		if (subPo != null && subPo.getAD_Client_ID() != Env.getAD_Client_ID(ctx.ctx)) {
-			String accessLevel = foreignTable.getAccessLevel();
-			if ((MTable.ACCESSLEVEL_All.equals(accessLevel)
-					|| MTable.ACCESSLEVEL_SystemOnly.equals(accessLevel)
-					|| MTable.ACCESSLEVEL_SystemPlusClient.equals(accessLevel)) && 
-					subPo.getAD_Client_ID() != 0)
-				valid = false;
+		if (keyCol != null && keyValue != null) {
+			Integer recordClientId = IDFinder.getCachedClientId(foreignTable.getTableName(), keyValue);
+			if (recordClientId == null) {
+				int dbClientId = DB.getSQLValue(po.get_TrxName(),
+						"SELECT AD_Client_ID FROM " + foreignTable.getTableName() + " WHERE " + keyCol + "=?",
+						keyValue);
+				if (dbClientId >= 0) {
+					recordClientId = Integer.valueOf(dbClientId);
+				}
+			}
+			if (recordClientId != null && recordClientId.intValue() != Env.getAD_Client_ID(ctx.ctx)) {
+				String accessLevel = foreignTable.getAccessLevel();
+				if ((MTable.ACCESSLEVEL_All.equals(accessLevel)
+						|| MTable.ACCESSLEVEL_SystemOnly.equals(accessLevel)
+						|| MTable.ACCESSLEVEL_SystemPlusClient.equals(accessLevel)) &&
+						recordClientId.intValue() != 0)
+					valid = false;
+			}
 		}
-		if (valid && subPo != null && subPo.is_new())
-			valid = false;
 		if (ctx != null && ctx.validTenantCache != null) {
 			ctx.validTenantCache.put(cacheKey, valid);
 		}

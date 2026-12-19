@@ -89,10 +89,10 @@ public class TabElementHandler extends AbstractElementHandler {
 					action = MPackageImpDetail.ACTION_INSERT;
 				}
 				if (mTab.save(getTrxName(ctx)) == true){
-					logImportDetail (ctx, impDetail, 1, mTab.getName(), mTab.get_ID(),action);
+					logImportDetail (ctx, impDetail, 1, mTab.getName(), mTab.get_ID(), mTab.get_UUID(),action);
 					element.recordId = mTab.get_ID();
 				} else {
-					logImportDetail (ctx, impDetail, 0, mTab.getName(), mTab.get_ID(),action);
+					logImportDetail (ctx, impDetail, 0, mTab.getName(), mTab.get_ID(), mTab.get_UUID(),action);
 					throw new POSaveFailedException("Failed to save Tab " + mTab.getName());
 				}
 			}

@@ -99,7 +99,7 @@ public class MenuElementHandler extends AbstractElementHandler {
 			if (mMenu.save(getTrxName(ctx)) == true) {
 				try {
 					logImportDetail(ctx, impDetail, 1, mMenu.getName(), mMenu
-							.get_ID(), action);
+							.get_ID(), mMenu.get_UUID(), action);
 					element.recordId = mMenu.get_ID();
 				} catch (SAXException e) {
 					if (log.isLoggable(Level.INFO)) log.info("setmenu:" + e);
@@ -107,7 +107,7 @@ public class MenuElementHandler extends AbstractElementHandler {
 			} else {
 				try {
 					logImportDetail(ctx, impDetail, 0, mMenu.getName(), mMenu
-							.get_ID(), action);
+							.get_ID(), mMenu.get_UUID(), action);
 				} catch (SAXException e) {
 					if (log.isLoggable(Level.INFO)) log.info("setmenu:" + e);
 				}
@@ -143,7 +143,7 @@ public class MenuElementHandler extends AbstractElementHandler {
 								X_AD_Menu.Table_ID);
 						try {
 							logImportDetail(ctx, impDetail, 1, mMenu.getName(), mMenu
-									.get_ID(), MPackageImpDetail.ACTION_UPDATE);
+									.get_ID(), mMenu.get_UUID(), MPackageImpDetail.ACTION_UPDATE);
 						} catch (SAXException e) {
 							if (log.isLoggable(Level.INFO)) log.info("setmenu:" + e);
 						}

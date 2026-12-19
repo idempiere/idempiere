@@ -91,11 +91,11 @@ public class InfoWindowElementHandler extends AbstractElementHandler {
 				}			
 
 				if (mInfoWindow.save(getTrxName(ctx)) == true) {
-					logImportDetail(ctx, impDetail, 1, mInfoWindow.getName(), mInfoWindow.get_ID(), action);
+					logImportDetail(ctx, impDetail, 1, mInfoWindow.getName(), mInfoWindow.get_ID(), mInfoWindow.get_UUID(), action);
 					element.recordId = mInfoWindow.get_ID();
 					element.requireRoleAccessUpdate = true;
 				} else {
-					logImportDetail(ctx, impDetail, 0, mInfoWindow.getName(), mInfoWindow.get_ID(), action);
+					logImportDetail(ctx, impDetail, 0, mInfoWindow.getName(), mInfoWindow.get_ID(), mInfoWindow.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save InfoWindow " + mInfoWindow.getName());
 				}
 			}

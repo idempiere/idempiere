@@ -36,8 +36,10 @@ import javax.xml.parsers.SAXParser;
 import javax.xml.parsers.SAXParserFactory;
 
 import org.adempiere.exceptions.AdempiereException;
+import org.compiere.model.BatchInsert;
 import org.compiere.model.MSysConfig;
 import org.compiere.model.PO;
+import org.compiere.model.X_AD_Package_Imp_Backup;
 import org.compiere.model.X_AD_Package_Imp_Detail;
 import org.compiere.model.X_AD_Package_Imp_Proc;
 import org.compiere.util.CLogger;
@@ -66,6 +68,7 @@ public class PackIn {
 	private int adPackageImpId = 0;
 
 	private List<X_AD_Package_Imp_Detail> importDetails;
+	private List<X_AD_Package_Imp_Backup> importBackups;
 	private boolean success = false;
 
 	public PackIn() {
@@ -146,6 +149,39 @@ public class PackIn {
 	public void addImportDetail(X_AD_Package_Imp_Detail importDetail) {
 		importDetails.add(importDetail);
 	}
+
+	public void addImportBackup(X_AD_Package_Imp_Backup importBackup) {
+		importBackups.add(importBackup);
+	}
+
+	private void saveImportDetails(String trxName) {
+		if (importDetails != null && !importDetails.isEmpty()) {
+			BatchInsert<X_AD_Package_Imp_Detail> detailBatch = new BatchInsert<>(X_AD_Package_Imp_Detail.class);
+			for (X_AD_Package_Imp_Detail importDetail : importDetails) {
+				if (importDetail.is_new()) {
+					detailBatch.add(importDetail);
+				} else if (importDetail.is_Changed()) {
+					importDetail.saveEx();
+				}
+			}
+			if (!detailBatch.isEmpty()) {
+				detailBatch.executeBatch(trxName);
+			}
+		}
+		if (importBackups != null && !importBackups.isEmpty()) {
+			BatchInsert<X_AD_Package_Imp_Backup> backupBatch = new BatchInsert<>(X_AD_Package_Imp_Backup.class);
+			for (X_AD_Package_Imp_Backup importBackup : importBackups) {
+				if (importBackup.is_new()) {
+					backupBatch.add(importBackup);
+				} else if (importBackup.is_Changed()) {
+					importBackup.saveEx();
+				}
+			}
+			if (!backupBatch.isEmpty()) {
+				backupBatch.executeBatch(trxName);
+			}
+		}
+	}
 	
 	/**
 	 *
@@ -161,8 +197,10 @@ public class PackIn {
 			log.info("starting");
 			// initialize per-import caches
 			IDFinder.initIDCache();
-			POFinder.initUUIDCache();
+			POFinder.initUUIDCache(ctx, trxName);
+			PO.beginDeferredChangeLogBatch(trxName);
 			importDetails = new ArrayList<X_AD_Package_Imp_Detail>();
+			importBackups = new ArrayList<X_AD_Package_Imp_Backup>();
 
 			PIPOContext context = new PIPOContext();
 			context.trx = Trx.get(trxName, true);
@@ -176,10 +214,8 @@ public class PackIn {
 			String msg = "Start Parser";
 			log.info(msg);
 			parser.parse(input, handler);
-			for (PO importDetail : importDetails) {
-				if (importDetail.is_new() || importDetail.is_Changed())
-					importDetail.saveEx();
-			}
+			saveImportDetails(trxName);
+			PO.flushDeferredChangeLogBatch();
 			msg = "End Parser";
 			log.info(msg);
 			msg = "Processed="+handler.getElementsProcessed()+" Un-Resolved="+handler.getUnresolvedCount();
@@ -193,6 +229,7 @@ public class PackIn {
 			handler.markImportFailed();
 			throw new RuntimeException(e.getLocalizedMessage(), e);
 		} finally {
+			PO.endDeferredChangeLogBatch(false);
 			IDFinder.clearIDCache();
 			POFinder.clearUUIDCache();
 		}
@@ -210,8 +247,10 @@ public class PackIn {
 		try {
 			log.info("starting data pack import, format=" + format);
 			IDFinder.initIDCache();
-			POFinder.initUUIDCache();
+			POFinder.initUUIDCache(ctx, trxName);
+			PO.beginDeferredChangeLogBatch(trxName);
 			importDetails = new ArrayList<X_AD_Package_Imp_Detail>();
+			importBackups = new ArrayList<X_AD_Package_Imp_Backup>();
 
 			PIPOContext context = new PIPOContext();
 			context.trx = Trx.get(trxName, true);
@@ -224,10 +263,8 @@ public class PackIn {
 			DataPackInReader reader = new DataPackInReader(handler, format);
 			reader.read(input);
 
-			for (PO importDetail : importDetails) {
-				if (importDetail.is_new() || importDetail.is_Changed())
-					importDetail.saveEx();
-			}
+			saveImportDetails(trxName);
+			PO.flushDeferredChangeLogBatch();
 			String msg = "Processed=" + handler.getElementsProcessed()
 					+ " Un-Resolved=" + handler.getUnresolvedCount();
 			getNotifier().addStatusLine(msg);
@@ -240,6 +277,7 @@ public class PackIn {
 			handler.markImportFailed();
 			throw new RuntimeException(e.getLocalizedMessage(), e);
 		} finally {
+			PO.endDeferredChangeLogBatch(false);
 			IDFinder.clearIDCache();
 			POFinder.clearUUIDCache();
 		}

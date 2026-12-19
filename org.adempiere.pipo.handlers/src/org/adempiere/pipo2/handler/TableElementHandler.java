@@ -50,6 +50,7 @@ import org.compiere.model.X_AD_Package_Imp_Detail;
 import org.compiere.model.X_AD_Table;
 import org.compiere.process.DatabaseViewValidate;
 import org.compiere.util.CacheMgt;
+import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Trx;
 import org.compiere.util.TrxEventListener;
@@ -85,6 +86,7 @@ public class TableElementHandler extends AbstractElementHandler {
 				return;
 			}
 			
+			element.recordId = mTable.getAD_Table_ID();
 			if (mTable.is_new() || mTable.is_Changed()) {
 				X_AD_Package_Imp_Detail impDetail = createImportDetail(ctx, element.qName, X_AD_Table.Table_Name,
 						X_AD_Table.Table_ID);
@@ -96,14 +98,18 @@ public class TableElementHandler extends AbstractElementHandler {
 				else{
 					action = MPackageImpDetail.ACTION_INSERT;				
 				}
+				boolean isNewTable = mTable.is_new();
 				if (mTable.save(getTrxName(ctx)) == true){
-					logImportDetail (ctx, impDetail, 1, mTable.getName(),mTable.get_ID(),action);
+					logImportDetail (ctx, impDetail, 1, mTable.getName(),mTable.get_ID(), mTable.get_UUID(), action);
 					tables.add(mTable.getAD_Table_ID());
 					packIn.addTable(mTable.getTableName(), mTable.getAD_Table_ID());
 					element.recordId = mTable.getAD_Table_ID();
+					if (isNewTable && !mTable.isView()) {
+						ctx.deferredCreateTables.add(mTable.getAD_Table_ID());
+					}
 				}
 				else{
-					logImportDetail (ctx, impDetail, 0, mTable.getName(), mTable.get_ID(),action);
+					logImportDetail (ctx, impDetail, 0, mTable.getName(), mTable.get_ID(), mTable.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save Table " + mTable.getName());
 				}
 			}
@@ -113,22 +119,33 @@ public class TableElementHandler extends AbstractElementHandler {
 	}
 
 	public void endElement(PIPOContext ctx, Element element) throws SAXException {
-		MTable mTable = findPO(ctx, element);
-		if (element.defer && mTable == null)
+		MTable mTable = null;
+		if (element.recordId instanceof Integer && ((Integer) element.recordId).intValue() > 0) {
+			mTable = MTable.getCopy(ctx.ctx, ((Integer) element.recordId).intValue(), getTrxName(ctx));
+		}
+		if (mTable == null) {
+			mTable = findPO(ctx, element);
+		}
+		if (mTable == null)
 			return;
-		boolean isValidateView = false;
-		MViewComponent[] m_vcs = mTable.getViewComponent(true);
-		if (m_vcs != null && m_vcs.length > 0)
-			isValidateView = true;
-		
-		if (mTable.isView() && isValidateView) {
-			int success = validateDatabaseView(ctx, mTable);
-			X_AD_Package_Imp_Detail dbDetail = createImportDetail(ctx, "dbView", MTable.Table_Name, MTable.Table_ID);
-			if (success == 1) {
-				logImportDetail(ctx, dbDetail, 1, mTable.getName(), mTable.get_ID(), MPackageImpDetail.ACTION_VALIDATE);
-			} else {
-				logImportDetail(ctx, dbDetail, 0, mTable.getName(), mTable.get_ID(), MPackageImpDetail.ACTION_VALIDATE);
-				throw new DatabaseAccessException("Failed to validate view for " + mTable.getName());
+
+		int tableId = mTable.getAD_Table_ID();
+		ctx.deferredCreateTables.remove(tableId);
+		if (ctx.pendingSyncTables.remove(tableId) && !mTable.isView()) {
+			createPhysicalTable(ctx, mTable);
+		}
+
+		if (mTable.isView()) {
+			MViewComponent[] m_vcs = mTable.getViewComponent(true);
+			if (m_vcs != null && m_vcs.length > 0) {
+				int success = validateDatabaseView(ctx, mTable);
+				X_AD_Package_Imp_Detail dbDetail = createImportDetail(ctx, "dbView", MTable.Table_Name, MTable.Table_ID);
+				if (success == 1) {
+					logImportDetail(ctx, dbDetail, 1, mTable.getName(), mTable.get_ID(), mTable.get_UUID(), MPackageImpDetail.ACTION_VALIDATE);
+				} else {
+					logImportDetail(ctx, dbDetail, 0, mTable.getName(), mTable.get_ID(), mTable.get_UUID(), MPackageImpDetail.ACTION_VALIDATE);
+					throw new DatabaseAccessException("Failed to validate view for " + mTable.getName());
+				}
 			}
 		}
 		
@@ -143,7 +160,7 @@ public class TableElementHandler extends AbstractElementHandler {
 				@Override
 				public void afterCommit(Trx trx, boolean success) {
 					if (success) {
-						CacheMgt.get().reset(MTable.Table_Name, mTable.get_ID());
+						CacheMgt.get().reset(MTable.Table_Name, tableId);
 					}
 				}
 				
@@ -154,6 +171,50 @@ public class TableElementHandler extends AbstractElementHandler {
 		}
 	}
 	
+	void createPhysicalTable(PIPOContext ctx, MTable table) throws SAXException {
+		Trx trx = Trx.get(getTrxName(ctx), true);
+		try {
+			if (ctx.metaDataCache.tableExists(trx.getConnection(), table.getTableName())) {
+				return;
+			}
+			String sql = table.getSQLCreate();
+			if (sql == null || sql.trim().length() == 0) {
+				return;
+			}
+			log.info(sql);
+			if (MSysConfig.getBooleanValue(MSysConfig.TWOPACK_COMMIT_DDL, false)) {
+				if (!trx.commit())
+					throw new DatabaseAccessException("Failed to commit before creating table " + table.getTableName());
+			}
+			if (sql.indexOf(DB.SQLSTATEMENT_SEPARATOR) == -1) {
+				int ret = DB.executeUpdate(sql, false, trx.getTrxName());
+				if (ret == -1)
+					throw new DatabaseAccessException("Failed to create table " + table.getTableName());
+			} else {
+				String[] statements = sql.split(DB.SQLSTATEMENT_SEPARATOR);
+				for (String stmt : statements) {
+					if ("null".equals(stmt))
+						continue;
+					int ret = DB.executeUpdate(stmt, false, trx.getTrxName());
+					if (ret == -1)
+						throw new DatabaseAccessException("Failed to create table " + table.getTableName());
+				}
+			}
+			ctx.metaDataCache.invalidateTable(table.getTableName());
+			if (MSysConfig.getBooleanValue(MSysConfig.TWOPACK_COMMIT_DDL, false)) {
+				trx.commit(true);
+			}
+			X_AD_Package_Imp_Detail dbDetail = createImportDetail(ctx, "dbTable", MTable.Table_Name, MTable.Table_ID);
+			logImportDetail(ctx, dbDetail, 1, table.getTableName(), table.get_ID(), table.get_UUID(), MPackageImpDetail.ACTION_INSERT);
+		} catch (DatabaseAccessException e) {
+			throw e;
+		} catch (Exception e) {
+			log.log(Level.SEVERE, e.getLocalizedMessage(), e);
+			trx.rollback();
+			throw new DatabaseAccessException("Failed to create table " + table.getTableName(), e);
+		}
+	}
+
 	private int validateDatabaseView(PIPOContext ctx, MTable table) 
 	{
 		Trx trx = Trx.get(getTrxName(ctx), true);

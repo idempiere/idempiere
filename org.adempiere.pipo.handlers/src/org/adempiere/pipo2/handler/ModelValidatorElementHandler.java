@@ -65,7 +65,7 @@ public class ModelValidatorElementHandler extends AbstractElementHandler{
 	
 				if (validator.save(getTrxName(ctx)) == true) {
 					logImportDetail(ctx, impDetail, 1, validator.getName(),
-							validator.get_ID(), action);
+							validator.get_ID(), validator.get_UUID(), action);
 	
 					element.recordId = validator.getAD_ModelValidator_ID();
 	
@@ -73,7 +73,7 @@ public class ModelValidatorElementHandler extends AbstractElementHandler{
 	
 				} else {
 					logImportDetail(ctx, impDetail, 0, validator.getName(),
-							validator.get_ID(), action);
+							validator.get_ID(), validator.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save Model Validator " + validator.getName());
 				}
 			}

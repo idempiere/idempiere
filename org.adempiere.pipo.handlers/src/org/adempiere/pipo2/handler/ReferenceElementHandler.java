@@ -83,12 +83,12 @@ public class ReferenceElementHandler extends AbstractElementHandler {
 				}
 				if (mReference.save(getTrxName(ctx)) == true) {
 					logImportDetail(ctx, impDetail, 1, mReference.getName(),
-							mReference.get_ID(), action);
+							mReference.get_ID(), mReference.get_UUID(), action);
 					references.add(mReference.getAD_Reference_ID());
 					element.recordId = mReference.getAD_Reference_ID();
 				} else {
 					logImportDetail(ctx, impDetail, 0, mReference.getName(),
-							mReference.get_ID(), action);
+							mReference.get_ID(), mReference.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save Reference " + mReference.getName());
 				}
 			}

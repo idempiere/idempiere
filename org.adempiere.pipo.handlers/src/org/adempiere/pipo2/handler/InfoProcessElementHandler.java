@@ -83,10 +83,10 @@ public class InfoProcessElementHandler extends AbstractElementHandler {
 					action = MPackageImpDetail.ACTION_INSERT;
 				}
 				if (mInfoProcess.save(getTrxName(ctx)) == true) {
-					logImportDetail(ctx, impDetail, 1, mInfoProcess.toString(), mInfoProcess.get_ID(), action);
+					logImportDetail(ctx, impDetail, 1, mInfoProcess.toString(), mInfoProcess.get_ID(), mInfoProcess.get_UUID(), action);
 					element.recordId = mInfoProcess.get_ID();
 				} else {
-					logImportDetail(ctx, impDetail, 0, mInfoProcess.toString(), mInfoProcess.get_ID(), action);
+					logImportDetail(ctx, impDetail, 0, mInfoProcess.toString(), mInfoProcess.get_ID(), mInfoProcess.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save InfoProcess " + mInfoProcess.toString());
 				}
 			}

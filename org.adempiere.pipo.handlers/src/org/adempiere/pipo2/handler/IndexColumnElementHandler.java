@@ -104,9 +104,9 @@ public class IndexColumnElementHandler extends AbstractElementHandler {
 					action = MPackageImpDetail.ACTION_INSERT;
 				}
 				if (mIndexColumn.save(getTrxName(ctx)) == true) {
-					logImportDetail(ctx, impDetail, 1, mIndexColumn.toString(), mIndexColumn.get_ID(), action);
+					logImportDetail(ctx, impDetail, 1, mIndexColumn.toString(), mIndexColumn.get_ID(), mIndexColumn.get_UUID(), action);
 				} else {
-					logImportDetail(ctx, impDetail, 0, mIndexColumn.toString(), mIndexColumn.get_ID(), action);
+					logImportDetail(ctx, impDetail, 0, mIndexColumn.toString(), mIndexColumn.get_ID(), mIndexColumn.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save AD_IndexColumn " + mIndexColumn.toString());
 				}
 			}

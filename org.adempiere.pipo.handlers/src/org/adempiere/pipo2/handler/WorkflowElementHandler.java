@@ -94,14 +94,14 @@ public class WorkflowElementHandler extends AbstractElementHandler {
 				if (mWorkflow.save(getTrxName(ctx)) == true) {
 					log.info("m_Workflow save success");
 					logImportDetail(ctx,impDetail, 1, mWorkflow.getName(), mWorkflow
-							.get_ID(), action);
+							.get_ID(), mWorkflow.get_UUID(), action);
 					workflows.add(mWorkflow.getAD_Workflow_ID());
 					element.recordId = mWorkflow.get_ID();
 					element.requireRoleAccessUpdate = true;
 				} else {
 					log.info("m_Workflow save failure");
 					logImportDetail(ctx, impDetail, 0, mWorkflow.getName(), mWorkflow
-							.get_ID(), action);
+							.get_ID(), mWorkflow.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save MWorkflow " + mWorkflow.getName());
 				}
 			}
@@ -135,14 +135,14 @@ public class WorkflowElementHandler extends AbstractElementHandler {
 				if (m_Workflow.save(getTrxName(ctx)) == true) {
 					log.info("m_Workflow update success");
 					logImportDetail(ctx, impDetail, 1, m_Workflow.getName(), m_Workflow
-							.get_ID(), MPackageImpDetail.ACTION_UPDATE);
+							.get_ID(), m_Workflow.get_UUID(), MPackageImpDetail.ACTION_UPDATE);
 					workflows.add(m_Workflow.getAD_Workflow_ID());
 					element.recordId = m_Workflow.getAD_Workflow_ID();
 					element.requireRoleAccessUpdate = true;
 				} else {
 					log.info("m_Workflow update fail");
 					logImportDetail(ctx, impDetail, 0, m_Workflow.getName(), m_Workflow
-							.get_ID(), MPackageImpDetail.ACTION_UPDATE);
+							.get_ID(), m_Workflow.get_UUID(), MPackageImpDetail.ACTION_UPDATE);
 					throw new POSaveFailedException("Failed to save MWorkflow " + m_Workflow.getName());
 				}
 			}

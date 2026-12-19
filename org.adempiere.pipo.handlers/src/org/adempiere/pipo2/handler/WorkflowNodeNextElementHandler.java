@@ -70,10 +70,10 @@ public class WorkflowNodeNextElementHandler extends AbstractElementHandler {
 				}
 				if (mWFNodeNext.save(getTrxName(ctx))){
 					log.info("m_WFNodeNext save success");
-					logImportDetail (ctx, impDetail, 1, String.valueOf(mWFNodeNext.get_ID()),mWFNodeNext.get_ID(), action);
+					logImportDetail (ctx, impDetail, 1, String.valueOf(mWFNodeNext.get_ID()),mWFNodeNext.get_ID(), mWFNodeNext.get_UUID(), action);
 				} else{
 					log.info("m_WFNodeNext save failure");
-					logImportDetail (ctx, impDetail, 0, String.valueOf(mWFNodeNext.get_ID()), mWFNodeNext.get_ID(), action);
+					logImportDetail (ctx, impDetail, 0, String.valueOf(mWFNodeNext.get_ID()), mWFNodeNext.get_ID(), mWFNodeNext.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save WorkflowNodeNext");
 				}
 			}
