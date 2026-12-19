@@ -22,14 +22,11 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.math.BigDecimal;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Properties;
 import java.util.logging.Level;
 
-import org.adempiere.pipo2.exception.DatabaseAccessException;
 import org.compiere.model.MColumn;
 import org.compiere.model.MPackageImpDetail;
 import org.compiere.model.MTable;
@@ -151,9 +148,14 @@ public abstract class AbstractElementHandler implements ElementHandler {
 		// try to figure out the UUID when empty
 		if (Util.isEmpty(objectUU) && objectID > 0 && detail.getAD_Table_ID() > 0) {
 			MTable table = MTable.get(ctx.ctx, detail.getAD_Table_ID(), getTrxName(ctx));
-			PO po = table.getPO(objectID, getTrxName(ctx));
-			if (po != null)
-				objectUU = po.get_UUID();
+			if (table != null && !table.isUUIDKeyTable()) {
+				String uuidCol = PO.getUUIDColumnName(table.getTableName());
+				if (table.getColumn(uuidCol) != null) {
+					objectUU = DB.getSQLValueString(getTrxName(ctx),
+							"SELECT " + uuidCol + " FROM " + table.getTableName() + " WHERE " + table.getTableName() + "_ID=?",
+							objectID);
+				}
+			}
 		}
 
 		detail.setName(objectName);
@@ -192,47 +194,26 @@ public abstract class AbstractElementHandler implements ElementHandler {
     	int tableID = mTable.getAD_Table_ID();    			
 		POInfo poInfo = POInfo.getPOInfo(ctx.ctx, tableID);
 
-		PreparedStatement pstmtReferenceId = DB.prepareStatement("SELECT AD_Reference_ID FROM AD_COLUMN WHERE AD_Column_ID = ?", getTrxName(ctx));
-		ResultSet rs=null;
+		for (int i = 0; i < poInfo.getColumnCount(); i++){
+			if (from.is_ValueChanged(i)) {
+				MColumn mColumn = mTable.getColumn(poInfo.getColumnName(i));
+				int columnID = mColumn.getAD_Column_ID();
+				int referenceID = mColumn.getAD_Reference_ID();
 
-	    try{
-			for (int i = 0; i < poInfo.getColumnCount(); i++){
+				X_AD_Package_Imp_Backup backup = new X_AD_Package_Imp_Backup(ctx.ctx, 0, getTrxName(ctx));
+				backup.setAD_Org_ID(Env.getAD_Org_ID(ctx.ctx));
+				backup.setAD_Package_Imp_ID(getPackageImpId(ctx.ctx));
+				backup.setAD_Package_Imp_Detail_ID(AD_Package_Imp_Detail_ID);
+				backup.setAD_Table_ID(tableID);
 
-				if (from.is_ValueChanged(i)) {
-					MColumn mColumn = mTable.getColumn(poInfo.getColumnName(i));
-					int columnID = mColumn.getAD_Column_ID();
-	
-					int referenceID=0;
-	
-					pstmtReferenceId.setInt(1,columnID);
-					rs = pstmtReferenceId.executeQuery();
-	
-					if (rs.next())
-						referenceID = rs.getInt(1);
-	
-		    		X_AD_Package_Imp_Backup backup = new X_AD_Package_Imp_Backup(ctx.ctx, 0, getTrxName(ctx));
-		    		backup.setAD_Org_ID(Env.getAD_Org_ID(ctx.ctx));
-		    		backup.setAD_Package_Imp_ID(getPackageImpId(ctx.ctx));
-		    		backup.setAD_Package_Imp_Detail_ID(AD_Package_Imp_Detail_ID);
-		    		backup.setAD_Table_ID(tableID);
-	
-		    		backup.setAD_Column_ID(columnID);
-		    		backup.setAD_Reference_ID(referenceID);
-		    		Object value = from.get_ValueOld(i);
-					backup.setColValue(value != null ? value.toString() : null);
-	
-					backup.saveEx();
-				}
-		    }
+				backup.setAD_Column_ID(columnID);
+				backup.setAD_Reference_ID(referenceID);
+				Object value = from.get_ValueOld(i);
+				backup.setColValue(value != null ? value.toString() : null);
+
+				backup.saveEx();
+			}
 		}
-	    catch(Exception e)
-		{
-			throw new DatabaseAccessException(e);
-		}
-	    finally
-	    {
-	    	DB.close(rs, pstmtReferenceId);
-	    }
     }
 
 	/**
@@ -283,18 +264,9 @@ public abstract class AbstractElementHandler implements ElementHandler {
      */
     public int copyFile (InputStream source,OutputStream target) {
 
-    	 int byteCount = 0;
     	 int success = 0;
-	        try {
-	           while (true) {
-	              int data = source.read();
-	              if (data < 0)
-	                 break;
-	              target.write(data);
-	              byteCount++;
-	           }
-	           source.close();
-	           target.close();
+	        try (source; target) {
+	           long byteCount = source.transferTo(target);
 	           if (log.isLoggable(Level.FINER)) log.finer("Successfully copied " + byteCount + " bytes.");
 	        }
 	        catch (Exception e) {

@@ -17,8 +17,6 @@
 
 package org.adempiere.pipo2;
 
-import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -161,8 +159,9 @@ public class PackIn {
 		this.handler = handler;
 		try {
 			log.info("starting");
-			// clear cache of previous runs
-			IDFinder.clearIDCache();
+			// initialize per-import caches
+			IDFinder.initIDCache();
+			POFinder.initUUIDCache();
 			importDetails = new ArrayList<X_AD_Package_Imp_Detail>();
 
 			PIPOContext context = new PIPOContext();
@@ -178,7 +177,8 @@ public class PackIn {
 			log.info(msg);
 			parser.parse(input, handler);
 			for (PO importDetail : importDetails) {
-				importDetail.saveEx();
+				if (importDetail.is_new() || importDetail.is_Changed())
+					importDetail.saveEx();
 			}
 			msg = "End Parser";
 			log.info(msg);
@@ -192,6 +192,9 @@ public class PackIn {
 			getNotifier().addException(e);
 			handler.markImportFailed();
 			throw new RuntimeException(e.getLocalizedMessage(), e);
+		} finally {
+			IDFinder.clearIDCache();
+			POFinder.clearUUIDCache();
 		}
 	}
 
@@ -206,7 +209,8 @@ public class PackIn {
 		this.handler = handler;
 		try {
 			log.info("starting data pack import, format=" + format);
-			IDFinder.clearIDCache();
+			IDFinder.initIDCache();
+			POFinder.initUUIDCache();
 			importDetails = new ArrayList<X_AD_Package_Imp_Detail>();
 
 			PIPOContext context = new PIPOContext();
@@ -221,7 +225,8 @@ public class PackIn {
 			reader.read(input);
 
 			for (PO importDetail : importDetails) {
-				importDetail.saveEx();
+				if (importDetail.is_new() || importDetail.is_Changed())
+					importDetail.saveEx();
 			}
 			String msg = "Processed=" + handler.getElementsProcessed()
 					+ " Un-Resolved=" + handler.getUnresolvedCount();
@@ -234,6 +239,9 @@ public class PackIn {
 			getNotifier().addException(e);
 			handler.markImportFailed();
 			throw new RuntimeException(e.getLocalizedMessage(), e);
+		} finally {
+			IDFinder.clearIDCache();
+			POFinder.clearUUIDCache();
 		}
 	}
 
@@ -254,36 +262,10 @@ public class PackIn {
 	}
 
 	public byte[] readBlob(String fileName) throws IOException {
-		byte[] data = null;
 		File file = new File(m_packageDirectory+File.separator+"blobs"+File.separator, fileName);
-		FileInputStream fis = null;
-		BufferedInputStream bis = null;
-		try {
-			fis = new FileInputStream(file);
-			bis = new BufferedInputStream(fis);
-			ByteArrayOutputStream baos = new ByteArrayOutputStream();
-			while (true) {
-				int b = bis.read();
-				if (b == -1)
-					break;
-				else
-					baos.write(b);
-			}
-			data = baos.toByteArray();
-		} finally {
-			if (fis != null) {
-				try {
-					fis.close();
-				} catch (IOException e) {}
-			}
-			if (bis != null) {
-				try {
-					bis.close();
-				} catch (Exception e) {}
-				bis = null;
-			}
+		try (FileInputStream fis = new FileInputStream(file)) {
+			return fis.readAllBytes();
 		}
-		return data;
 	}
 
 	public File[] readFilesFromBlob(String fileName) throws IOException {
@@ -302,9 +284,8 @@ public class PackIn {
 				FileOutputStream fout = new FileOutputStream(file);
 				InputStream in = zf.getInputStream(ze);
 				) {
-				for (int c = in.read(); c != -1; c = in.read()) {
-					fout.write(c);
-				}}
+					in.transferTo(fout);
+				}
 				files.add(file);
 			}
 			retValue = new File[files.size()];	

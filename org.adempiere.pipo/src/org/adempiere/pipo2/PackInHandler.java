@@ -24,7 +24,9 @@ import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.Stack;
 import java.util.logging.Level;
 
@@ -81,7 +83,7 @@ public class PackInHandler extends DefaultHandler {
 
 	private IHandlerRegistry handlerRegistry = null;
 	private List<DeferEntry> defer = new ArrayList<DeferEntry>();
-	private List<Integer> deferFK = new ArrayList<Integer>();
+	private Set<Integer> deferFK = new LinkedHashSet<Integer>();
 	private Stack<Element> stack = new Stack<Element>();
 	private PackIn packIn;
 	private int elementProcessed = 0;
@@ -247,8 +249,7 @@ public class PackInHandler extends DefaultHandler {
 		}
 		if (element.deferFKColumnID > 0)
 		{
-			if (! deferFK.contains(element.deferFKColumnID))
-				deferFK.add(element.deferFKColumnID);
+			deferFK.add(element.deferFKColumnID);
 		}
 		if (element.requireRoleAccessUpdate) {
 			isUpdateRoleAccess = true;
@@ -489,14 +490,27 @@ public class PackInHandler extends DefaultHandler {
     	if (deferFK.isEmpty())
     		return;
 
+    	String trxName = m_ctx.trx.getTrxName();
+    	DatabaseMetaData md;
+    	String catalog;
+    	String schema;
+    	try {
+    		Connection conn = m_ctx.trx.getConnection();
+    		md = conn.getMetaData();
+    		catalog = DB.getDatabase().getCatalog();
+    		schema = DB.getDatabase().getSchema();
+    	} catch (Exception e) {
+    		throw new AdempiereException(e);
+    	}
+
     	for (int columnID : deferFK) {
-    		MColumn column = new MColumn(m_ctx.ctx, columnID, m_ctx.trx.getTrxName());
+    		MColumn column = MColumn.get(m_ctx.ctx, columnID, trxName);
+    		if (column == null || column.get_ID() == 0) {
+    			log.warning("Column " + columnID + " not found");
+    			continue;
+    		}
     		try {
-    			Connection conn = m_ctx.trx.getConnection();
-    			DatabaseMetaData md = conn.getMetaData();
-    			String catalog = DB.getDatabase().getCatalog();
-    			String schema = DB.getDatabase().getSchema();
-    			MTable table = MTable.get(m_ctx.ctx, column.getAD_Table_ID(), m_ctx.trx.getTrxName());
+    			MTable table = MTable.get(m_ctx.ctx, column.getAD_Table_ID(), trxName);
     			if (table.get_ID() != column.getAD_Table_ID()) {
     				// table not found
     				log.warning("Table " + column.getAD_Table_ID() + " not found");
@@ -512,13 +526,13 @@ public class PackInHandler extends DefaultHandler {
         			if (fkConstraintSql.toLowerCase().contains(" ad_sequence(ad_sequence_id)"))
         				fkConstraintSql = fkConstraintSql + "; COMMIT";
         			if (fkConstraintSql.indexOf(DB.SQLSTATEMENT_SEPARATOR) == -1) {
-        				DB.executeUpdate(fkConstraintSql, false, m_ctx.trx.getTrxName());
+        				DB.executeUpdate(fkConstraintSql, false, trxName);
         			} else {
         				String statements[] = fkConstraintSql.split(DB.SQLSTATEMENT_SEPARATOR);
         				for (int i = 0; i < statements.length; i++) {
         					if (Util.isEmpty(statements[i], true))
         						continue;
-        					DB.executeUpdateEx(statements[i], m_ctx.trx.getTrxName());
+        					DB.executeUpdateEx(statements[i], trxName);
         				}
         			}
         		}

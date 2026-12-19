@@ -1,5 +1,7 @@
 package org.adempiere.pipo2;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Properties;
 
 import javax.xml.transform.sax.TransformerHandler;
@@ -12,4 +14,5 @@ public class PIPOContext {
 	public PackIn packIn;
 	public PackOut packOut;
 	public TransformerHandler logDocument;
+	public Map<String, Boolean> validTenantCache = new HashMap<String, Boolean>();
 }
