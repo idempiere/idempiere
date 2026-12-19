@@ -82,7 +82,7 @@ public class WorkflowNodeNextConditionElementHandler extends
 							impDetail,
 							1,
 							String.valueOf(mWFNodeNextCondition.get_ID()),
-							mWFNodeNextCondition.get_ID(),
+							mWFNodeNextCondition.get_ID(), mWFNodeNextCondition.get_UUID(),
 							action);
 				} else {
 					log.info("m_WFNodeNextCondition save failure");
@@ -91,7 +91,7 @@ public class WorkflowNodeNextConditionElementHandler extends
 							impDetail,
 							0,
 							String.valueOf(mWFNodeNextCondition.get_ID()),
-							mWFNodeNextCondition.get_ID(),
+							mWFNodeNextCondition.get_ID(), mWFNodeNextCondition.get_UUID(),
 							action);
 					throw new POSaveFailedException("Failed to save WorkflowNodeNextCondition");
 				}

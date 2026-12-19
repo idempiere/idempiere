@@ -73,11 +73,11 @@ public class TaskElementHandler extends AbstractElementHandler {
 					action = MPackageImpDetail.ACTION_INSERT;
 				}
 				if (mTask.save(getTrxName(ctx)) == true) {
-					logImportDetail(ctx, impDetail, 1, mTask.getName(), mTask.get_ID(),
+					logImportDetail(ctx, impDetail, 1, mTask.getName(), mTask.get_ID(), mTask.get_UUID(),
 							action);
 					element.recordId = mTask.get_ID();
 				} else {
-					logImportDetail(ctx, impDetail, 0, mTask.getName(), mTask.get_ID(),
+					logImportDetail(ctx, impDetail, 0, mTask.getName(), mTask.get_ID(), mTask.get_UUID(),
 							action);
 					throw new POSaveFailedException("Failed to save Task " + mTask.getName());
 				}

@@ -90,12 +90,12 @@ public class RoleElementHandler extends AbstractElementHandler {
 			}
 			if (mRole.save(getTrxName(ctx)) == true) {
 				element.recordId = mRole.getAD_Role_ID();
-				logImportDetail(ctx, impDetail, 1, mRole.getName(), mRole.get_ID(),
+				logImportDetail(ctx, impDetail, 1, mRole.getName(), mRole.get_ID(), mRole.get_UUID(),
 						action);
 				element.requireRoleAccessUpdate = true;
 			} else {
 	
-				logImportDetail(ctx, impDetail, 0, mRole.getName(), mRole.get_ID(),
+				logImportDetail(ctx, impDetail, 0, mRole.getName(), mRole.get_ID(), mRole.get_UUID(),
 						action);
 				throw new POSaveFailedException("Failed to save Role " + mRole.getName());
 			}

@@ -17,8 +17,6 @@
 package org.adempiere.pipo2.handler;
 
 import java.sql.Connection;
-import java.sql.DatabaseMetaData;
-import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Types;
 import java.util.List;
@@ -32,6 +30,7 @@ import org.adempiere.pipo2.AbstractElementHandler;
 import org.adempiere.pipo2.Element;
 import org.adempiere.pipo2.ElementHandler;
 import org.adempiere.pipo2.PIPOContext;
+import org.adempiere.pipo2.PackInMetaDataCache;
 import org.adempiere.pipo2.PackOut;
 import org.adempiere.pipo2.PoExporter;
 import org.adempiere.pipo2.PoFiller;
@@ -98,7 +97,11 @@ public class ColumnElementHandler extends AbstractElementHandler {
 				boolean syncDatabase = "Y".equalsIgnoreCase(getStringValue(element, "IsSyncDatabase"));
 				if (syncDatabase) {
 					deferFK(element, mColumn);
-					syncColumn(ctx, mColumn, "Sync", false);
+					if (ctx.deferredCreateTables.contains(mColumn.getAD_Table_ID())) {
+						ctx.pendingSyncTables.add(mColumn.getAD_Table_ID());
+					} else {
+						syncColumn(ctx, mColumn, "Sync", false);
+					}
 				}
 				element.recordId = mColumn.getAD_Column_ID();
 				return;
@@ -124,7 +127,7 @@ public class ColumnElementHandler extends AbstractElementHandler {
 				X_AD_Package_Imp_Detail eleDetail = createImportDetail(ctx, "Element", X_AD_Element.Table_Name,
 						X_AD_Element.Table_ID);
 				logImportDetail(ctx, eleDetail, 1, mColumn.getColumnName(), adElement
-						.getAD_Element_ID(), MPackageImpDetail.ACTION_INSERT);
+						.getAD_Element_ID(), adElement.get_UUID(), MPackageImpDetail.ACTION_INSERT);
 				mColumn.setAD_Element_ID(adElement.getAD_Element_ID());
 			}
 
@@ -172,17 +175,21 @@ public class ColumnElementHandler extends AbstractElementHandler {
 
 			if (mColumn.save(getTrxName(ctx)) == true) {
 				logImportDetail(ctx, impDetail, 1, mColumn.getName(), mColumn
-						.get_ID(), action);
+						.get_ID(), mColumn.get_UUID(), action);
 				element.recordId = mColumn.getAD_Column_ID();
 			} else {
 				logImportDetail(ctx, impDetail, 0, mColumn.getName(), mColumn
-						.get_ID(), action);
+						.get_ID(), mColumn.get_UUID(), action);
 				throw new POSaveFailedException("Failed to save column " + mColumn.getName());
 			}
 
 			if (mColumn.isActive() && (recreateColumn || syncDatabase)) {
 				deferFK(element, mColumn);
-				syncColumn(ctx, mColumn, action, recreateColumn);
+				if (ctx.deferredCreateTables.contains(mColumn.getAD_Table_ID())) {
+					ctx.pendingSyncTables.add(mColumn.getAD_Table_ID());
+				} else {
+					syncColumn(ctx, mColumn, action, recreateColumn);
+				}
 			}
 		} else {
 			element.skip = true;
@@ -203,18 +210,18 @@ public class ColumnElementHandler extends AbstractElementHandler {
 	private void syncColumn(PIPOContext ctx, MColumn mColumn, String action,
 			boolean recreateColumn) throws SAXException {
 		int success = 0;
-		MTable table = new MTable(ctx.ctx, mColumn.getAD_Table_ID(), getTrxName(ctx));
-		if (!table.isView() && !mColumn.isVirtualColumn()) {
+		MTable table = MTable.getCopy(ctx.ctx, mColumn.getAD_Table_ID(), getTrxName(ctx));
+		if (table != null && !table.isView() && !mColumn.isVirtualColumn()) {
 			success = createColumn(ctx, table, mColumn, recreateColumn);
 
 			if (success != 0) {
 				X_AD_Package_Imp_Detail  dbDetail = createImportDetail(ctx, "dbColumn", X_AD_Column.Table_Name, X_AD_Column.Table_ID);
 				if (success == 1) {
 					logImportDetail(ctx, dbDetail, 1, mColumn.getColumnName(),
-							mColumn.get_ID(), action);
+							mColumn.get_ID(), mColumn.get_UUID(), action);
 				} else {
 					logImportDetail(ctx, dbDetail, 0, mColumn.getColumnName(),
-							mColumn.get_ID(), action);
+							mColumn.get_ID(), mColumn.get_UUID(), action);
 					throw new DatabaseAccessException("Failed to create column or related constraint for " + mColumn.getColumnName());
 				}
 			}
@@ -235,43 +242,28 @@ public class ColumnElementHandler extends AbstractElementHandler {
 	private int createColumn(PIPOContext ctx, MTable table, MColumn column, boolean doAlter) {
 
 		String sql = null;
-		ResultSet rst = null;
-		ResultSet rsc = null;
 		Connection conn = null;
 		Trx trx = Trx.get(getTrxName(ctx), true);
 
 		try {
-			// Find Column in Database
+			// Find Column in Database (using per-import metadata cache)
 			conn = trx.getConnection();
-			DatabaseMetaData md = conn.getMetaData();
-			String catalog = DB.getDatabase().getCatalog();
-			String schema = DB.getDatabase().getSchema();
 			String tableName = table.getTableName();
 			String columnName = column.getColumnName();
-			if (md.storesUpperCaseIdentifiers()) {
-				tableName = tableName.toUpperCase();
-				columnName = columnName.toUpperCase();
-			} else if (md.storesLowerCaseIdentifiers()) {
-				tableName = tableName.toLowerCase();
-				columnName = columnName.toLowerCase();
-			}
+			PackInMetaDataCache metaCache = ctx.metaDataCache;
 
-			rst = md.getTables(catalog, schema, tableName,
-					new String[] { "TABLE" });
-			if (!rst.next()) {
+			if (!metaCache.tableExists(conn, tableName)) {
 				// table doesn't exist
 				sql = table.getSQLCreate();
 			} else {
-				//
-				rsc = md.getColumns(catalog, schema, tableName, columnName);
-				if (rsc.next()) {
+				PackInMetaDataCache.ColumnMeta colMeta = metaCache.getColumn(conn, tableName, columnName);
+				if (colMeta != null) {
 					if (doAlter) {
 						// update existing column
-						boolean notNull = DatabaseMetaData.columnNoNulls == rsc.getInt("NULLABLE");
-						sql = column.getSQLModify(table, column.isMandatory() != notNull);
+						sql = column.getSQLModify(table, column.isMandatory() != colMeta.notNull);
 						if (DB.isOracle()) {
 							// IDEMPIERE-3842 problem with oracle alter CLOB or BLOB
-							int actualType = rsc.getInt("DATA_TYPE");
+							int actualType = colMeta.dataType;
 							if (actualType == Types.CLOB) {
 								if (sql.contains(" MODIFY " + column.getColumnName() + " CLOB")) {
 									// trying to make CLOB a column that is already a CLOB
@@ -317,6 +309,7 @@ public class ColumnElementHandler extends AbstractElementHandler {
 						}
 					}
 				}
+				metaCache.invalidateTable(tableName);
 				if (MSysConfig.getBooleanValue(MSysConfig.TWOPACK_COMMIT_DDL, false)) {
 					trx.commit(true);
 				}
@@ -327,13 +320,6 @@ public class ColumnElementHandler extends AbstractElementHandler {
 			log.log(Level.SEVERE, e.getLocalizedMessage(), e);
 			trx.rollback();
 			return -1;
-		}
-		finally
-		{
-			DB.close(rsc);
-			rsc = null;
-			DB.close(rst);
-			rst = null;
 		}
 
 		return 1;

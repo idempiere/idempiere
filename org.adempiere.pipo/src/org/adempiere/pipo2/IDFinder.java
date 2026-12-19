@@ -22,7 +22,9 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.logging.Level;
@@ -47,7 +49,30 @@ public class IDFinder {
 
 	private static final CLogger log = CLogger.getCLogger(IDFinder.class);
 
-	private static Map<String, Object>idCache = new ConcurrentHashMap<String, Object>(); 
+	private static final Map<String, Object> globalIdCache = new ConcurrentHashMap<String, Object>();
+	private static final ThreadLocal<Map<String, Object>> localIdCache = new ThreadLocal<Map<String, Object>>();
+	private static final ThreadLocal<Map<String, Integer>> localClientIdCache = new ThreadLocal<Map<String, Integer>>();
+
+	private static Map<String, Object> getCache() {
+		Map<String, Object> cache = localIdCache.get();
+		return cache != null ? cache : globalIdCache;
+	}
+
+	/**
+	 * Return cached {@code AD_Client_ID} for a record previously resolved by {@link #findIdByColumn},
+	 * or {@code null} if not in the current import's cache.
+	 * @param tableName table name
+	 * @param id record ID or UUID
+	 * @return AD_Client_ID or null
+	 */
+	public static Integer getCachedClientId(String tableName, Object id) {
+		if (tableName == null || id == null)
+			return null;
+		Map<String, Integer> cache = localClientIdCache.get();
+		if (cache == null)
+			return null;
+		return cache.get(tableName.toUpperCase(Locale.ROOT) + "|" + id);
+	}
 
 	/**
 	 * Get ID from column value for a table.
@@ -73,8 +98,8 @@ public class IDFinder {
 			.append(" AND AD_Client_ID=").append(AD_Client_ID);
 
 		//check cache
-		if (idCache.containsKey(key.toString()))
-			return idCache.get(key.toString());
+		if (getCache().containsKey(key.toString()))
+			return getCache().get(key.toString());
 
 		Object id = null;
 
@@ -87,7 +112,7 @@ public class IDFinder {
 
 		StringBuilder sqlB = new StringBuilder ("SELECT ")
 		 	.append(keycol)
-		 	.append(" FROM ")
+		 	.append(", AD_Client_ID FROM ")
 		 	.append(tableName)
 		 	.append(" WHERE ")
 		 	.append(" AD_Client_ID IN (0, ?) AND ");
@@ -170,6 +195,10 @@ public class IDFinder {
 					id = rs.getString(1);
 				else
 					id = rs.getInt(1);
+				Map<String, Integer> clientCache = localClientIdCache.get();
+				if (clientCache != null && id != null) {
+					clientCache.put(tableName.toUpperCase(Locale.ROOT) + "|" + id, Integer.valueOf(rs.getInt(2)));
+				}
 			}
 		}
 		catch (Exception e) {
@@ -180,7 +209,7 @@ public class IDFinder {
 
 		//update cache
 		if (id != null)
-			idCache.put(key.toString(), id);
+			getCache().put(key.toString(), id);
 
 		return id;
 	}
@@ -210,8 +239,8 @@ public class IDFinder {
 			.append(nameMaster);
 
 		//check cache
-		if (idCache.containsKey(key.toString()))
-			return idCache.get(key.toString());
+		if (getCache().containsKey(key.toString()))
+			return getCache().get(key.toString());
 
 		Object id = null;
 		MTable tableMaster = MTable.get(Env.getCtx(), tableNameMaster, trxName);
@@ -265,7 +294,7 @@ public class IDFinder {
 
 		//update cache
 		if (id != null)
-			idCache.put(key.toString(), id);
+			getCache().put(key.toString(), id);
 
 		return id;
 	}
@@ -300,8 +329,8 @@ public class IDFinder {
 		//check cache
 		String key = tableName + "." + columnName + "=" + name + tableNameMaster + "=" + masterID;
 
-		if (idCache.containsKey(key))
-			return idCache.get(key);
+		if (getCache().containsKey(key))
+			return getCache().get(key);
 
 		Object id = null;
 
@@ -333,7 +362,7 @@ public class IDFinder {
 		sqlB.append(keycolMaster+" = ? AND AD_Client_ID IN (0, ?) ")
 			.append("ORDER BY AD_Client_ID Desc ");
 
-		if (log.isLoggable(Level.INFO)) log.info(sqlB.toString());
+		if (log.isLoggable(Level.FINE)) log.fine(sqlB.toString());
 
 		PreparedStatement pstmt = null;
 		ResultSet rs = null;
@@ -364,7 +393,7 @@ public class IDFinder {
 
 		//update cache
 		if (id != null)
-			idCache.put(key, id);
+			getCache().put(key, id);
 
 		return id;
 	}
@@ -392,8 +421,8 @@ public class IDFinder {
 			.append(masterID);
 
 		//check cache
-		if (idCache.containsKey(key.toString()))
-			return idCache.get(key.toString());
+		if (getCache().containsKey(key.toString()))
+			return getCache().get(key.toString());
 
 		Object id = null;
 		MTable table = MTable.get(Env.getCtx(), tableName, trxName);
@@ -439,7 +468,7 @@ public class IDFinder {
 
 		//update cache
 		if (id != null)
-			idCache.put(key.toString(), id);
+			getCache().put(key.toString(), id);
 
 		return id;
 	}
@@ -462,8 +491,8 @@ public class IDFinder {
 			key.append(" AND AD_Client_ID=").append(AD_Client_ID);
 
 		//check cache
-		if (idCache.containsKey(key.toString()))
-			return idCache.get(key.toString());
+		if (getCache().containsKey(key.toString()))
+			return getCache().get(key.toString());
 
 		Object id = null;
 		MTable table = MTable.get(Env.getCtx(), tableName, trxName);
@@ -499,12 +528,22 @@ public class IDFinder {
 
 		//update cache
 		if (id != null)
-			idCache.put(key.toString(), id);
+			getCache().put(key.toString(), id);
 
 		return id;
 	}
 	
+	public static void initIDCache() {
+		localIdCache.set(new HashMap<String, Object>());
+		localClientIdCache.set(new HashMap<String, Integer>());
+	}
+
 	public static void clearIDCache() {
-		idCache.clear();
+		if (localIdCache.get() != null) {
+			localIdCache.remove();
+			localClientIdCache.remove();
+		} else {
+			globalIdCache.clear();
+		}
 	}
 }

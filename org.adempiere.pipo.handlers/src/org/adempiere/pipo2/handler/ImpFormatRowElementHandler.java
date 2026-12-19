@@ -73,10 +73,10 @@ public class ImpFormatRowElementHandler extends AbstractElementHandler {
 				action = MPackageImpDetail.ACTION_INSERT;
 			}
 			if (mImpFormatRow.save(getTrxName(ctx)) == true){
-				logImportDetail (ctx, impDetail, 1, mImpFormatRow.getName(), mImpFormatRow.get_ID(),action);
+				logImportDetail (ctx, impDetail, 1, mImpFormatRow.getName(), mImpFormatRow.get_ID(), mImpFormatRow.get_UUID(),action);
 			}
 			else{
-				logImportDetail (ctx, impDetail, 0, mImpFormatRow.getName(), mImpFormatRow.get_ID(),action);
+				logImportDetail (ctx, impDetail, 0, mImpFormatRow.getName(), mImpFormatRow.get_ID(), mImpFormatRow.get_UUID(),action);
 				throw new POSaveFailedException("Failed to save Import Format Row " + mImpFormatRow.getName());
 			}
 		}

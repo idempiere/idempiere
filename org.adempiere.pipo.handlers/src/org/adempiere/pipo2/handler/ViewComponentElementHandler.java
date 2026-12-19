@@ -71,10 +71,10 @@ public class ViewComponentElementHandler extends AbstractElementHandler {
 					action = MPackageImpDetail.ACTION_INSERT;
 				}
 				if (mViewComponent.save(getTrxName(ctx)) == true) {
-					logImportDetail(ctx, impDetail, 1, mViewComponent.getName(), mViewComponent.get_ID(), action);
+					logImportDetail(ctx, impDetail, 1, mViewComponent.getName(), mViewComponent.get_ID(), mViewComponent.get_UUID(), action);
 					element.recordId = mViewComponent.getAD_ViewComponent_ID();
 				} else {
-					logImportDetail(ctx, impDetail, 0, mViewComponent.getName(), mViewComponent.get_ID(), action);
+					logImportDetail(ctx, impDetail, 0, mViewComponent.getName(), mViewComponent.get_ID(), mViewComponent.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save AD_ViewComponent " + mViewComponent.getName());
 				}
 			}

@@ -85,11 +85,11 @@ public class FieldElementHandler extends AbstractElementHandler {
 
 				if (mField.save(getTrxName(ctx)) == true) {
 					logImportDetail(ctx, impDetail, 1, mField.getName(), mField
-							.get_ID(), action);
+							.get_ID(), mField.get_UUID(), action);
 					element.recordId = mField.getAD_Field_ID();
 				} else {
 					logImportDetail(ctx, impDetail, 0, mField.getName(), mField
-							.get_ID(), action);
+							.get_ID(), mField.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save field definition " + mField.getName());
 				}
 			}

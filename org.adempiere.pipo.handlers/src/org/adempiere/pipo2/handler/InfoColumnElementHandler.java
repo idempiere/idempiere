@@ -85,10 +85,10 @@ public class InfoColumnElementHandler extends AbstractElementHandler {
 					action = MPackageImpDetail.ACTION_INSERT;
 				}
 				if (mInfoColumn.save(getTrxName(ctx)) == true) {
-					logImportDetail(ctx, impDetail, 1, mInfoColumn.getColumnName(), mInfoColumn.get_ID(), action);
+					logImportDetail(ctx, impDetail, 1, mInfoColumn.getColumnName(), mInfoColumn.get_ID(), mInfoColumn.get_UUID(), action);
 					element.recordId = mInfoColumn.get_ID();
 				} else {
-					logImportDetail(ctx, impDetail, 0, mInfoColumn.getColumnName(), mInfoColumn.get_ID(), action);
+					logImportDetail(ctx, impDetail, 0, mInfoColumn.getColumnName(), mInfoColumn.get_ID(), mInfoColumn.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save InfoColumn " + mInfoColumn.getColumnName());
 				}
 			}

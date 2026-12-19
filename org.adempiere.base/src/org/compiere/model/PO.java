@@ -3362,17 +3362,75 @@ public abstract class PO
 		return Env.isLogMigrationScript(p_info.getTableName());
 	}
 
+	private static final ThreadLocal<BatchInsert<MChangeLog>> s_deferredChangeLogBatch = new ThreadLocal<>();
+	private static final ThreadLocal<String> s_deferredChangeLogTrxName = new ThreadLocal<>();
+	private static final int DEFERRED_CHANGELOG_FLUSH_THRESHOLD = 1000;
+
+	/**
+	 * Begin deferring {@link MChangeLog} inserts on the current thread for the given transaction
+	 * into a shared {@link BatchInsert}, avoiding per-PO savepoint and batch round-trips.
+	 * Must be paired with {@link #endDeferredChangeLogBatch(boolean)} in a {@code finally} block.
+	 * @param trxName transaction name (non-empty)
+	 */
+	public static void beginDeferredChangeLogBatch(String trxName) {
+		if (!Util.isEmpty(trxName, true)) {
+			s_deferredChangeLogBatch.set(new BatchInsert<>(MChangeLog.class));
+			s_deferredChangeLogTrxName.set(trxName);
+		}
+	}
+
+	/**
+	 * Flush any pending deferred {@link MChangeLog} records on the current thread.
+	 */
+	public static void flushDeferredChangeLogBatch() {
+		BatchInsert<MChangeLog> batch = s_deferredChangeLogBatch.get();
+		String trxName = s_deferredChangeLogTrxName.get();
+		if (batch != null && !batch.isEmpty()) {
+			batch.executeBatch(trxName);
+			s_deferredChangeLogBatch.set(new BatchInsert<>(MChangeLog.class));
+		}
+	}
+
+	/**
+	 * End deferred {@link MChangeLog} batching on the current thread.
+	 * @param flush true to flush pending change logs before clearing
+	 */
+	public static void endDeferredChangeLogBatch(boolean flush) {
+		try {
+			if (flush) {
+				flushDeferredChangeLogBatch();
+			}
+		} finally {
+			s_deferredChangeLogBatch.remove();
+			s_deferredChangeLogTrxName.remove();
+		}
+	}
+
+	private static BatchInsert<MChangeLog> getDeferredChangeLogBatch(String trxName) {
+		if (trxName == null)
+			return null;
+		String expectedTrx = s_deferredChangeLogTrxName.get();
+		if (trxName.equals(expectedTrx))
+			return s_deferredChangeLogBatch.get();
+		return null;
+	}
+
 	/**
 	 * Perform DB update
 	 * @param withValues true to create statement with column values, false to use parameter binding (i.e with ?)
 	 * @return true if success
 	 */
 	private boolean doUpdate(boolean withValues) {
-		BatchInsert<MChangeLog> changeLogBatch = new BatchInsert<>(MChangeLog.class);
+		BatchInsert<MChangeLog> deferredBatch = getDeferredChangeLogBatch(m_trxName);
+		BatchInsert<MChangeLog> changeLogBatch = deferredBatch != null ? deferredBatch : new BatchInsert<>(MChangeLog.class);
 		StringBuilder whereClauseHolder = new StringBuilder();
 		SQLFragment sqlFragment = buildUpdateSQL(withValues, whereClauseHolder, changeLogBatch);
 		if (sqlFragment != null && !Util.isEmpty(sqlFragment.sqlClause())) {
-			if (!changeLogBatch.isEmpty()) {
+			if (deferredBatch != null) {
+				if (deferredBatch.getCount() >= DEFERRED_CHANGELOG_FLUSH_THRESHOLD) {
+					flushDeferredChangeLogBatch();
+				}
+			} else if (!changeLogBatch.isEmpty()) {
 				changeLogBatch.executeBatch(m_trxName);
 			}
 			var sql = sqlFragment.sqlClause();
@@ -3997,11 +4055,16 @@ public abstract class PO
 		//params for insert statement
 		List<Object> params = new ArrayList<Object>();
 				
-		BatchInsert<MChangeLog> changeLogBatch = new BatchInsert<>(MChangeLog.class);
+		BatchInsert<MChangeLog> deferredBatch = getDeferredChangeLogBatch(m_trxName);
+		BatchInsert<MChangeLog> changeLogBatch = deferredBatch != null ? deferredBatch : new BatchInsert<>(MChangeLog.class);
 		//	SQL
 		StringBuilder sqlInsert = new StringBuilder();
 		AD_ChangeLog_ID = buildInsertSQL(sqlInsert, withValues, params, session, AD_ChangeLog_ID, false, null, changeLogBatch);
-		if (!changeLogBatch.isEmpty()) {
+		if (deferredBatch != null) {
+			if (deferredBatch.getCount() >= DEFERRED_CHANGELOG_FLUSH_THRESHOLD) {
+				flushDeferredChangeLogBatch();
+			}
+		} else if (!changeLogBatch.isEmpty()) {
 			changeLogBatch.executeBatch(m_trxName);
 		}
 		//
@@ -4098,7 +4161,8 @@ public abstract class PO
 							|| (   !p_info.hasKeyColumn() 
 								&& p_info.getColumn(ki).ColumnName.equals(PO.getUUIDColumnName(p_info.getTableName())))))))
 			{
-				BatchInsert<MChangeLog> changeLogBatch = new BatchInsert<>(MChangeLog.class);
+				BatchInsert<MChangeLog> deferredBatch = getDeferredChangeLogBatch(m_trxName);
+				BatchInsert<MChangeLog> changeLogBatch = deferredBatch != null ? deferredBatch : new BatchInsert<>(MChangeLog.class);
 				int id = (m_IDs.length == 1 ? get_ID() : 0);
 				// change log on new
 				MChangeLog cLog = session.changeLog (
@@ -4108,7 +4172,13 @@ public abstract class PO
 				if (cLog != null)
 				{
 					changeLogBatch.add(cLog);
-					changeLogBatch.executeBatch(m_trxName);
+					if (deferredBatch != null) {
+						if (deferredBatch.getCount() >= DEFERRED_CHANGELOG_FLUSH_THRESHOLD) {
+							flushDeferredChangeLogBatch();
+						}
+					} else {
+						changeLogBatch.executeBatch(m_trxName);
+					}
 				}
 			}			
 		}
@@ -5191,7 +5261,8 @@ public abstract class PO
 		if (m_IDs.length > 1
 			|| m_IDs[0].equals(I_ZERO)
 			|| !(m_IDs[0] instanceof Integer || m_IDs[0] instanceof String)
-			|| !p_info.isTranslated())
+			|| !p_info.isTranslated()
+			|| !MLanguage.hasNonBaseSystemLanguage(m_trxName))
 			return true;
 		//
 		StringBuilder iColumns = new StringBuilder();
@@ -5280,7 +5351,8 @@ public abstract class PO
 		if (m_IDs.length > 1
 			|| m_IDs[0].equals(I_ZERO)
 			|| !(m_IDs[0] instanceof Integer || m_IDs[0] instanceof String)
-			|| !p_info.isTranslated())
+			|| !p_info.isTranslated()
+			|| !MLanguage.hasNonBaseSystemLanguage(m_trxName))
 			return true;
 
 		String tableName = p_info.getTableName();

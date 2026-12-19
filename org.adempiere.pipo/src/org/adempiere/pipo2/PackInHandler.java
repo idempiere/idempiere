@@ -24,7 +24,11 @@ import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.Stack;
 import java.util.logging.Level;
 
@@ -32,6 +36,7 @@ import org.adempiere.base.event.EventManager;
 import org.adempiere.base.event.IEventTopics;
 import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.pipo2.exception.DatabaseAccessException;
+import org.compiere.model.DatabaseKey;
 import org.compiere.model.MColumn;
 import org.compiere.model.MPackageImp;
 import org.compiere.model.MRole;
@@ -81,7 +86,7 @@ public class PackInHandler extends DefaultHandler {
 
 	private IHandlerRegistry handlerRegistry = null;
 	private List<DeferEntry> defer = new ArrayList<DeferEntry>();
-	private List<Integer> deferFK = new ArrayList<Integer>();
+	private Set<Integer> deferFK = new LinkedHashSet<Integer>();
 	private Stack<Element> stack = new Stack<Element>();
 	private PackIn packIn;
 	private int elementProcessed = 0;
@@ -247,16 +252,22 @@ public class PackInHandler extends DefaultHandler {
 		}
 		if (element.deferFKColumnID > 0)
 		{
-			if (! deferFK.contains(element.deferFKColumnID))
-				deferFK.add(element.deferFKColumnID);
+			deferFK.add(element.deferFKColumnID);
 		}
 		if (element.requireRoleAccessUpdate) {
 			isUpdateRoleAccess = true;
 		}
 
-		for (Element childElement : element.childrens)
-		{
-			processElement(childElement);
+		String prefetchedChildTable = prefetchChildPOsIfApplicable(element);
+		try {
+			for (Element childElement : element.childrens)
+			{
+				processElement(childElement);
+			}
+		} finally {
+			if (prefetchedChildTable != null) {
+				POFinder.clearPrefetch(m_ctx, prefetchedChildTable);
+			}
 		}
 
 		if (element.defer) {
@@ -272,6 +283,46 @@ public class PackInHandler extends DefaultHandler {
     			elementProcessed++;
     		}
 		}
+	}
+
+	private String prefetchChildPOsIfApplicable(Element element) {
+		if (element.defer || element.skip || element.childrens.size() < 2)
+			return null;
+		if (!(element.recordId instanceof Integer) || ((Integer) element.recordId).intValue() <= 0)
+			return null;
+		String parentTable = element.getElementValue();
+		String childTable = null;
+		String parentCol = null;
+		if ("AD_Table".equals(parentTable)) {
+			childTable = "AD_Column";
+			parentCol = "AD_Table_ID";
+		} else if ("AD_Tab".equals(parentTable)) {
+			childTable = "AD_Field";
+			parentCol = "AD_Tab_ID";
+		} else if ("AD_Window".equals(parentTable)) {
+			childTable = "AD_Tab";
+			parentCol = "AD_Window_ID";
+		} else if ("AD_Reference".equals(parentTable)) {
+			childTable = "AD_Ref_List";
+			parentCol = "AD_Reference_ID";
+		} else if ("AD_Process".equals(parentTable)) {
+			childTable = "AD_Process_Para";
+			parentCol = "AD_Process_ID";
+		}
+		if (childTable == null)
+			return null;
+		int count = 0;
+		for (Element child : element.childrens) {
+			if (childTable.equals(child.getElementValue())) {
+				count++;
+				if (count >= 2)
+					break;
+			}
+		}
+		if (count < 2)
+			return null;
+		POFinder.prefetchChildren(m_ctx, childTable, parentCol, ((Integer) element.recordId).intValue());
+		return childTable;
 	}
 
 	/**
@@ -489,14 +540,30 @@ public class PackInHandler extends DefaultHandler {
     	if (deferFK.isEmpty())
     		return;
 
+    	String trxName = m_ctx.trx.getTrxName();
+    	DatabaseMetaData md;
+    	String catalog;
+    	String schema;
+    	try {
+    		Connection conn = m_ctx.trx.getConnection();
+    		md = conn.getMetaData();
+    		catalog = DB.getDatabase().getCatalog();
+    		schema = DB.getDatabase().getSchema();
+    	} catch (Exception e) {
+    		throw new AdempiereException(e);
+    	}
+
+    	Map<String, Map<String, Map<String, DatabaseKey>>> importedKeysCache = new HashMap<>();
+    	Map<String, DatabaseKey> primaryKeyCache = new HashMap<>();
+
     	for (int columnID : deferFK) {
-    		MColumn column = new MColumn(m_ctx.ctx, columnID, m_ctx.trx.getTrxName());
+    		MColumn column = MColumn.getCopy(m_ctx.ctx, columnID, trxName);
+    		if (column == null || column.get_ID() == 0) {
+    			log.warning("Column " + columnID + " not found");
+    			continue;
+    		}
     		try {
-    			Connection conn = m_ctx.trx.getConnection();
-    			DatabaseMetaData md = conn.getMetaData();
-    			String catalog = DB.getDatabase().getCatalog();
-    			String schema = DB.getDatabase().getSchema();
-    			MTable table = MTable.get(m_ctx.ctx, column.getAD_Table_ID(), m_ctx.trx.getTrxName());
+    			MTable table = MTable.get(m_ctx.ctx, column.getAD_Table_ID(), trxName);
     			if (table.get_ID() != column.getAD_Table_ID()) {
     				// table not found
     				log.warning("Table " + column.getAD_Table_ID() + " not found");
@@ -507,18 +574,18 @@ public class PackInHandler extends DefaultHandler {
     			}
     			String tableName = table.getTableName();
 
-        		String fkConstraintSql = MColumn.getForeignKeyConstraintSql(md, catalog, schema, tableName, table, column, false);
+        		String fkConstraintSql = MColumn.getForeignKeyConstraintSql(md, catalog, schema, tableName, table, column, false, importedKeysCache, primaryKeyCache);
         		if (! Util.isEmpty(fkConstraintSql)) {
         			if (fkConstraintSql.toLowerCase().contains(" ad_sequence(ad_sequence_id)"))
         				fkConstraintSql = fkConstraintSql + "; COMMIT";
         			if (fkConstraintSql.indexOf(DB.SQLSTATEMENT_SEPARATOR) == -1) {
-        				DB.executeUpdate(fkConstraintSql, false, m_ctx.trx.getTrxName());
+        				DB.executeUpdate(fkConstraintSql, false, trxName);
         			} else {
         				String statements[] = fkConstraintSql.split(DB.SQLSTATEMENT_SEPARATOR);
         				for (int i = 0; i < statements.length; i++) {
         					if (Util.isEmpty(statements[i], true))
         						continue;
-        					DB.executeUpdateEx(statements[i], m_ctx.trx.getTrxName());
+        					DB.executeUpdateEx(statements[i], trxName);
         				}
         			}
         		}

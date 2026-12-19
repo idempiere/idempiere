@@ -6,7 +6,10 @@ import java.io.IOException;
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
 import java.util.zip.ZipInputStream;
 
 import org.adempiere.exceptions.AdempiereException;
@@ -275,35 +278,71 @@ public class PoFiller{
 	}
 
 	private boolean isValidTenant(MTable foreignTable, Object id, boolean isMulti) {
-		/* Allow to read here from another tenant, cross tenant control is implemented later in a safe way */
-		PO subPo = null;
-		try {
-			PO.setCrossTenantSafe();
-			if (id instanceof String) {
-				if (isMulti) {
-					subPo = foreignTable.getPO(Integer.valueOf(id.toString()), po.get_TrxName());
-				} else {
-					subPo = foreignTable.getPOByUU((String)id, po.get_TrxName());
+		String cacheKey = foreignTable.getTableName() + "|" + isMulti + "|" + id;
+		if (ctx != null && ctx.validTenantCache != null) {
+			Boolean cached = ctx.validTenantCache.get(cacheKey);
+			if (cached != null)
+				return cached.booleanValue();
+		}
+
+		Object keyValue = null;
+		String keyCol = null;
+		if (id instanceof String) {
+			if (isMulti) {
+				int intId = Integer.parseInt(id.toString());
+				if (intId == 0 && MTable.isZeroIDTable(foreignTable.getTableName()))
+					return true;
+				if (intId == 0)
+					return false;
+				String[] keys = foreignTable.getKeyColumns();
+				if (keys != null && keys.length == 1 && keys[0].endsWith("_ID")) {
+					keyCol = keys[0];
+					keyValue = Integer.valueOf(intId);
 				}
 			} else {
-				if (((Number)id).intValue() == 0 && MTable.isZeroIDTable(foreignTable.getTableName()))
-					return true;
-				subPo = foreignTable.getPO(((Number)id).intValue(), po.get_TrxName());
+				String uuidCol = PO.getUUIDColumnName(foreignTable.getTableName());
+				if (foreignTable.getColumn(uuidCol) != null) {
+					keyCol = uuidCol;
+					keyValue = id;
+				}
 			}
-		} finally {
-			PO.clearCrossTenantSafe();
-		}
-		if (subPo != null && subPo.getAD_Client_ID() != Env.getAD_Client_ID(ctx.ctx)) {
-			String accessLevel = foreignTable.getAccessLevel();
-			if ((MTable.ACCESSLEVEL_All.equals(accessLevel)
-					|| MTable.ACCESSLEVEL_SystemOnly.equals(accessLevel)
-					|| MTable.ACCESSLEVEL_SystemPlusClient.equals(accessLevel)) && 
-					subPo.getAD_Client_ID() != 0)
+		} else {
+			int intId = ((Number)id).intValue();
+			if (intId == 0 && MTable.isZeroIDTable(foreignTable.getTableName()))
+				return true;
+			if (intId == 0)
 				return false;
+			String[] keys = foreignTable.getKeyColumns();
+			if (keys != null && keys.length == 1 && keys[0].endsWith("_ID")) {
+				keyCol = keys[0];
+				keyValue = Integer.valueOf(intId);
+			}
 		}
-		if (subPo != null && subPo.is_new())
-			return false;
-		return true;
+
+		boolean valid = true;
+		if (keyCol != null && keyValue != null) {
+			Integer recordClientId = IDFinder.getCachedClientId(foreignTable.getTableName(), keyValue);
+			if (recordClientId == null) {
+				int dbClientId = DB.getSQLValue(po.get_TrxName(),
+						"SELECT AD_Client_ID FROM " + foreignTable.getTableName() + " WHERE " + keyCol + "=?",
+						keyValue);
+				if (dbClientId >= 0) {
+					recordClientId = Integer.valueOf(dbClientId);
+				}
+			}
+			if (recordClientId != null && recordClientId.intValue() != Env.getAD_Client_ID(ctx.ctx)) {
+				String accessLevel = foreignTable.getAccessLevel();
+				if ((MTable.ACCESSLEVEL_All.equals(accessLevel)
+						|| MTable.ACCESSLEVEL_SystemOnly.equals(accessLevel)
+						|| MTable.ACCESSLEVEL_SystemPlusClient.equals(accessLevel)) &&
+						recordClientId.intValue() != 0)
+					valid = false;
+			}
+		}
+		if (ctx != null && ctx.validTenantCache != null) {
+			ctx.validTenantCache.put(cacheKey, valid);
+		}
+		return valid;
 	}
 
 	/**
@@ -340,20 +379,18 @@ public class PoFiller{
 			}
 		}
 
-		for(String qName : element.properties.keySet()) {
-			if (excludes != null ){
-				boolean exclude = false;
-				for(String ex : excludes)
-				{
-					if (ex.equalsIgnoreCase(qName))
-					{
-						exclude = true;
-						break;
-					}
-				}
-				if (exclude)
-					continue;
+		Set<String> excludeSet = null;
+		if (excludes != null && !excludes.isEmpty()) {
+			excludeSet = new HashSet<String>(excludes.size());
+			for (String ex : excludes) {
+				if (ex != null)
+					excludeSet.add(ex.toLowerCase(Locale.ROOT));
 			}
+		}
+
+		for(String qName : element.properties.keySet()) {
+			if (excludeSet != null && excludeSet.contains(qName.toLowerCase(Locale.ROOT)))
+				continue;
 			Element e = element.properties.get(qName);
 			if (ReferenceUtils.isLookup(e)) {
 				Object id = setTableReference(qName);

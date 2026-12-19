@@ -71,10 +71,10 @@ public class DynValRuleElementHandler extends AbstractElementHandler {
 				}
 	
 				if (mValRule.save(getTrxName(ctx)) == true){
-					logImportDetail (ctx, impDetail, 1, mValRule.getName(), mValRule.get_ID(),action);
+					logImportDetail (ctx, impDetail, 1, mValRule.getName(), mValRule.get_ID(), mValRule.get_UUID(),action);
 				}
 				else{
-					logImportDetail (ctx, impDetail, 0, mValRule.getName(), mValRule.get_ID(),action);
+					logImportDetail (ctx, impDetail, 0, mValRule.getName(), mValRule.get_ID(), mValRule.get_UUID(),action);
 					throw new POSaveFailedException("Failed to save dynamic validation rule " + mValRule.getName());
 				}
 			}

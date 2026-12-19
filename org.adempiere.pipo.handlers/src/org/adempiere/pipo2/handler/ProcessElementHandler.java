@@ -86,12 +86,12 @@ public class ProcessElementHandler extends AbstractElementHandler {
 			
 				if (mProcess.save(getTrxName(ctx)) == true) {
 					logImportDetail(ctx, impDetail, 1, mProcess.getName(), mProcess
-							.get_ID(), action);
+							.get_ID(), mProcess.get_UUID(), action);
 					element.recordId = mProcess.get_ID();
 					element.requireRoleAccessUpdate = true;
 				} else {
 					logImportDetail(ctx, impDetail, 0, mProcess.getName(), mProcess
-							.get_ID(), action);
+							.get_ID(), mProcess.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save Process " + mProcess.getName());
 				}
 			}

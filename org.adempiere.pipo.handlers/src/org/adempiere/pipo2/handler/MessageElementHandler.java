@@ -78,12 +78,12 @@ public class MessageElementHandler extends AbstractElementHandler {
 					action = MPackageImpDetail.ACTION_INSERT;
 				}
 				if (mMessage.save(getTrxName(ctx)) == true){
-					logImportDetail (ctx, impDetail, 1, mMessage.getValue(), mMessage.get_ID(),action);
+					logImportDetail (ctx, impDetail, 1, mMessage.getValue(), mMessage.get_ID(), mMessage.get_UUID(),action);
 					messages.add(mMessage.getAD_Message_ID());
 					element.recordId = mMessage.getAD_Message_ID();
 				}
 				else{
-					logImportDetail (ctx, impDetail, 0, mMessage.getValue(), mMessage.get_ID(),action);
+					logImportDetail (ctx, impDetail, 0, mMessage.getValue(), mMessage.get_ID(), mMessage.get_UUID(),action);
 					throw new POSaveFailedException("Failed to save message " + mMessage.getValue());
 				}
 			}

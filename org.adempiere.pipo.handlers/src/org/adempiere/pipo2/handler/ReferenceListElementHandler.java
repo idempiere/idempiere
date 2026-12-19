@@ -75,11 +75,11 @@ public class ReferenceListElementHandler extends AbstractElementHandler {
 				}
 				if (mRefList.save(getTrxName(ctx)) == true) {
 					logImportDetail(ctx, impDetail, 1, mRefList.getName(),
-							mRefList.get_ID(), action);
+							mRefList.get_ID(), mRefList.get_UUID(), action);
 					element.recordId = mRefList.get_ID();
 				} else {
 					logImportDetail(ctx, impDetail, 0, mRefList.getName(),
-							mRefList.get_ID(), action);
+							mRefList.get_ID(), mRefList.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save ReferenceList " + mRefList.getName());
 				}
 			}

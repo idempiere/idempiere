@@ -95,9 +95,9 @@ public class ViewColumnElementHandler extends AbstractElementHandler {
 					action = MPackageImpDetail.ACTION_INSERT;
 				}
 				if (mViewColumn.save(getTrxName(ctx)) == true) {
-					logImportDetail(ctx, impDetail, 1, mViewColumn.toString(), mViewColumn.get_ID(), action);
+					logImportDetail(ctx, impDetail, 1, mViewColumn.toString(), mViewColumn.get_ID(), mViewColumn.get_UUID(), action);
 				} else {
-					logImportDetail(ctx, impDetail, 0, mViewColumn.toString(), mViewColumn.get_ID(), action);
+					logImportDetail(ctx, impDetail, 0, mViewColumn.toString(), mViewColumn.get_ID(), mViewColumn.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save AD_ViewColumn " + mViewColumn.toString());
 				}
 			}

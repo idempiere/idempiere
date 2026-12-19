@@ -78,7 +78,7 @@ public class AttachmentElementHandler extends AbstractElementHandler {
 
 			if (mAttachment.save(getTrxName(ctx)) == true) {
 				logImportDetail(ctx, impDetail, 1, mAttachment.toString(),
-						mAttachment.get_ID(), action);
+						mAttachment.get_ID(), mAttachment.get_UUID(), action);
 
 				element.recordId = mAttachment.getAD_Attachment_ID();
 
@@ -86,7 +86,7 @@ public class AttachmentElementHandler extends AbstractElementHandler {
 
 			} else {
 				logImportDetail(ctx, impDetail, 0, mAttachment.toString(),
-						mAttachment.get_ID(), action);
+						mAttachment.get_ID(), mAttachment.get_UUID(), action);
 				throw new POSaveFailedException("Failed to save Attachment " + mAttachment.toString());
 			}
 		}
