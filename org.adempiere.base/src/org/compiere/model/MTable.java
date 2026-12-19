@@ -106,7 +106,7 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 	{
 		Integer key = Integer.valueOf(AD_Table_ID);
 		MTable retValue = s_cache.get (ctx, key, e -> new MTable(ctx, e));
-		if (retValue != null && !isColumnsOnlyInTrx(retValue, trxName)) 
+		if (retValue != null && !isMissingCommittedColumns(retValue, trxName)) 
 			return retValue;
 		
 		// read before the load, a reset during the load must keep the loaded value out of the cache
@@ -168,7 +168,7 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 			return null;
 		
 		MTable retValue = s_cacheByName.get (ctx, tableName.toUpperCase(), e -> new MTable(ctx, e));
-		if (retValue != null && !isColumnsOnlyInTrx(retValue, trxName)) 
+		if (retValue != null && !isMissingCommittedColumns(retValue, trxName)) 
 			return retValue;
 		
 		// read before the load, a reset during the load must keep the loaded value out of the cache
@@ -231,7 +231,7 @@ public class MTable extends X_AD_Table implements ImmutablePOSupport
 	 * @return true if the caller has a transaction and the cached table has no columns, so they may exist only in that
 	 * transaction and the table has to be read again
 	 */
-	private static boolean isColumnsOnlyInTrx(MTable cached, String trxName)
+	private static boolean isMissingCommittedColumns(MTable cached, String trxName)
 	{
 		return !Util.isEmpty(trxName, true) && cached.getColumns(false).length == 0;
 	}

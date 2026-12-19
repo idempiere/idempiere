@@ -28,6 +28,7 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.logging.Level;
 
+import org.adempiere.exceptions.AdempiereException;
 import org.compiere.model.MColumn;
 import org.compiere.model.MProcessPara;
 import org.compiere.model.MTable;
@@ -65,10 +66,15 @@ public class CleanOrphanCascade extends SvrProcess
 	 * @param columnName
 	 * @return column or null if the table has no such column
 	 */
-	private MColumn getCurrentColumn(String tableName, String columnName)
+	private MColumn getColumnFromDB(String tableName, String columnName)
 	{
 		MColumn column = MColumn.get(getCtx(), tableName, columnName, get_TrxName());
-		return column != null ? new MColumn(getCtx(), column.getAD_Column_ID(), get_TrxName()) : null;
+		if (column == null)
+			return null;
+		MColumn fromDB = new MColumn(getCtx(), column.getAD_Column_ID(), get_TrxName());
+		if (fromDB.getAD_Column_ID() != column.getAD_Column_ID())
+			throw new AdempiereException("Could not read column " + tableName + "." + columnName);
+		return fromDB;
 	}
 
 	/**
@@ -133,8 +139,8 @@ public class CleanOrphanCascade extends SvrProcess
 				continue;
 			statusUpdate("Processing " + tableName);
 
-			MColumn colRecordID = getCurrentColumn(tableName, "Record_ID");
-			MColumn colRecordUU = getCurrentColumn(tableName, "Record_UU");
+			MColumn colRecordID = getColumnFromDB(tableName, "Record_ID");
+			MColumn colRecordUU = getColumnFromDB(tableName, "Record_UU");
 
 			// get the tables referenced within the Record_ID/UU table
 			StringBuilder sqlRef = new StringBuilder();
