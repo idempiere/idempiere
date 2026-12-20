@@ -89,7 +89,13 @@ public class PackInMetaDataCache {
 		ResultSet rst = null;
 		try {
 			rst = md.getTables(catalog, schema, dbTableName, new String[] { "TABLE" });
-			boolean found = rst.next();
+			boolean found = false;
+			while (rst.next()) {
+				if (dbTableName.equalsIgnoreCase(rst.getString("TABLE_NAME"))) {
+					found = true;
+					break;
+				}
+			}
 			tableExistsCache.put(key, found);
 			return found;
 		} finally {
@@ -118,6 +124,8 @@ public class PackInMetaDataCache {
 			try {
 				rsc = md.getColumns(catalog, schema, dbTableName, null);
 				while (rsc.next()) {
+					if (!dbTableName.equalsIgnoreCase(rsc.getString("TABLE_NAME")))
+						continue;
 					String colName = rsc.getString("COLUMN_NAME");
 					if (colName != null) {
 						boolean notNull = DatabaseMetaData.columnNoNulls == rsc.getInt("NULLABLE");
