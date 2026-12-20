@@ -196,6 +196,8 @@ public class TableElementHandler extends AbstractElementHandler {
 			if (MSysConfig.getBooleanValue(MSysConfig.TWOPACK_COMMIT_DDL, false)) {
 				if (!trx.commit())
 					throw new DatabaseAccessException("Failed to commit before creating table " + table.getTableName());
+			} else if (DB.isOracle() && ctx.packIn != null) {
+				ctx.packIn.flushDeferredWrites(trx.getTrxName());
 			}
 			if (sql.indexOf(DB.SQLSTATEMENT_SEPARATOR) == -1) {
 				int ret = DB.executeUpdate(sql, false, trx.getTrxName());
@@ -235,6 +237,9 @@ public class TableElementHandler extends AbstractElementHandler {
 		}
 
 		try {
+			if (DB.isOracle() && ctx.packIn != null) {
+				ctx.packIn.flushDeferredWrites(trx.getTrxName());
+			}
 			DatabaseViewValidate.validateDatabaseView(ctx.ctx, table, trx.getTrxName(), null);
 			if (MSysConfig.getBooleanValue(MSysConfig.TWOPACK_COMMIT_DDL, false)) {
 				trx.commit(true);

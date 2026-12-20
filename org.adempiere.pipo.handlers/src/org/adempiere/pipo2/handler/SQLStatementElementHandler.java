@@ -61,6 +61,8 @@ public class SQLStatementElementHandler extends AbstractElementHandler {
 			// add a SQL command just with COMMIT if you want to simulate the Oracle behavior (commit on DDL)			
 			// Use savepoint here so that SQL exception would not rollback the whole process
 			Trx trx = Trx.get(getTrxName(ctx), true);
+			if (ctx.packIn != null)
+				ctx.packIn.flushDeferredWrites(trx.getTrxName());
 			savepoint = trx.setSavepoint(null);
 
 			pstmt = DB.prepareStatement(sql, getTrxName(ctx));

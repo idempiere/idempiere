@@ -37,6 +37,7 @@ import org.compiere.model.MTable;
 import org.compiere.model.MTableIndex;
 import org.compiere.model.X_AD_Package_Imp_Detail;
 import org.compiere.process.TableIndexValidate;
+import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Trx;
 import org.xml.sax.SAXException;
@@ -122,6 +123,9 @@ public class TableIndexElementHandler extends AbstractElementHandler {
 		}
 
 		try {
+			if (DB.isOracle() && ctx.packIn != null) {
+				ctx.packIn.flushDeferredWrites(trx.getTrxName());
+			}
 			TableIndexValidate.validateTableIndex(ctx.ctx, tableIndex, trx.getTrxName(), null);
 			if (MSysConfig.getBooleanValue(MSysConfig.TWOPACK_COMMIT_DDL, false)) {
 				trx.commit(true);

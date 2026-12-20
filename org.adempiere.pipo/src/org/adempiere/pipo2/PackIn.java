@@ -44,6 +44,7 @@ import org.compiere.model.X_AD_Package_Imp_Detail;
 import org.compiere.model.X_AD_Package_Imp_Proc;
 import org.compiere.util.CLogger;
 import org.compiere.util.Trx;
+import org.compiere.util.TrxEventListener;
 
 /**
  * IntPackIn Tool.
@@ -167,6 +168,7 @@ public class PackIn {
 			if (!detailBatch.isEmpty()) {
 				detailBatch.executeBatch(trxName);
 			}
+			importDetails.clear();
 		}
 		if (importBackups != null && !importBackups.isEmpty()) {
 			BatchInsert<X_AD_Package_Imp_Backup> backupBatch = new BatchInsert<>(X_AD_Package_Imp_Backup.class);
@@ -180,7 +182,39 @@ public class PackIn {
 			if (!backupBatch.isEmpty()) {
 				backupBatch.executeBatch(trxName);
 			}
+			importBackups.clear();
 		}
+	}
+
+	/**
+	 * Flush any buffered import details, backups and deferred change logs into the given transaction.
+	 * Safe to call multiple times (e.g. before intermediate DDL commits).
+	 * @param trxName transaction name
+	 */
+	public void flushDeferredWrites(String trxName) {
+		saveImportDetails(trxName);
+		PO.flushDeferredChangeLogBatch();
+	}
+
+	private TrxEventListener createBeforeCommitFlushListener() {
+		return new TrxEventListener() {
+			@Override
+			public void beforeCommit(Trx trx) {
+				flushDeferredWrites(trx.getTrxName());
+			}
+
+			@Override
+			public void afterCommit(Trx trx, boolean success) {
+			}
+
+			@Override
+			public void afterRollback(Trx trx, boolean success) {
+			}
+
+			@Override
+			public void afterClose(Trx trx) {
+			}
+		};
 	}
 	
 	/**
@@ -193,6 +227,8 @@ public class PackIn {
 	public String importXML(InputStream input, Properties ctx, String trxName) {
 		PackInHandler handler = new PackInHandler();
 		this.handler = handler;
+		Trx trx = null;
+		TrxEventListener flushListener = null;
 		try {
 			log.info("starting");
 			// initialize per-import caches
@@ -204,6 +240,11 @@ public class PackIn {
 
 			PIPOContext context = new PIPOContext();
 			context.trx = Trx.get(trxName, true);
+			trx = context.trx;
+			if (trx != null) {
+				flushListener = createBeforeCommitFlushListener();
+				trx.addTrxEventListener(flushListener);
+			}
 			context.packIn = this;
 			context.ctx = ctx;
 			context.ctx.setProperty("isHandleTranslations", MSysConfig.getValue(MSysConfig.TWOPACK_HANDLE_TRANSLATIONS));
@@ -214,8 +255,7 @@ public class PackIn {
 			String msg = "Start Parser";
 			log.info(msg);
 			parser.parse(input, handler);
-			saveImportDetails(trxName);
-			PO.flushDeferredChangeLogBatch();
+			flushDeferredWrites(trxName);
 			msg = "End Parser";
 			log.info(msg);
 			msg = "Processed="+handler.getElementsProcessed()+" Un-Resolved="+handler.getUnresolvedCount();
@@ -229,6 +269,9 @@ public class PackIn {
 			handler.markImportFailed();
 			throw new RuntimeException(e.getLocalizedMessage(), e);
 		} finally {
+			if (trx != null && flushListener != null) {
+				trx.removeTrxEventListener(flushListener);
+			}
 			PO.endDeferredChangeLogBatch(false);
 			IDFinder.clearIDCache();
 			POFinder.clearUUIDCache();
@@ -244,6 +287,8 @@ public class PackIn {
 	public String importDataPack(InputStream input, Properties ctx, String trxName, String format) {
 		PackInHandler handler = new PackInHandler();
 		this.handler = handler;
+		Trx trx = null;
+		TrxEventListener flushListener = null;
 		try {
 			log.info("starting data pack import, format=" + format);
 			IDFinder.initIDCache();
@@ -254,6 +299,11 @@ public class PackIn {
 
 			PIPOContext context = new PIPOContext();
 			context.trx = Trx.get(trxName, true);
+			trx = context.trx;
+			if (trx != null) {
+				flushListener = createBeforeCommitFlushListener();
+				trx.addTrxEventListener(flushListener);
+			}
 			context.packIn = this;
 			context.ctx = ctx;
 			context.ctx.setProperty("isHandleTranslations", MSysConfig.getValue(MSysConfig.TWOPACK_HANDLE_TRANSLATIONS));
@@ -263,8 +313,7 @@ public class PackIn {
 			DataPackInReader reader = new DataPackInReader(handler, format);
 			reader.read(input);
 
-			saveImportDetails(trxName);
-			PO.flushDeferredChangeLogBatch();
+			flushDeferredWrites(trxName);
 			String msg = "Processed=" + handler.getElementsProcessed()
 					+ " Un-Resolved=" + handler.getUnresolvedCount();
 			getNotifier().addStatusLine(msg);
@@ -277,6 +326,9 @@ public class PackIn {
 			handler.markImportFailed();
 			throw new RuntimeException(e.getLocalizedMessage(), e);
 		} finally {
+			if (trx != null && flushListener != null) {
+				trx.removeTrxEventListener(flushListener);
+			}
 			PO.endDeferredChangeLogBatch(false);
 			IDFinder.clearIDCache();
 			POFinder.clearUUIDCache();

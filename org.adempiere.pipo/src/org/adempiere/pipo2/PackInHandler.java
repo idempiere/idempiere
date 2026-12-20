@@ -357,6 +357,9 @@ public class PackInHandler extends DefaultHandler {
     	if (elementValue.equals("idempiere")){
     		processDeferElements();
 
+    		if (packIn != null && m_ctx != null && m_ctx.trx != null)
+    			packIn.flushDeferredWrites(m_ctx.trx.getTrxName());
+
     		processDeferFKElements();
     		
     		updateRoleAccess();

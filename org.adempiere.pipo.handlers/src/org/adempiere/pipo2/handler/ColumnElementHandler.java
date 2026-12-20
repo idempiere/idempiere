@@ -291,6 +291,8 @@ public class ColumnElementHandler extends AbstractElementHandler {
 				if (MSysConfig.getBooleanValue(MSysConfig.TWOPACK_COMMIT_DDL, false)) {
 					if (!trx.commit())
 						return -1;
+				} else if (DB.isOracle() && ctx.packIn != null) {
+					ctx.packIn.flushDeferredWrites(trx.getTrxName());
 				}
 				
 				if (sql.indexOf(DB.SQLSTATEMENT_SEPARATOR) == -1) {
