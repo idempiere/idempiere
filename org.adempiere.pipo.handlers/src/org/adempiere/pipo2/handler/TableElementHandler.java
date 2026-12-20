@@ -16,6 +16,7 @@
  *****************************************************************************/
 package org.adempiere.pipo2.handler;
 
+import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Level;
@@ -106,7 +107,14 @@ public class TableElementHandler extends AbstractElementHandler {
 					element.recordId = mTable.getAD_Table_ID();
 					ctx.tableCache.put(mTable.getAD_Table_ID(), mTable);
 					if (isNewTable && !mTable.isView()) {
-						ctx.deferredCreateTables.add(mTable.getAD_Table_ID());
+						Trx trx = Trx.get(getTrxName(ctx), true);
+						try {
+							if (!ctx.metaDataCache.tableExists(trx.getConnection(), mTable.getTableName())) {
+								ctx.deferredCreateTables.add(mTable.getAD_Table_ID());
+							}
+						} catch (SQLException e) {
+							log.log(Level.WARNING, e.getLocalizedMessage(), e);
+						}
 					}
 				}
 				else{
