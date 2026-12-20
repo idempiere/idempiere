@@ -14,6 +14,7 @@
 package org.compiere.install.console;
 
 import java.io.BufferedReader;
+import java.io.Console;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStreamReader;
@@ -30,6 +31,9 @@ import org.compiere.util.Ini;
  *
  */
 public class ConfigurationConsole {
+
+	/** Text displayed in place of a password */
+	private static final String MASKED_PASSWORD = "***";
 
 	protected ConfigurationData data = new ConfigurationData(null);
 	private boolean batchMode = false;
@@ -118,12 +122,12 @@ public class ConfigurationConsole {
 	}
 
 	private void mailPassword(BufferedReader reader, PrintWriter writer) throws IOException {
-		writer.println("Mail User Password ["+data.getMailPassword()+"]:");
-		String mailPassword = reader.readLine();
+		writer.println("Mail User Password ["+maskPassword(data.getMailPassword())+"]:");
+		String mailPassword = readPassword(reader);
 		if (mailPassword != null && mailPassword.trim().length() > 0)
 		{
 			data.setMailPassword(mailPassword);
-			writer.println("  Set Mail User Password ["+data.getMailPassword()+"]");
+			writer.println("  Set Mail User Password ["+maskPassword(data.getMailPassword())+"]");
 		}
 	}
 
@@ -183,12 +187,12 @@ public class ConfigurationConsole {
 	private void dbSystemPassword(BufferedReader reader, PrintWriter writer) throws IOException {
 		for(int i = 0; i < 5; i++)
 		{
-			writer.println("Database System User Password ["+data.getDatabaseSystemPassword()+"]:");
-			String dbPassword = reader.readLine();
+			writer.println("Database System User Password ["+maskPassword(data.getDatabaseSystemPassword())+"]:");
+			String dbPassword = readPassword(reader);
 			if (dbPassword != null && dbPassword.trim().length() > 0)
 			{
 				data.setDatabaseSystemPassword(dbPassword);
-				writer.println("  Set Database System User Password ["+data.getDatabaseSystemPassword()+"]");
+				writer.println("  Set Database System User Password ["+maskPassword(data.getDatabaseSystemPassword())+"]");
 			}
 			String error = data.testDatabase(null);
 			if (error != null && error.trim().length() > 0)
@@ -211,12 +215,12 @@ public class ConfigurationConsole {
 	}
 
 	private void dbPassword(BufferedReader reader, PrintWriter writer) throws IOException {
-		writer.println("Database Password [" + data.getDatabasePassword()+"]:");
-		String dbPassword = reader.readLine();
+		writer.println("Database Password [" + maskPassword(data.getDatabasePassword())+"]:");
+		String dbPassword = readPassword(reader);
 		if (dbPassword != null && dbPassword.trim().length() > 0)
 		{
 			data.setDatabasePassword(dbPassword);
-			writer.println("  Set Database Password [" + data.getDatabasePassword()+"]");
+			writer.println("  Set Database Password [" + maskPassword(data.getDatabasePassword())+"]");
 		}
 	}
 
@@ -339,12 +343,12 @@ public class ConfigurationConsole {
 	private void keyStorePass(BufferedReader reader, PrintWriter writer) throws Exception {
 		for(int i = 0; i < 5; i++)
 		{
-			writer.println("Key Store Password [" + data.getKeyStore() + "]:");
-			String password = reader.readLine();
+			writer.println("Key Store Password [" + maskPassword(data.getKeyStore()) + "]:");
+			String password = readPassword(reader);
 			if (password != null && password.trim().length() > 0)
 			{
 				data.setKeyStore(password);
-				writer.println("  Set Key Store Password [" + data.getKeyStore() + "]");
+				writer.println("  Set Key Store Password [" + maskPassword(data.getKeyStore()) + "]");
 			}
 			else
 			{
@@ -556,4 +560,30 @@ public class ConfigurationConsole {
 		}
 		throw new RuntimeException("Invalid database type input");
 	}
+
+	/**
+	 * Get the text to display in console for a password, to avoid showing it
+	 * @param password
+	 * @return {@link #MASKED_PASSWORD} if password is not empty, empty string otherwise
+	 */
+	private String maskPassword(String password) {
+		return (password != null && password.length() > 0) ? MASKED_PASSWORD : "";
+	}
+
+	/**
+	 * Read a password from input.<br/>
+	 * When running interactively with a console, the password is read without echoing it.
+	 * @param reader
+	 * @return password entered, or null at end of input
+	 * @throws IOException
+	 */
+	private String readPassword(BufferedReader reader) throws IOException {
+		Console console = System.console();
+		if (!batchMode && console != null) {
+			char[] password = console.readPassword();
+			return password != null ? new String(password) : null;
+		}
+		return reader.readLine();
+	}
+
 }
