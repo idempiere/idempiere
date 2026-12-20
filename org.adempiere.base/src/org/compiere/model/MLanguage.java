@@ -28,7 +28,6 @@ import java.util.logging.Level;
 
 import org.adempiere.exceptions.DBException;
 import org.adempiere.process.UUIDGenerator;
-import org.compiere.util.CCache;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Language;
@@ -56,26 +55,6 @@ public class MLanguage extends X_AD_Language implements ImmutablePOSupport
 	 * MLanguage cache key by AD_Language value
 	 */
 	private static final ImmutablePOCache<String, MLanguage> s_cache = new ImmutablePOCache<String, MLanguage>(Table_Name, Table_Name+"|AD_Language", 100, 0, false, 0);
-
-	/**
-	 * Cached flag indicating whether at least one active non-base system language exists
-	 */
-	private static final CCache<String, Boolean> s_hasNonBaseSystemLanguageCache = new CCache<String, Boolean>(Table_Name, Table_Name + "|HasNonBaseSystemLanguage", 1, 0, false);
-
-	/**
-	 * Check whether at least one active non-base system language exists (cached via {@link CCache} on {@code AD_Language}).
-	 * @param trxName transaction name
-	 * @return true if at least one active non-base system language exists
-	 */
-	public static boolean hasNonBaseSystemLanguage(String trxName) {
-		Boolean cached = s_hasNonBaseSystemLanguageCache.get("Y");
-		if (cached != null)
-			return cached.booleanValue();
-		int count = DB.getSQLValueEx(trxName, "SELECT COUNT(*) FROM AD_Language WHERE IsActive='Y' AND IsSystemLanguage='Y' AND IsBaseLanguage='N'");
-		boolean has = count > 0;
-		s_hasNonBaseSystemLanguageCache.put("Y", Boolean.valueOf(has));
-		return has;
-	}
 
 	/**
 	 * 	Get Language Model from Language (immutable)

@@ -5261,8 +5261,7 @@ public abstract class PO
 		if (m_IDs.length > 1
 			|| m_IDs[0].equals(I_ZERO)
 			|| !(m_IDs[0] instanceof Integer || m_IDs[0] instanceof String)
-			|| !p_info.isTranslated()
-			|| !MLanguage.hasNonBaseSystemLanguage(m_trxName))
+			|| !p_info.isTranslated())
 			return true;
 		//
 		StringBuilder iColumns = new StringBuilder();
@@ -5351,8 +5350,7 @@ public abstract class PO
 		if (m_IDs.length > 1
 			|| m_IDs[0].equals(I_ZERO)
 			|| !(m_IDs[0] instanceof Integer || m_IDs[0] instanceof String)
-			|| !p_info.isTranslated()
-			|| !MLanguage.hasNonBaseSystemLanguage(m_trxName))
+			|| !p_info.isTranslated())
 			return true;
 
 		String tableName = p_info.getTableName();
