@@ -105,6 +105,8 @@ public class GenericPOElementHandler extends AbstractElementHandler {
 		if (po.is_new() || po.is_Changed()) {
 			String action = po.is_new() ? "New" : "Update";
 			po.saveEx();
+			if (po instanceof MTable)
+				ctx.tableCache.put(po.get_ID(), (MTable) po);
 			if (table.isUUIDKeyTable() || isMultiKey)
 				element.recordId = po.get_UUID();
 			else

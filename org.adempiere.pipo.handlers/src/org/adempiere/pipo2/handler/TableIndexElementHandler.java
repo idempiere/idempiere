@@ -98,7 +98,7 @@ public class TableIndexElementHandler extends AbstractElementHandler {
 		int tableId = mTableIndex.getAD_Table_ID();
 		if (ctx.pendingSyncTables.remove(tableId)) {
 			ctx.deferredCreateTables.remove(tableId);
-			MTable table = MTable.getCopy(ctx.ctx, tableId, getTrxName(ctx));
+			MTable table = ctx.getTable(tableId);
 			if (table != null && !table.isView()) {
 				new TableElementHandler().createPhysicalTable(ctx, table);
 			}

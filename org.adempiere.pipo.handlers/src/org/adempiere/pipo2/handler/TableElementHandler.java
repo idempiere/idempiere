@@ -104,6 +104,7 @@ public class TableElementHandler extends AbstractElementHandler {
 					tables.add(mTable.getAD_Table_ID());
 					packIn.addTable(mTable.getTableName(), mTable.getAD_Table_ID());
 					element.recordId = mTable.getAD_Table_ID();
+					ctx.tableCache.put(mTable.getAD_Table_ID(), mTable);
 					if (isNewTable && !mTable.isView()) {
 						ctx.deferredCreateTables.add(mTable.getAD_Table_ID());
 					}
@@ -112,6 +113,8 @@ public class TableElementHandler extends AbstractElementHandler {
 					logImportDetail (ctx, impDetail, 0, mTable.getName(), mTable.get_ID(), mTable.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save Table " + mTable.getName());
 				}
+			} else if (mTable.getAD_Table_ID() > 0) {
+				ctx.tableCache.put(mTable.getAD_Table_ID(), mTable);
 			}
 		} else {
 			element.skip = true;
@@ -121,7 +124,7 @@ public class TableElementHandler extends AbstractElementHandler {
 	public void endElement(PIPOContext ctx, Element element) throws SAXException {
 		MTable mTable = null;
 		if (element.recordId instanceof Integer && ((Integer) element.recordId).intValue() > 0) {
-			mTable = MTable.getCopy(ctx.ctx, ((Integer) element.recordId).intValue(), getTrxName(ctx));
+			mTable = ctx.getTable(((Integer) element.recordId).intValue());
 		}
 		if (mTable == null) {
 			mTable = findPO(ctx, element);

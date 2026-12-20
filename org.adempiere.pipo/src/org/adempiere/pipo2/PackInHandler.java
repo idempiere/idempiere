@@ -563,8 +563,8 @@ public class PackInHandler extends DefaultHandler {
     			continue;
     		}
     		try {
-    			MTable table = MTable.get(m_ctx.ctx, column.getAD_Table_ID(), trxName);
-    			if (table.get_ID() != column.getAD_Table_ID()) {
+    			MTable table = m_ctx.getTable(column.getAD_Table_ID());
+    			if (table == null || table.get_ID() != column.getAD_Table_ID()) {
     				// table not found
     				log.warning("Table " + column.getAD_Table_ID() + " not found");
     				continue;

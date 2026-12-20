@@ -210,7 +210,7 @@ public class ColumnElementHandler extends AbstractElementHandler {
 	private void syncColumn(PIPOContext ctx, MColumn mColumn, String action,
 			boolean recreateColumn) throws SAXException {
 		int success = 0;
-		MTable table = MTable.getCopy(ctx.ctx, mColumn.getAD_Table_ID(), getTrxName(ctx));
+		MTable table = ctx.getTable(mColumn.getAD_Table_ID());
 		if (table != null && !table.isView() && !mColumn.isVirtualColumn()) {
 			success = createColumn(ctx, table, mColumn, recreateColumn);
 
