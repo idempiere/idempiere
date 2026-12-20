@@ -107,7 +107,7 @@ public class MenuElementHandler extends AbstractElementHandler {
 			} else {
 				try {
 					logImportDetail(ctx, impDetail, 0, mMenu.getName(), mMenu
-							.get_ID(), mMenu.get_UUID(), action);
+							.get_ID(), action);
 				} catch (SAXException e) {
 					if (log.isLoggable(Level.INFO)) log.info("setmenu:" + e);
 				}
