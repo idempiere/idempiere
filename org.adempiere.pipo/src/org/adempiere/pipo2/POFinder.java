@@ -244,7 +244,7 @@ public class POFinder {
     			}
     		}
     	}
-    	if (idInt != null) {
+    	if (targetUUID == null && idInt != null) {
     		Map<Integer, PO> byID = ctx.prefetchedPOByID.get(tableName);
     		if (byID != null) {
     			PO cached = byID.remove(idInt);
@@ -295,6 +295,15 @@ public class POFinder {
     			if (idMatch.getAD_Client_ID() > 0 && idMatch.getAD_Client_ID() != Env.getAD_Client_ID(ctx.ctx)) {
     				throw new IllegalStateException("2Pack cannot update/access record that belongs to another tenant. TableName="+idMatch.get_TableName()
     					+", Record_ID="+idMatch.get_ID() + ", AD_Client_ID="+idMatch.getAD_Client_ID()+" Context AD_Client_ID="+Env.getAD_Client_ID(ctx.ctx));
+    			}
+    			Map<Integer, PO> byID = ctx.prefetchedPOByID.get(tableName);
+    			if (byID != null)
+    				byID.remove(idInt);
+    			String matchedUU = idMatch.get_ValueAsString(uuidColumn);
+    			if (!Util.isEmpty(matchedUU)) {
+    				Map<String, PO> byUUID = ctx.prefetchedPOByUUID.get(tableName);
+    				if (byUUID != null)
+    					byUUID.remove(matchedUU);
     			}
     			return idMatch;
     		}
