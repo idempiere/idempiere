@@ -152,4 +152,12 @@ public class PackInMetaDataCache {
 		tableExistsCache.remove(key);
 		tableColumnsCache.remove(key);
 	}
+
+	/**
+	 * Clear all cached table/column metadata, e.g. after executing arbitrary SQL.
+	 */
+	public void clear() {
+		tableExistsCache.clear();
+		tableColumnsCache.clear();
+	}
 }

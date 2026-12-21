@@ -142,8 +142,9 @@ public class TableElementHandler extends AbstractElementHandler {
 
 		int tableId = mTable.getAD_Table_ID();
 		ctx.deferredCreateTables.remove(tableId);
-		if (ctx.pendingSyncTables.remove(tableId) && !mTable.isView()) {
-			createPhysicalTable(ctx, mTable);
+		List<PIPOContext.PendingColumnSync> pendingColumns = ctx.pendingSyncColumns.remove(tableId);
+		if (pendingColumns != null && !pendingColumns.isEmpty() && !mTable.isView()) {
+			createPhysicalTable(ctx, mTable, pendingColumns);
 		}
 
 		if (mTable.isView()) {
@@ -182,12 +183,25 @@ public class TableElementHandler extends AbstractElementHandler {
 		}
 	}
 	
-	void createPhysicalTable(PIPOContext ctx, MTable table) throws SAXException {
+	void createPhysicalTable(PIPOContext ctx, MTable table, List<PIPOContext.PendingColumnSync> pendingColumns) throws SAXException {
 		Trx trx = Trx.get(getTrxName(ctx), true);
+		boolean tableExists;
 		try {
-			if (ctx.metaDataCache.tableExists(trx.getConnection(), table.getTableName())) {
-				return;
+			tableExists = ctx.metaDataCache.tableExists(trx.getConnection(), table.getTableName());
+		} catch (Exception e) {
+			log.log(Level.SEVERE, e.getLocalizedMessage(), e);
+			trx.rollback();
+			throw new DatabaseAccessException("Failed to create table " + table.getTableName(), e);
+		}
+		if (tableExists) {
+			if (pendingColumns != null) {
+				for (PIPOContext.PendingColumnSync pending : pendingColumns) {
+					columnHandler.syncColumn(ctx, pending.column(), pending.action(), pending.recreateColumn());
+				}
 			}
+			return;
+		}
+		try {
 			String sql = table.getSQLCreate();
 			if (sql == null || sql.trim().length() == 0) {
 				return;

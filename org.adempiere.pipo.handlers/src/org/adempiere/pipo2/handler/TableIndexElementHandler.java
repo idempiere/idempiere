@@ -97,11 +97,12 @@ public class TableIndexElementHandler extends AbstractElementHandler {
 		if (element.skip || (element.defer && mTableIndex == null))
 			return;
 		int tableId = mTableIndex.getAD_Table_ID();
-		if (ctx.pendingSyncTables.remove(tableId)) {
+		List<PIPOContext.PendingColumnSync> pendingColumns = ctx.pendingSyncColumns.remove(tableId);
+		if (pendingColumns != null && !pendingColumns.isEmpty()) {
 			ctx.deferredCreateTables.remove(tableId);
 			MTable table = ctx.getTable(tableId);
 			if (table != null && !table.isView()) {
-				new TableElementHandler().createPhysicalTable(ctx, table);
+				new TableElementHandler().createPhysicalTable(ctx, table, pendingColumns);
 			}
 		}
 		int success = validateTableIndex(ctx, mTableIndex);

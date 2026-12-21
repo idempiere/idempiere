@@ -53,6 +53,7 @@ public class SQLStatementElementHandler extends AbstractElementHandler {
 		sql=Env.parseContext(Env.getCtx(), 0, sql, false);  // tbayen IDEMPIERE-2140
 		Savepoint savepoint = null;
 		int count = 0;
+		boolean invalidateMetaDataCache = false;
 		PreparedStatement pstmt = null;
 		X_AD_Package_Imp_Detail impDetail = null;
 		impDetail = createImportDetail(ctx, element.qName, "", 0);
@@ -67,9 +68,11 @@ public class SQLStatementElementHandler extends AbstractElementHandler {
 
 			pstmt = DB.prepareStatement(sql, getTrxName(ctx));
 			if (DBType.equals("ALL")) {
+				invalidateMetaDataCache = true;
 				count = pstmt.executeUpdate();
 				if (log.isLoggable(Level.INFO)) log.info("Executed SQL Statement: "+ getStringValue(element, "statement") + " ReturnValue="+count);
 			} else if (DB.isOracle() == true && DBType.equals("Oracle")) {
+				invalidateMetaDataCache = true;
 				count = pstmt.executeUpdate();
 				if (log.isLoggable(Level.INFO)) log.info("Executed SQL Statement for Oracle: "+ getStringValue(element, "statement") + " ReturnValue="+count);
 			} else if (DB.isPostgreSQL()
@@ -86,6 +89,7 @@ public class SQLStatementElementHandler extends AbstractElementHandler {
 				Statement stmt = null;
 				try {
 					stmt = pstmt.getConnection().createStatement();
+					invalidateMetaDataCache = true;
 					count = stmt.executeUpdate (sql);
 					if (log.isLoggable(Level.INFO)) log.info("Executed SQL Statement for PostgreSQL: "+ getStringValue(element,"statement") + " ReturnValue="+count);
 				} finally {
@@ -116,6 +120,7 @@ public class SQLStatementElementHandler extends AbstractElementHandler {
 					//a rollback or commit have happens making the savepoint becomes invalid.
 					//rollback trx to continue
 					trx.rollback();
+					invalidateMetaDataCache = true;
 				}
 				savepoint = null;
 			}
@@ -126,6 +131,9 @@ public class SQLStatementElementHandler extends AbstractElementHandler {
 		} finally {
 			DB.close(pstmt);
 			pstmt = null;
+			if (invalidateMetaDataCache && ctx.metaDataCache != null) {
+				ctx.metaDataCache.clear();
+			}
 			if (savepoint != null) {
 				Trx trx = Trx.get(getTrxName(ctx), false);
 				try {

@@ -19,6 +19,7 @@ package org.adempiere.pipo2.handler;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.sql.Types;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Level;
 
@@ -98,7 +99,7 @@ public class ColumnElementHandler extends AbstractElementHandler {
 				if (syncDatabase) {
 					deferFK(element, mColumn);
 					if (ctx.deferredCreateTables.contains(mColumn.getAD_Table_ID())) {
-						ctx.pendingSyncTables.add(mColumn.getAD_Table_ID());
+						queuePendingColumnSync(ctx, mColumn, "Sync", false);
 					} else {
 						syncColumn(ctx, mColumn, "Sync", false);
 					}
@@ -186,7 +187,7 @@ public class ColumnElementHandler extends AbstractElementHandler {
 			if (mColumn.isActive() && (recreateColumn || syncDatabase)) {
 				deferFK(element, mColumn);
 				if (ctx.deferredCreateTables.contains(mColumn.getAD_Table_ID())) {
-					ctx.pendingSyncTables.add(mColumn.getAD_Table_ID());
+					queuePendingColumnSync(ctx, mColumn, action, recreateColumn);
 				} else {
 					syncColumn(ctx, mColumn, action, recreateColumn);
 				}
@@ -207,7 +208,13 @@ public class ColumnElementHandler extends AbstractElementHandler {
 		}
 	}
 
-	private void syncColumn(PIPOContext ctx, MColumn mColumn, String action,
+	private void queuePendingColumnSync(PIPOContext ctx, MColumn mColumn, String action, boolean recreateColumn) {
+		ctx.pendingSyncColumns
+				.computeIfAbsent(mColumn.getAD_Table_ID(), k -> new ArrayList<>())
+				.add(new PIPOContext.PendingColumnSync(mColumn, action, recreateColumn));
+	}
+
+	void syncColumn(PIPOContext ctx, MColumn mColumn, String action,
 			boolean recreateColumn) throws SAXException {
 		int success = 0;
 		MTable table = ctx.getTable(mColumn.getAD_Table_ID());
