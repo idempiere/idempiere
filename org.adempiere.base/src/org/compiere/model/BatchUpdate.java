@@ -103,11 +103,18 @@ public class BatchUpdate<T extends PO> implements IBatchOperation<T> {
 		boolean allSuccess = true;
 		boolean rolledBack = false;
 		Connection conn = null;
+		Object deferredChangeLogFrame = null;
 
 		try {
 			conn = trx.getConnection(true);
+			if (!internalTrx) {
+				PO.flushDeferredChangeLogBatchIfNeeded(localTrxName);
+			}
 			if (!internalTrx && useSavepoint) {
 				savepoint = trx.setSavepoint(null);
+			}
+			if (!internalTrx) {
+				deferredChangeLogFrame = PO.beginDeferredChangeLogFrame(localTrxName);
 			}
 
 			String sql = null;
@@ -255,6 +262,9 @@ public class BatchUpdate<T extends PO> implements IBatchOperation<T> {
 			else
 				throw new AdempiereException(e);
 		} finally {
+			if (deferredChangeLogFrame != null) {
+				PO.endDeferredChangeLogFrame(deferredChangeLogFrame, allSuccess && !rolledBack);
+			}
 			if (internalTrx) {
 				trx.close();
 			}

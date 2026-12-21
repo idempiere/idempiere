@@ -112,6 +112,9 @@ public class BatchInsert<T extends PO> implements IBatchOperation<T> {
 				}
 			}
 			conn = trx.getConnection(true);
+			if (!internalTrx && !MChangeLog.class.isAssignableFrom(type)) {
+				PO.flushDeferredChangeLogBatchIfNeeded(localTrxName);
+			}
 			if (!internalTrx && useSavepoint) {
 				savepoint = trx.setSavepoint(null);
 			}

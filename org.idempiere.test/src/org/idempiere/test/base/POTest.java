@@ -2432,6 +2432,60 @@ public class POTest extends AbstractTestCase
 						"BatchInsert failing in afterSave should throw");
 				assertTrue(failedBatchWithValuesId[0] > 0, "Failed batch withValues insert should have assigned ID before rollback");
 
+				// 7. BatchUpdate with nested child save in afterSave that then throws
+				int[] batchUpdateNestedChildId = new int[1];
+				org.compiere.model.BatchUpdate<MTest> batchUpdate = new org.compiere.model.BatchUpdate<>(MTest.class);
+				MTest batchUpdateItem = new MTest(Env.getCtx(), t1.get_ID(), getTrxName()) {
+					private static final long serialVersionUID = 1L;
+					@Override
+					protected boolean afterSave(boolean newRecord, boolean success) {
+						MTest child = new MTest(Env.getCtx(), "DeferredCL_BatchUpdateChild_" + System.currentTimeMillis(), 10, getTrxName());
+						child.saveEx();
+						batchUpdateNestedChildId[0] = child.get_ID();
+						throw new RuntimeException("Simulated BatchUpdate afterSave failure");
+					}
+				};
+				batchUpdateItem.setDescription("Rejected BatchUpdate description");
+				batchUpdate.add(batchUpdateItem);
+				assertThrows(RuntimeException.class, () -> batchUpdate.executeBatch(getTrxName()),
+						"BatchUpdate throwing in afterSave should throw");
+				assertTrue(batchUpdateNestedChildId[0] > 0, "Nested child should have been saved before BatchUpdate rollback");
+
+				// 8. BatchDelete with nested child save in afterDelete that then fails
+				MTest tForBatchDelete = new MTest(Env.getCtx(), "DeferredCL_ForBatchDel_" + System.currentTimeMillis(), 10, getTrxName());
+				tForBatchDelete.saveEx();
+				int[] batchDeleteNestedChildId = new int[1];
+				org.compiere.model.BatchDelete<MTest> batchDelete = new org.compiere.model.BatchDelete<>(MTest.class);
+				MTest batchDeleteItem = new MTest(Env.getCtx(), tForBatchDelete.get_ID(), getTrxName()) {
+					private static final long serialVersionUID = 1L;
+					@Override
+					protected boolean afterDelete(boolean success) {
+						MTest child = new MTest(Env.getCtx(), "DeferredCL_BatchDeleteChild_" + System.currentTimeMillis(), 10, getTrxName());
+						child.saveEx();
+						batchDeleteNestedChildId[0] = child.get_ID();
+						return false;
+					}
+				};
+				batchDelete.add(batchDeleteItem);
+				assertThrows(RuntimeException.class, () -> batchDelete.executeBatch(getTrxName()),
+						"BatchDelete failing in afterDelete should throw");
+				assertTrue(batchDeleteNestedChildId[0] > 0, "Nested child should have been saved before BatchDelete rollback");
+
+				// 9. PO.delete with nested child save in afterDelete that then fails
+				int[] poDeleteNestedChildId = new int[1];
+				MTest poDeleteItem = new MTest(Env.getCtx(), tForBatchDelete.get_ID(), getTrxName()) {
+					private static final long serialVersionUID = 1L;
+					@Override
+					protected boolean afterDelete(boolean success) {
+						MTest child = new MTest(Env.getCtx(), "DeferredCL_PODeleteChild_" + System.currentTimeMillis(), 10, getTrxName());
+						child.saveEx();
+						poDeleteNestedChildId[0] = child.get_ID();
+						return false;
+					}
+				};
+				assertFalse(poDeleteItem.delete(false), "PO.delete failing in afterDelete should return false");
+				assertTrue(poDeleteNestedChildId[0] > 0, "Nested child should have been saved before PO.delete rollback");
+
 				// Confirm entries are still deferred prior to flush
 				long beforeFlush = new Query(Env.getCtx(), MChangeLog.Table_Name,
 						"AD_Table_ID=? AND Record_ID=?", getTrxName())
@@ -2488,6 +2542,24 @@ public class POTest extends AbstractTestCase
 						.setParameters(MTest.Table_ID, failedBatchWithValuesId[0])
 						.count();
 				assertEquals(0, rejectedBatchWVLogs, "Rejected BatchInsert withValues change log should be discarded");
+
+				long rejectedBatchUpdateChildLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=?", getTrxName())
+						.setParameters(MTest.Table_ID, batchUpdateNestedChildId[0])
+						.count();
+				assertEquals(0, rejectedBatchUpdateChildLogs, "Nested child change log from rolled-back BatchUpdate should be discarded");
+
+				long rejectedBatchDeleteChildLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=?", getTrxName())
+						.setParameters(MTest.Table_ID, batchDeleteNestedChildId[0])
+						.count();
+				assertEquals(0, rejectedBatchDeleteChildLogs, "Nested child change log from rolled-back BatchDelete should be discarded");
+
+				long rejectedPODeleteChildLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=?", getTrxName())
+						.setParameters(MTest.Table_ID, poDeleteNestedChildId[0])
+						.count();
+				assertEquals(0, rejectedPODeleteChildLogs, "Nested child change log from rolled-back PO.delete should be discarded");
 			} finally {
 				PO.endDeferredChangeLogBatch(false);
 			}

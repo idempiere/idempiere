@@ -2826,6 +2826,7 @@ public abstract class PO
 			// If not a localTrx we need to set a savepoint for rollback
 			if (localTrx == null)
 			{
+				flushDeferredChangeLogBatchIfNeeded(m_trxName);
 				savepoint = trx.setSavepoint(null);
 				deferredChangeLogFrame = beginDeferredChangeLogFrame(m_trxName);
 			}
@@ -3448,6 +3449,20 @@ public abstract class PO
 	}
 
 	/**
+	 * Flush pending deferred {@link MChangeLog} records if the threshold has been reached
+	 * and no staging frame is currently active. Call before setting a savepoint so a flush
+	 * failure does not leave an uncommitted write from the next operation.
+	 * @param trxName transaction name
+	 */
+	static void flushDeferredChangeLogBatchIfNeeded(String trxName) {
+		DeferredChangeLogState state = getDeferredChangeLogState(trxName);
+		if (state != null && state.stagedFrames.isEmpty()
+				&& state.batch.getCount() >= DEFERRED_CHANGELOG_FLUSH_THRESHOLD) {
+			flushDeferredChangeLogBatch();
+		}
+	}
+
+	/**
 	 * Start a staging frame for deferred change logs aligned with an outer savepoint.
 	 * @param trxName transaction name
 	 * @return frame token to pass to {@link #endDeferredChangeLogFrame(Object, boolean)}, or null if inactive
@@ -3463,7 +3478,8 @@ public abstract class PO
 
 	/**
 	 * Commit or discard a deferred change log staging frame.
-	 * When committing the outermost frame, flushes if the deferred batch reaches the threshold.
+	 * Merging is purely in-memory; threshold flushing runs via
+	 * {@link #flushDeferredChangeLogBatchIfNeeded(String)} before the next savepoint is set.
 	 * @param frameObj frame token returned by {@link #beginDeferredChangeLogFrame(String)}
 	 * @param commit true to keep entries, false to discard them
 	 */
@@ -3483,9 +3499,6 @@ public abstract class PO
 			parent.addAll(frame.batch());
 		} else {
 			state.batch.addAll(frame.batch());
-			if (s_deferredChangeLogState.get() == state && state.batch.getCount() >= DEFERRED_CHANGELOG_FLUSH_THRESHOLD) {
-				flushDeferredChangeLogBatch();
-			}
 		}
 	}
 
@@ -4848,7 +4861,9 @@ public abstract class PO
 		Trx localTrx = null;
 		Trx trx = null;
 		Savepoint savepoint = null;
+		Object deferredChangeLogFrame = null;
 		boolean success = false;
+		boolean deleteSucceeded = false;
 		try
 		{
 
@@ -4878,7 +4893,11 @@ public abstract class PO
 			{
 				// If not a localTrx we need to set a savepoint for rollback
 				if (localTrx == null)
+				{
+					flushDeferredChangeLogBatchIfNeeded(m_trxName);
 					savepoint = trx.setSavepoint(null);
+					deferredChangeLogFrame = beginDeferredChangeLogFrame(m_trxName);
+				}
 				
 				if (!beforeDelete())
 				{
@@ -5163,6 +5182,7 @@ public abstract class PO
 				}
 
 				resetStateAfterDelete();
+				deleteSucceeded = true;
 			}
 		}
 		finally
@@ -5184,6 +5204,10 @@ public abstract class PO
 				}
 				savepoint = null;
 				trx = null;
+				if (deferredChangeLogFrame != null)
+				{
+					endDeferredChangeLogFrame(deferredChangeLogFrame, deleteSucceeded);
+				}
 			}
 		}
 		return success;
