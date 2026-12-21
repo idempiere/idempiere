@@ -107,6 +107,23 @@ public class MTabCustomization extends X_AD_Tab_Customization {
 	public static boolean saveData(Properties ctx, int AD_Tab_ID, int AD_User_ID, String Custom, String DisplayedGrid, String trxName, boolean isQuickForm) {
 		return saveData(ctx, AD_Tab_ID, AD_User_ID, Custom, DisplayedGrid, trxName, isQuickForm, null, null);
 	}
+
+	/**
+	 * Save Tab Customization Data
+	 *
+	 * @param ctx - Context
+	 * @param AD_Tab_ID - Tab ID
+	 * @param AD_User_ID - User ID
+	 * @param Custom - Customized Field IDs with it's Size
+	 * @param DisplayedGrid - Default preference of Grid view
+	 * @param trxName - Transaction
+	 * @param isQuickForm - Is Quick Form
+	 * @param isAutoHide - is auto hide empty column
+	 * @return True if save successfully
+	 */
+	public static boolean saveData(Properties ctx, int AD_Tab_ID, int AD_User_ID, String Custom, String DisplayedGrid, String trxName, boolean isQuickForm, String isAutoHide) {
+	    return saveData(ctx, AD_Tab_ID, AD_User_ID, Custom, DisplayedGrid, trxName, isQuickForm, isAutoHide, null);
+	}
 	
 	/**
 	 * Save Tab Customization Data
@@ -119,6 +136,7 @@ public class MTabCustomization extends X_AD_Tab_Customization {
 	 * @param trxName - Transaction
 	 * @param isQuickForm - Is Quick Form
 	 * @param isAutoHide - is auto hide empty column
+	 * @param displayedDetailGrid - Default preference of Grid view in detail tabs
 	 * @return True if save successfully
 	 */
 	public static boolean saveData(Properties ctx, int AD_Tab_ID, int AD_User_ID, String Custom, String DisplayedGrid, String trxName, boolean isQuickForm, String isAutoHide, String displayedDetailGrid) {
@@ -135,7 +153,8 @@ public class MTabCustomization extends X_AD_Tab_Customization {
 		tabCust.setCustom(Custom);
 		tabCust.setIsDisplayedGrid(DisplayedGrid);
 		tabCust.setIsAutoHideEmptyColumn(isAutoHide);
-		tabCust.setIsDisplayedGridInDetail(displayedDetailGrid);
+		if (displayedDetailGrid != null)
+			tabCust.setIsDisplayedGridInDetail(displayedDetailGrid);
 
 		if (Util.isEmpty(tabCust.getCustom(), true))
 			return tabCust.delete(true);
