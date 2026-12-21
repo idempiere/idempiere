@@ -14,11 +14,11 @@
 		<idempiere.home>..</idempiere.home>
 		<skipTests>true</skipTests>
 		<sonar.skip>true</sonar.skip>
-		<p1>-Djunit.jupiter.execution.parallel.enabled=false</p1>
-		<p2>-Djunit.jupiter.execution.parallel.mode.default=concurrent</p2>
+		<junit.parallel>false</junit.parallel>
+		<p2>-Djunit.jupiter.execution.parallel.mode.default=same_thread</p2>
 		<p3>-Djunit.jupiter.execution.parallel.config.strategy=fixed</p3>
 		<p4>-Djunit.jupiter.execution.parallel.config.fixed.parallelism=4</p4>
-		<p5>-Djunit.jupiter.execution.parallel.mode.classes.default=same_thread</p5>
+		<p5>-Djunit.jupiter.execution.parallel.mode.classes.default=concurrent</p5>
 	</properties>
 
 	<build>
@@ -97,7 +97,7 @@
 				<artifactId>tycho-surefire-plugin</artifactId>
 				<configuration>
 					<argLine>
-						-DIDEMPIERE_HOME=${idempiere.home} ${p1} ${p2} ${p3} ${p4} ${p5} ${tycho.testArgLine}
+						-DIDEMPIERE_HOME=${idempiere.home} -Djunit.jupiter.execution.parallel.enabled=${junit.parallel} ${p2} ${p3} ${p4} ${p5} ${tycho.testArgLine}
 					</argLine>
 					<testRuntime>default</testRuntime>
 					<skipTests>${skipTests}</skipTests>
