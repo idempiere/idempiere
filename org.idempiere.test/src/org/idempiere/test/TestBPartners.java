@@ -41,6 +41,7 @@ import org.compiere.model.Query;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
+import org.compiere.util.Trx;
 
 /**
  * Per worker thread copies of shared demo business partners.<br/>
@@ -126,12 +127,19 @@ public final class TestBPartners {
 					.setParameters(DictionaryIDs.AD_Client.GARDEN_WORLD.id)
 					.list();
 			for (MBPartner bp : list) {
+				// delete each partner and its locations in one transaction, so a failure leaves nothing half deleted
+				Trx trx = Trx.get(Trx.createTrxName("TestBPartners"), true);
 				try {
+					bp.set_TrxName(trx.getTrxName());
 					for (MBPartnerLocation location : bp.getLocations(true))
 						location.deleteEx(true);
 					bp.deleteEx(true);
+					trx.commit(true);
 				} catch (Exception e) {
+					trx.rollback();
 					CLogger.getCLogger(TestBPartners.class).warning("Could not delete " + bp + ": " + e.getMessage());
+				} finally {
+					trx.close();
 				}
 			}
 		} finally {

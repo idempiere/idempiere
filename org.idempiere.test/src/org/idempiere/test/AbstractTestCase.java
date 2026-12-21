@@ -275,10 +275,11 @@ public abstract class AbstractTestCase {
 	 */
 	private static synchronized void allowSequenceGapsForTestClient(ExtensionContext context) {
 		if (!jvmSetupDone) {
-			jvmSetupDone = true;
 			// no test has created a copy yet in this JVM, so these are left over from an earlier run
 			TestBPartners.deleteCopies();
 			Runtime.getRuntime().addShutdownHook(new Thread(AbstractTestCase::cleanupAtJvmEnd, "AbstractTestCase cleanup"));
+			// set only when both succeeded, so a later test class retries after a failure
+			jvmSetupDone = true;
 		}
 		if (gapSequenceParams != null) {
 			int reverted = DB.getSQLValueEx(null, "SELECT COUNT(*) FROM AD_Sequence WHERE IsAllowSequenceGaps='N' AND AD_Sequence_ID IN ("
