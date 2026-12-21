@@ -31,11 +31,13 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.adempiere.base.IServiceHolder;
+import org.adempiere.model.MTabCustomization;
 import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.LayoutUtils;
 import org.adempiere.webui.action.Actions;
 import org.adempiere.webui.action.IAction;
 import org.adempiere.webui.component.ADTabListModel.ADTabLabel;
+import org.adempiere.webui.component.FlexHlayout;
 import org.adempiere.webui.component.Label;
 import org.adempiere.webui.component.Panel;
 import org.adempiere.webui.component.Tab;
@@ -72,7 +74,6 @@ import org.zkoss.zk.ui.sys.ExecutionCtrl;
 import org.zkoss.zk.ui.util.Clients;
 import org.zkoss.zul.A;
 import org.zkoss.zul.Div;
-import org.adempiere.webui.component.FlexHlayout;
 import org.zkoss.zul.Hlayout;
 import org.zkoss.zul.LayoutRegion;
 import org.zkoss.zul.Popup;
@@ -554,6 +555,15 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 		recordToolbar.addEventListener(ON_RECORD_NAVIGATE_EVENT, eventListener);
 		tp.setRecordToolbar(recordToolbar);
 		tp.setADTabpanel(tabPanel);
+
+		boolean displayGrid = true;
+		MTabCustomization tabcust = MTabCustomization.get(Env.getCtx(), Env.getAD_User_ID(Env.getCtx()), tabPanel.getGridTab().getAD_Tab_ID(), null);
+
+		if (tabcust != null && !Util.isEmpty(tabcust.getIsDisplayedGridInDetail()))
+		    displayGrid = MTabCustomization.ISDISPLAYEDGRIDINDETAIL_Yes.equals(tabcust.getIsDisplayedGridInDetail());
+
+		tp.setToggleToFormView(!displayGrid);
+
 		if (tabPanel instanceof ADTabpanel adTabpanel) {
 			tp.addEventListener(ADTabpanel.ON_SWIPE_RIGHT, e -> {
 				RecordToolbar rtb = tp.getRecordToolbar();
@@ -1215,8 +1225,12 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 		 * Update toolbar state after toggle between grid and form view
 		 */
 		public void afterToggle() {
-			if (getPagingControl() != null)
-				getPagingControl().setVisible(!toggleToFormView);
+			if (getPagingControl() != null) {
+			    boolean showPaging = !toggleToFormView
+			            && adTabPanel.getGridView() != null
+			            && adTabPanel.getGridView().isPagingControlVisible();
+			    getPagingControl().setVisible(showPaging);
+			}
 			if (getRecordToolbar() != null) {
 				getRecordToolbar().setVisible(toggleToFormView);
 				if (getRecordToolbar().isVisible())
