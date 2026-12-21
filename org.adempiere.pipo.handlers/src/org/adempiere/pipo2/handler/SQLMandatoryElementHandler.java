@@ -120,8 +120,11 @@ public class SQLMandatoryElementHandler extends AbstractElementHandler {
 		} finally {
 			DB.close(pstmt);
 			pstmt = null;
-			if (invalidateMetaDataCache && ctx.metaDataCache != null) {
-				ctx.metaDataCache.clear();
+			if (invalidateMetaDataCache) {
+				if (ctx.metaDataCache != null)
+					ctx.metaDataCache.clear();
+				if (ctx.tableCache != null)
+					ctx.tableCache.clear();
 			}
 		}
 	}
