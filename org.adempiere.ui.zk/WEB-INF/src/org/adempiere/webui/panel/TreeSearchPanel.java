@@ -70,6 +70,8 @@ import org.zkoss.zul.impl.LabelImageElement;
 public class TreeSearchPanel extends Panel implements EventListener<Event>, TreeDataListener, IdSpace
 {
 	public static final String TREE_ROW_MOVABLE = "tree.row.movable";
+	public static final String ON_POST_MOVE_EVENT = "onPostMove";
+	public static final String TREE_MOVE_POPUP_PENDING = "tree.move.popup.pending";
 
 	/**
 	 * generated serial id
@@ -198,7 +200,7 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
         moveItemBtn.setVisible(false);
         layout.appendChild(moveItemBtn);
         moveItemBtn.addEventListener(Events.ON_CLICK, evt -> onMoveBtnClicked());
-        tree.addEventListener("onPostMove", evt -> onPostMove(evt));
+        tree.addEventListener(ON_POST_MOVE_EVENT, evt -> onPostMove(evt));
         tree.addEventListener(Events.ON_CANCEL, evt -> cancelMove());
         this.addEventListener(Events.ON_CANCEL, evt -> cancelMove());
         this.appendChild(layout);
@@ -219,7 +221,9 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
     	}
     	if (moveItemBtn != null) {
     		moveItemBtn.setSclass("tree-moveitem-btn");
+    		moveItemBtn.removeAttribute("draggedComponent");
     	}
+    	tree.removeAttribute(TREE_MOVE_POPUP_PENDING);
     	Treeitem ti = tree.getSelectedItem();
     	if (ti != null)
     		ti.focus();
@@ -253,6 +257,9 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
 			Component dragged = (Component) moveItemBox.getAttribute("draggedComponent");
 			if (selectedRow == null || dragged == null || dragged.getPage() == null || selectedRow == dragged) {
 				cancelMove();
+				if (selectedRow != dragged) {
+					Events.postEvent(Events.ON_SELECT, tree, selected);
+				}
 				return;
 			}
 			clearMovingRowStyle(dragged);
@@ -261,8 +268,9 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
 			moveItemBox = null;
 			moveItemBtn.setSclass("tree-moveitem-btn");
 			moveItemBtn.setAttribute("draggedComponent", dragged);
+			tree.removeAttribute(TREE_MOVE_POPUP_PENDING);
 			Events.postEvent(event);
-			Events.postEvent("onPostMove", tree, selected);						
+			Events.postEvent(ON_POST_MOVE_EVENT, tree, selected);						
 		}
 	}
     
@@ -271,19 +279,48 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
      * @param evt
      */
     private void onPostMove(Event evt) {
-    	Treeitem item = (Treeitem) evt.getData();
+    	if (Boolean.TRUE.equals(tree.getAttribute(TREE_MOVE_POPUP_PENDING)))
+    		return;
     	Treerow dragged = (Treerow) moveItemBtn.removeAttribute("draggedComponent");
-    	if (dragged == null || item == null) return;
+    	if (dragged == null)
+    		return;
     	Treeitem draggedItem = (Treeitem) dragged.getParent();
-    	if (draggedItem == null) return;
-    	if (item.getNextSibling() != null) {
-    		Treeitem next = (Treeitem) item.getNextSibling();
-    		if (next.getValue() != null && next.getValue().equals(draggedItem.getValue())) {
-	    		tree.setSelectedItem(next);
-	        	next.focus();
-	        	Events.postEvent(Events.ON_SELECT, tree, next);
+    	Treeitem item = evt.getData() instanceof Treeitem ? (Treeitem) evt.getData() : null;
+    	Treeitem movedItem = null;
+    	if (draggedItem != null && draggedItem.getValue() != null && item != null) {
+    		if (item.getPage() != null && draggedItem.getValue().equals(item.getValue())) {
+    			movedItem = item;
+    		} else if (item.getNextSibling() instanceof Treeitem) {
+    			Treeitem next = (Treeitem) item.getNextSibling();
+    			if (next.getValue() != null && next.getValue().equals(draggedItem.getValue())) {
+    				movedItem = next;
+    			}
     		}
-    	}    	
+    	}
+    	if (movedItem != null) {
+    		select(movedItem);
+    		movedItem.focus();
+    		Events.postEvent(Events.ON_SELECT, tree, movedItem);
+    	} else if (item == null || tree.getSelectedItem() == item) {
+    		reconcileSelection(draggedItem);
+    	}
+    }
+
+    /**
+     * Restore source selection (or synchronize current selection) when a move does not complete
+     * @param sourceItem original dragged tree item
+     */
+    private void reconcileSelection(Treeitem sourceItem) {
+    	if (sourceItem != null && sourceItem.getPage() != null && sourceItem.getTree() == tree) {
+    		select(sourceItem);
+    		sourceItem.focus();
+    		Events.postEvent(Events.ON_SELECT, tree, sourceItem);
+    	} else {
+    		Treeitem current = tree.getSelectedItem();
+    		if (current != null && current.getPage() != null) {
+    			Events.postEvent(Events.ON_SELECT, tree, current);
+    		}
+    	}
     }
 
     /**

@@ -18,6 +18,7 @@ import org.adempiere.webui.adwindow.ADTabpanel;
 import org.adempiere.webui.adwindow.ADWindow;
 import org.adempiere.webui.adwindow.ADWindowContent;
 import org.adempiere.webui.adwindow.IADTabpanel;
+import org.adempiere.webui.panel.TreeSearchPanel;
 import org.adempiere.webui.session.SessionManager;
 import org.adempiere.webui.util.TreeUtils;
 import org.adempiere.webui.window.Dialog;
@@ -35,6 +36,7 @@ import org.zkoss.zk.ui.event.DropEvent;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
+import org.zkoss.zk.ui.event.OpenEvent;
 import org.zkoss.zk.ui.util.Clients;
 import org.zkoss.zul.DefaultTreeNode;
 import org.zkoss.zul.Menuitem;
@@ -123,6 +125,19 @@ public class ADTreeOnDropListener implements EventListener<Event> {
 			menuItem.setParent(popup);
 			menuItem.addEventListener(Events.ON_CLICK, listener);
 
+			tree.setAttribute(TreeSearchPanel.TREE_MOVE_POPUP_PENDING, Boolean.TRUE);
+			popup.addEventListener(Events.ON_OPEN, evt -> {
+				if (evt instanceof OpenEvent && !((OpenEvent) evt).isOpen()) {
+					Events.postEvent("onPopupCloseCheck", popup, null);
+				}
+			});
+			popup.addEventListener("onPopupCloseCheck", evt -> {
+				popup.detach();
+				if (!listener.isActionTaken() && Boolean.TRUE.equals(tree.removeAttribute(TreeSearchPanel.TREE_MOVE_POPUP_PENDING))) {
+					Events.postEvent(TreeSearchPanel.ON_POST_MOVE_EVENT, tree, toItem);
+				}
+			});
+
 			popup.setPage(tree.getPage());
 			popup.open(toItem.getTreerow());
 		}
@@ -151,7 +166,7 @@ public class ADTreeOnDropListener implements EventListener<Event> {
 	 * @param toNode
 	 * @param moveInto true to insert movingNode into summary folder node
 	 */
-	private void moveNode(DefaultTreeNode<Object> movingNode, DefaultTreeNode<Object> toNode, boolean moveInto)
+	private Treeitem moveNode(DefaultTreeNode<Object> movingNode, DefaultTreeNode<Object> toNode, boolean moveInto)
 	{
 		DefaultTreeNode<Object> newParent;
 		int index;		
@@ -180,7 +195,6 @@ public class ADTreeOnDropListener implements EventListener<Event> {
 		{
 			tree.onInitRender();
 		}
-		@SuppressWarnings("unused")
 		Treeitem movingItem = tree.renderItemByPath(path);		
 
 		//	***	Save changes to disk
@@ -237,6 +251,7 @@ public class ADTreeOnDropListener implements EventListener<Event> {
 			trx.close();
 			trx = null;
 		}
+		return movingItem;
 	}
 	
 	/**
@@ -259,17 +274,24 @@ public class ADTreeOnDropListener implements EventListener<Event> {
 	protected class MenuListener implements EventListener<Event> {
 		private DefaultTreeNode<Object> movingNode;
 		private DefaultTreeNode<Object> toNode;
+		private boolean actionTaken;
 		MenuListener(DefaultTreeNode<Object> movingNode, DefaultTreeNode<Object> toNode) {
 			this.movingNode = movingNode;
 			this.toNode = toNode;
 		}
+		public boolean isActionTaken() {
+			return actionTaken;
+		}
 		public void onEvent(Event event) throws Exception {
 			if (Events.ON_CLICK.equals(event.getName()) && event.getTarget() instanceof Menuitem) {
 				Menuitem menuItem = (Menuitem) event.getTarget();
-				if ("InsertAfter".equals(menuItem.getValue())) {
-					moveNode(movingNode, toNode, false);
-				} else if ("MoveInto".equals(menuItem.getValue())) {
-					moveNode(movingNode, toNode, true);
+				if ("InsertAfter".equals(menuItem.getValue()) || "MoveInto".equals(menuItem.getValue())) {
+					actionTaken = true;
+					boolean wasPending = Boolean.TRUE.equals(tree.removeAttribute(TreeSearchPanel.TREE_MOVE_POPUP_PENDING));
+					Treeitem movedItem = moveNode(movingNode, toNode, "MoveInto".equals(menuItem.getValue()));
+					if (wasPending) {
+						Events.postEvent(TreeSearchPanel.ON_POST_MOVE_EVENT, tree, movedItem);
+					}
 				}
 			}
 		}
