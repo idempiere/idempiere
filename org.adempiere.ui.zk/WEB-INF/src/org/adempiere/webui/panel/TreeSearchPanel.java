@@ -227,7 +227,7 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
     	tree.removeAttribute(TREE_MOVE_POPUP_PENDING);
     	if (wasMoving) {
     		Treeitem ti = tree.getSelectedItem();
-    		if (ti != null)
+    		if (ti != null && ti.getPage() != null)
     			ti.focus();
     	}
     }
@@ -686,6 +686,14 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
 	 * @see TreeDataListener#onChange(TreeDataEvent)
 	 */
 	public void onChange(TreeDataEvent event) {
+		if (moveItemBox != null && event != null) {
+			int type = event.getType();
+			if (type == TreeDataEvent.INTERVAL_ADDED
+					|| type == TreeDataEvent.INTERVAL_REMOVED
+					|| type == TreeDataEvent.STRUCTURE_CHANGED) {
+				cancelMove();
+			}
+		}
 		refreshSearchList();
 	}
 	
