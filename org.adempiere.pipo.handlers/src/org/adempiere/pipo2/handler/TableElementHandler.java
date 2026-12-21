@@ -183,6 +183,23 @@ public class TableElementHandler extends AbstractElementHandler {
 		}
 	}
 	
+	static void flushPendingTables(PIPOContext ctx) throws SAXException {
+		if (ctx == null || ctx.pendingSyncColumns.isEmpty())
+			return;
+		List<Integer> tableIds = new ArrayList<>(ctx.pendingSyncColumns.keySet());
+		TableElementHandler tableHandler = new TableElementHandler();
+		for (int tableId : tableIds) {
+			List<PIPOContext.PendingColumnSync> pendingColumns = ctx.pendingSyncColumns.remove(tableId);
+			ctx.deferredCreateTables.remove(tableId);
+			if (pendingColumns != null && !pendingColumns.isEmpty()) {
+				MTable table = ctx.getTable(tableId);
+				if (table != null && !table.isView()) {
+					tableHandler.createPhysicalTable(ctx, table, pendingColumns);
+				}
+			}
+		}
+	}
+
 	void createPhysicalTable(PIPOContext ctx, MTable table, List<PIPOContext.PendingColumnSync> pendingColumns) throws SAXException {
 		Trx trx = Trx.get(getTrxName(ctx), true);
 		boolean tableExists;

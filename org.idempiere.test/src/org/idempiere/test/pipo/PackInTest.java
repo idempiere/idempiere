@@ -314,6 +314,10 @@ public class PackInTest extends AbstractTestCase {
 				.append("    <TableName>").append(tableName).append("</TableName>\n")
 				.append("    <Name>").append(tableName).append("</Name>\n")
 				.append("    <AccessLevel>4</AccessLevel>\n")
+				.append("    <SQLStatement type=\"custom\">\n")
+				.append("      <DBType>ALL</DBType>\n")
+				.append("      <statement>CREATE TABLE ").append(tableName).append(" (").append(idColName).append(" NUMERIC(10) NOT NULL)</statement>\n")
+				.append("    </SQLStatement>\n")
 				.append("    <AD_Column type=\"table\">\n")
 				.append("      <EntityType>U</EntityType>\n")
 				.append("      <AD_Column_UU>").append(idColUU).append("</AD_Column_UU>\n")
@@ -335,11 +339,7 @@ public class PackInTest extends AbstractTestCase {
 				.append("      <AD_Reference_ID reference=\"id\" reference-key=\"AD_Reference\">").append(SystemIDs.REFERENCE_DATATYPE_STRING).append("</AD_Reference_ID>\n")
 				.append("      <FieldLength>40</FieldLength>\n")
 				.append("      <IsSyncDatabase>Y</IsSyncDatabase>\n")
-				.append("    </AD_Column>\n")
-				.append("    <SQLStatement type=\"custom\">\n")
-				.append("      <DBType>ALL</DBType>\n")
-				.append("      <statement>CREATE TABLE ").append(tableName).append(" (").append(idColName).append(" NUMERIC(10) NOT NULL)</statement>\n")
-				.append("    </SQLStatement>\n");
+				.append("    </AD_Column>\n");
 		if (withIndex) {
 			xml.append("    <AD_TableIndex type=\"table\">\n")
 					.append("      <EntityType>U</EntityType>\n")
@@ -384,6 +384,115 @@ public class PackInTest extends AbstractTestCase {
 					DB.executeUpdateEx("DELETE FROM AD_TableIndex WHERE AD_Table_ID IN (SELECT AD_Table_ID FROM AD_Table WHERE TableName=?)", new Object[] {tableName}, null);
 					DB.executeUpdateEx("DELETE FROM AD_Column WHERE AD_Table_ID IN (SELECT AD_Table_ID FROM AD_Table WHERE TableName=?)", new Object[] {tableName}, null);
 					DB.executeUpdateEx("DELETE FROM AD_Element WHERE ColumnName IN (?, ?)", new Object[] {idColName, extraColName}, null);
+					DB.executeUpdateEx("DELETE FROM AD_Table WHERE TableName=?", new Object[] {tableName}, null);
+					DB.executeUpdateEx("DELETE FROM AD_Sequence WHERE Name=?", new Object[] {tableName}, null);
+					DB.executeUpdateEx("DROP TABLE " + tableName, null);
+				} catch (Exception e) {
+					e.printStackTrace();
+				}
+			}
+		}
+	}
+
+	@Test
+	void testPendingSchemaFlushedBeforeNestedSQL() throws Exception {
+		verifyPendingSchemaFlushedBeforeNestedSQL("SQLMandatory");
+		verifyPendingSchemaFlushedBeforeNestedSQL("SQLStatement");
+	}
+
+	private void verifyPendingSchemaFlushedBeforeNestedSQL(String sqlTag) throws Exception {
+		String suffix = String.valueOf(System.nanoTime() % 1_000_000_000L);
+		String tableName = "ZZZ_PIPO_SQLF_" + suffix;
+		String idColName = tableName + "_ID";
+		String col1Name = "ColBeforeSQL";
+		String col2Name = "ColAfterSQL";
+		String packageName = "zzzTestPendingSchemaBefore" + sqlTag + "_" + suffix;
+
+		String tableUU = UUID.randomUUID().toString();
+		String idColUU = UUID.randomUUID().toString();
+		String col1UU = UUID.randomUUID().toString();
+		String col2UU = UUID.randomUUID().toString();
+
+		Properties sysCtx = new Properties();
+		sysCtx.putAll(Env.getCtx());
+		Env.setContext(sysCtx, Env.AD_CLIENT_ID, 0);
+		Env.setContext(sysCtx, Env.AD_ORG_ID, 0);
+
+		String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+				+ "<idempiere Name=\"" + packageName + "\" Version=\"1.0.0\" idempiereVersion=\"\" DataBaseVersion=\"\""
+				+ " Description=\"Test schema flush before nested SQL\" Author=\"PackInTest\" AuthorEmail=\"test@example.com\""
+				+ " CreatedDate=\"2026-04-13 15:51:18.0\" UpdatedDate=\"2026-04-29 14:51:32.596\" PackOutVersion=\"100\" UpdateDictionary=\"false\""
+				+ " Client=\"0-SYSTEM-System\" AD_Client_UU=\"00000000-0000-0000-0000-000000000000\">\n"
+				+ "  <AD_Table type=\"table\">\n"
+				+ "    <EntityType>U</EntityType>\n"
+				+ "    <AD_Table_UU>" + tableUU + "</AD_Table_UU>\n"
+				+ "    <TableName>" + tableName + "</TableName>\n"
+				+ "    <Name>" + tableName + "</Name>\n"
+				+ "    <AccessLevel>4</AccessLevel>\n"
+				+ "    <AD_Column type=\"table\">\n"
+				+ "      <EntityType>U</EntityType>\n"
+				+ "      <AD_Column_UU>" + idColUU + "</AD_Column_UU>\n"
+				+ "      <AD_Table_ID reference=\"uuid\" reference-key=\"AD_Table\">" + tableUU + "</AD_Table_ID>\n"
+				+ "      <ColumnName>" + idColName + "</ColumnName>\n"
+				+ "      <Name>" + idColName + "</Name>\n"
+				+ "      <AD_Reference_ID reference=\"id\" reference-key=\"AD_Reference\">" + SystemIDs.REFERENCE_DATATYPE_INTEGER + "</AD_Reference_ID>\n"
+				+ "      <FieldLength>10</FieldLength>\n"
+				+ "      <IsKey>Y</IsKey>\n"
+				+ "      <IsMandatory>Y</IsMandatory>\n"
+				+ "      <IsSyncDatabase>Y</IsSyncDatabase>\n"
+				+ "    </AD_Column>\n"
+				+ "    <AD_Column type=\"table\">\n"
+				+ "      <EntityType>U</EntityType>\n"
+				+ "      <AD_Column_UU>" + col1UU + "</AD_Column_UU>\n"
+				+ "      <AD_Table_ID reference=\"uuid\" reference-key=\"AD_Table\">" + tableUU + "</AD_Table_ID>\n"
+				+ "      <ColumnName>" + col1Name + "</ColumnName>\n"
+				+ "      <Name>" + col1Name + "</Name>\n"
+				+ "      <AD_Reference_ID reference=\"id\" reference-key=\"AD_Reference\">" + SystemIDs.REFERENCE_DATATYPE_STRING + "</AD_Reference_ID>\n"
+				+ "      <FieldLength>40</FieldLength>\n"
+				+ "      <IsSyncDatabase>Y</IsSyncDatabase>\n"
+				+ "    </AD_Column>\n"
+				+ "    <AD_Column type=\"table\">\n"
+				+ "      <EntityType>U</EntityType>\n"
+				+ "      <AD_Column_UU>" + col1UU + "</AD_Column_UU>\n"
+				+ "      <IsSyncDatabase>Y</IsSyncDatabase>\n"
+				+ "    </AD_Column>\n"
+				+ "    <" + sqlTag + " type=\"custom\">\n"
+				+ "      <DBType>ALL</DBType>\n"
+				+ "      <statement>INSERT INTO " + tableName + " (" + idColName + ", " + col1Name + ") VALUES (1, 'ok')</statement>\n"
+				+ "    </" + sqlTag + ">\n"
+				+ "    <AD_Column type=\"table\">\n"
+				+ "      <EntityType>U</EntityType>\n"
+				+ "      <AD_Column_UU>" + col2UU + "</AD_Column_UU>\n"
+				+ "      <AD_Table_ID reference=\"uuid\" reference-key=\"AD_Table\">" + tableUU + "</AD_Table_ID>\n"
+				+ "      <ColumnName>" + col2Name + "</ColumnName>\n"
+				+ "      <Name>" + col2Name + "</Name>\n"
+				+ "      <AD_Reference_ID reference=\"id\" reference-key=\"AD_Reference\">" + SystemIDs.REFERENCE_DATATYPE_STRING + "</AD_Reference_ID>\n"
+				+ "      <FieldLength>40</FieldLength>\n"
+				+ "      <IsSyncDatabase>Y</IsSyncDatabase>\n"
+				+ "    </AD_Column>\n"
+				+ "  </AD_Table>\n"
+				+ "</idempiere>\n";
+
+		Path file = createPackageFile(xml);
+		PackIn packIn = newPackIn(file, packageName);
+		try {
+			try (MockedStatic<MSysConfig> mocked = Mockito.mockStatic(MSysConfig.class, Mockito.CALLS_REAL_METHODS)) {
+				stubNotifierSettings(mocked);
+				String msg = packIn.importXML(file.toString(), sysCtx, getTrxName());
+				assertTrue(msg.startsWith("Processed="), msg);
+			}
+			int insertedCount = DB.getSQLValueEx(getTrxName(), "SELECT COUNT(*) FROM " + tableName + " WHERE " + idColName + "=1 AND " + col1Name + "='ok'");
+			assertEquals(1, insertedCount, sqlTag + " nested after synchronized columns must see the created physical table");
+			assertTrue(physicalColumnExists(tableName, col2Name, getTrxName()),
+					"Column after nested " + sqlTag + " must still be synced to the physical table");
+			assertImportDetailSuccess(packIn.getAD_Package_Imp_ID(), sqlTag, sqlTag);
+		} finally {
+			rollback();
+			cleanup(packageName, packIn.getAD_Package_Imp_ID());
+			if (DB.isOracle()) {
+				try {
+					DB.executeUpdateEx("DELETE FROM AD_Column WHERE AD_Table_ID IN (SELECT AD_Table_ID FROM AD_Table WHERE TableName=?)", new Object[] {tableName}, null);
+					DB.executeUpdateEx("DELETE FROM AD_Element WHERE ColumnName IN (?, ?, ?)", new Object[] {idColName, col1Name, col2Name}, null);
 					DB.executeUpdateEx("DELETE FROM AD_Table WHERE TableName=?", new Object[] {tableName}, null);
 					DB.executeUpdateEx("DELETE FROM AD_Sequence WHERE Name=?", new Object[] {tableName}, null);
 					DB.executeUpdateEx("DROP TABLE " + tableName, null);

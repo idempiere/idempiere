@@ -60,6 +60,12 @@ public class SQLMandatoryElementHandler extends AbstractElementHandler {
 			sql = sql.substring(0, sql.length() - 1);
 		sql = Env.parseContext(Env.getCtx(), 0, sql, false);
 		int count = 0;
+		boolean executeForDB = DBType.equals("ALL")
+				|| (DB.isOracle() && DBType.equals("Oracle"))
+				|| (DB.isPostgreSQL() && (DBType.equals("Postgres") || DBType.equals("PostgreSQL")));
+		if (executeForDB) {
+			TableElementHandler.flushPendingTables(ctx);
+		}
 		boolean invalidateMetaDataCache = false;
 		PreparedStatement pstmt = null;
 		X_AD_Package_Imp_Detail impDetail = createImportDetail(ctx, element.qName, "", 0);
