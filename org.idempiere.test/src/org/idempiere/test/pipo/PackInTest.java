@@ -273,6 +273,7 @@ public class PackInTest extends AbstractTestCase {
 				try {
 					DB.executeUpdateEx("DELETE FROM AD_Column WHERE AD_Table_ID IN (SELECT AD_Table_ID FROM AD_Table WHERE TableName=?)", new Object[] {tableName}, null);
 					DB.executeUpdateEx("DELETE FROM AD_Table WHERE TableName=?", new Object[] {tableName}, null);
+					DB.executeUpdateEx("DELETE FROM AD_Sequence WHERE Name=?", new Object[] {tableName}, null);
 					DB.executeUpdateEx("DROP TABLE " + tableName, null);
 				} catch (Exception e) {
 					e.printStackTrace();
