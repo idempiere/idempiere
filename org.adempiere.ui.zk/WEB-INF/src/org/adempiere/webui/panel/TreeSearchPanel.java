@@ -214,6 +214,7 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
      * Cancel active move mode if any
      */
     public void cancelMove() {
+    	boolean wasMoving = moveItemBox != null;
     	if (moveItemBox != null) {
     		clearMovingRowStyle((Component) moveItemBox.getAttribute("draggedComponent"));
     		moveItemBox.detach();
@@ -224,9 +225,11 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
     		moveItemBtn.removeAttribute("draggedComponent");
     	}
     	tree.removeAttribute(TREE_MOVE_POPUP_PENDING);
-    	Treeitem ti = tree.getSelectedItem();
-    	if (ti != null)
-    		ti.focus();
+    	if (wasMoving) {
+    		Treeitem ti = tree.getSelectedItem();
+    		if (ti != null)
+    			ti.focus();
+    	}
     }
 
     /**
@@ -397,15 +400,12 @@ public class TreeSearchPanel extends Panel implements EventListener<Event>, Tree
         {
         	tree.getModel().addTreeDataListener(this);
         }
+        cancelMove();
         if (moveItemBtn != null)
         {
         	Object model = tree.getModel();
         	boolean movable = model instanceof SimpleTreeModel && ((SimpleTreeModel) model).isItemDraggable();
         	moveItemBtn.setVisible(movable);
-        	if (!movable)
-        	{
-        		cancelMove();
-        	}
         }
     }
 
