@@ -87,6 +87,8 @@ public class MChangeLog extends X_AD_ChangeLog
 	{
 		if (tempDocumentNo == null)
 			return;
+		if (trx != null && PO.updateDeferredDocumentNoChangeLog(tempDocumentNo, docNo, trx.getTrxName()))
+			return;
 		ChangeLogKey key = s_deferredDocumentNoChangeLogKeys.remove(tempDocumentNo);
 		if (key == null)
 			return;

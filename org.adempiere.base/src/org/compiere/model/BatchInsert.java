@@ -287,6 +287,13 @@ public class BatchInsert<T extends PO> implements IBatchOperation<T> {
 		}
 	}
 
+	/**
+	 * @return pending POs in this batch
+	 */
+	List<T> getPOList() {
+		return m_list;
+	}
+
 	@Override
 	public boolean isEmpty() {
 		return m_list.isEmpty();

@@ -3562,6 +3562,44 @@ public abstract class PO
 	}
 
 	/**
+	 * Update any staged deferred insert {@link MChangeLog} whose NewValue matches the given
+	 * temporary DocumentNo, covering both active staging frames and the merged batch.
+	 * @param tempDocumentNo temporary DocumentNo value
+	 * @param docNo generated DocumentNo value
+	 * @param trxName transaction name
+	 * @return true if a staged change log entry was found and updated
+	 */
+	static boolean updateDeferredDocumentNoChangeLog(String tempDocumentNo, String docNo, String trxName) {
+		if (tempDocumentNo == null)
+			return false;
+		DeferredChangeLogState state = getDeferredChangeLogState(trxName);
+		if (state == null)
+			return false;
+		boolean updated = false;
+		for (BatchInsert<MChangeLog> frameBatch : state.stagedFrames) {
+			if (updateTempDocumentNoInBatch(frameBatch, tempDocumentNo, docNo))
+				updated = true;
+		}
+		if (updateTempDocumentNoInBatch(state.batch, tempDocumentNo, docNo))
+			updated = true;
+		return updated;
+	}
+
+	private static boolean updateTempDocumentNoInBatch(BatchInsert<MChangeLog> batch, String tempDocumentNo, String docNo) {
+		if (batch == null || batch.isEmpty())
+			return false;
+		boolean updated = false;
+		for (MChangeLog cl : batch.getPOList()) {
+			if (MChangeLog.EVENTCHANGELOG_Insert.equals(cl.getEventChangeLog())
+					&& tempDocumentNo.equals(cl.getNewValue())) {
+				cl.setNewValue(docNo);
+				updated = true;
+			}
+		}
+		return updated;
+	}
+
+	/**
 	 * Perform DB update
 	 * @param withValues true to create statement with column values, false to use parameter binding (i.e with ?)
 	 * @return true if success

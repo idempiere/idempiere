@@ -75,6 +75,7 @@ import org.compiere.model.MChangeLog;
 import org.compiere.model.MClient;
 import org.compiere.model.MClientShare;
 import org.compiere.model.MColumn;
+import org.compiere.model.MDocType;
 import org.compiere.model.MImage;
 import org.compiere.model.MMessage;
 import org.compiere.model.MOrder;
@@ -85,6 +86,7 @@ import org.compiere.model.MProductCategoryAcct;
 import org.compiere.model.MProductionLine;
 import org.compiere.model.MReplenish;
 import org.compiere.model.MRole;
+import org.compiere.model.MSequence;
 import org.compiere.model.MSession;
 import org.compiere.model.MSysConfig;
 import org.compiere.model.MTable;
@@ -2630,6 +2632,85 @@ public class POTest extends AbstractTestCase
 						.setParameters(MTest.Table_ID, nestedInRollbackId[0])
 						.count();
 				assertEquals(0, innerRollbackLogs, "Nested frame change logs should be discarded when trx rolls back");
+			} finally {
+				PO.endDeferredChangeLogBatch(false);
+			}
+		}
+	}
+
+	@Test
+	void testDeferredChangeLogUpdatesTempDocumentNo() {
+		MSession.create(Env.getCtx());
+		MDocType stdOrderDt = new MDocType(MDocType.get(DictionaryIDs.C_DocType.STANDARD_ORDER.id));
+		stdOrderDt.setIsLazyGenerateDocNo("Y");
+		int docNoColId = MColumn.getColumn_ID(MOrder.Table_Name, MOrder.COLUMNNAME_DocumentNo);
+
+		try (MockedStatic<MSysConfig> msConfigMock = Mockito.mockStatic(MSysConfig.class, Mockito.CALLS_REAL_METHODS);
+			 MockedStatic<MChangeLog> changeLogMock = Mockito.mockStatic(MChangeLog.class, Mockito.CALLS_REAL_METHODS);
+			 MockedStatic<MDocType> docTypeMock = Mockito.mockStatic(MDocType.class, Mockito.CALLS_REAL_METHODS)) {
+			msConfigMock.when(() -> MSysConfig.getValue(MSysConfig.SYSTEM_INSERT_CHANGELOG, "N", getAD_Client_ID()))
+					.thenReturn("Y");
+			changeLogMock.when(() -> MChangeLog.isLogged(MOrder.Table_ID)).thenReturn(true);
+			docTypeMock.when(() -> MDocType.get(DictionaryIDs.C_DocType.STANDARD_ORDER.id)).thenReturn(stdOrderDt);
+			docTypeMock.when(() -> MDocType.get(any(), eq(DictionaryIDs.C_DocType.STANDARD_ORDER.id))).thenReturn(stdOrderDt);
+
+			PO.beginDeferredChangeLogBatch(getTrxName());
+			try {
+				// 1. DocumentNo resolved after save() (entry is in merged state.batch before flush)
+				MOrder order1 = new MOrder(Env.getCtx(), 0, getTrxName());
+				order1.setC_BPartner_ID(DictionaryIDs.C_BPartner.C_AND_W.id);
+				order1.setDateOrdered(new Timestamp(System.currentTimeMillis()));
+				order1.setDateAcct(order1.getDateOrdered());
+				order1.setIsSOTrx(true);
+				order1.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
+				order1.saveEx();
+
+				// Trigger deferred DocumentNo generation before flushing deferred change logs
+				String actualDocNo1 = order1.getDocumentNo();
+				assertNotNull(actualDocNo1);
+				assertFalse(MSequence.isTemporaryDocumentNo(actualDocNo1), "DocumentNo should be resolved from sequence");
+
+				// 2. DocumentNo resolved inside afterSave() (entry is still in active stagedFrames)
+				String[] docNoInAfterSave = new String[1];
+				MOrder order2 = new MOrder(Env.getCtx(), 0, getTrxName()) {
+					private static final long serialVersionUID = 1L;
+					@Override
+					protected boolean afterSave(boolean newRecord, boolean success) {
+						boolean ok = super.afterSave(newRecord, success);
+						if (ok && newRecord) {
+							docNoInAfterSave[0] = getDocumentNo();
+						}
+						return ok;
+					}
+				};
+				order2.setC_BPartner_ID(DictionaryIDs.C_BPartner.C_AND_W.id);
+				order2.setDateOrdered(new Timestamp(System.currentTimeMillis()));
+				order2.setDateAcct(order2.getDateOrdered());
+				order2.setIsSOTrx(true);
+				order2.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
+				order2.saveEx();
+
+				assertNotNull(docNoInAfterSave[0]);
+				assertFalse(MSequence.isTemporaryDocumentNo(docNoInAfterSave[0]),
+						"DocumentNo read inside afterSave should be resolved from sequence");
+
+				PO.flushDeferredChangeLogBatch();
+
+				MChangeLog cl1 = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=? AND AD_Column_ID=? AND EventChangeLog=?", getTrxName())
+						.setParameters(MOrder.Table_ID, order1.get_ID(), docNoColId, MChangeLog.EVENTCHANGELOG_Insert)
+						.first();
+				assertNotNull(cl1, "Insert change log for order1 DocumentNo should exist");
+				assertEquals(actualDocNo1, cl1.getNewValue(),
+						"Deferred insert change log should record resolved DocumentNo instead of temporary value");
+
+				MChangeLog cl2 = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=? AND AD_Column_ID=? AND EventChangeLog=?", getTrxName())
+						.setParameters(MOrder.Table_ID, order2.get_ID(), docNoColId, MChangeLog.EVENTCHANGELOG_Insert)
+						.first();
+				assertNotNull(cl2, "Insert change log for order2 DocumentNo should exist");
+				assertEquals(docNoInAfterSave[0], cl2.getNewValue(),
+						"Staged frame insert change log should record resolved DocumentNo instead of temporary value");
 			} finally {
 				PO.endDeferredChangeLogBatch(false);
 			}
