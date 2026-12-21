@@ -33,6 +33,7 @@ import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.util.ServerContext;
 import org.compiere.model.MBPartner;
 import org.compiere.model.MBPartnerLocation;
@@ -91,21 +92,36 @@ public final class TestBPartners {
 		if (id > 0)
 			return id;
 
-		MBPartner from = new MBPartner(Env.getCtx(), C_BPartner_ID, null);
-		MBPartner to = new MBPartner(Env.getCtx(), 0, null);
-		PO.copyValues(from, to);
-		to.setAD_Org_ID(from.getAD_Org_ID());
-		to.setValue(value);
-		to.setName(from.getName() + " (" + value + ")");
-		to.saveEx();
-		for (MBPartnerLocation fromLocation : from.getLocations(false)) {
-			MBPartnerLocation toLocation = new MBPartnerLocation(to);
-			PO.copyValues(fromLocation, toLocation);
-			toLocation.setAD_Org_ID(fromLocation.getAD_Org_ID());
-			toLocation.setC_BPartner_ID(to.getC_BPartner_ID());
-			toLocation.saveEx();
+		// save the partner and all its locations in one transaction, so a failure leaves no partner without locations
+		Trx trx = Trx.get(Trx.createTrxName("TestBPartners"), true);
+		try {
+			MBPartner from = new MBPartner(Env.getCtx(), C_BPartner_ID, trx.getTrxName());
+			// Query.list throws on a database error, getLocations would return an empty array
+			List<MBPartnerLocation> fromLocations = new Query(Env.getCtx(), MBPartnerLocation.Table_Name, "C_BPartner_ID=? AND IsActive='Y'", trx.getTrxName())
+					.setParameters(C_BPartner_ID)
+					.setOrderBy(MBPartnerLocation.COLUMNNAME_C_BPartner_Location_ID)
+					.list();
+			MBPartner to = new MBPartner(Env.getCtx(), 0, trx.getTrxName());
+			PO.copyValues(from, to);
+			to.setAD_Org_ID(from.getAD_Org_ID());
+			to.setValue(value);
+			to.setName(from.getName() + " (" + value + ")");
+			to.saveEx();
+			for (MBPartnerLocation fromLocation : fromLocations) {
+				MBPartnerLocation toLocation = new MBPartnerLocation(to);
+				PO.copyValues(fromLocation, toLocation);
+				toLocation.setAD_Org_ID(fromLocation.getAD_Org_ID());
+				toLocation.setC_BPartner_ID(to.getC_BPartner_ID());
+				toLocation.saveEx();
+			}
+			trx.commit(true);
+			return to.getC_BPartner_ID();
+		} catch (Exception e) {
+			trx.rollback();
+			throw e instanceof RuntimeException ? (RuntimeException) e : new AdempiereException(e);
+		} finally {
+			trx.close();
 		}
-		return to.getC_BPartner_ID();
 	}
 
 	/**

@@ -48,9 +48,13 @@ public class CacheExpireTest extends AbstractTestCase {
 
 	@Test
 	public void testExpire() {
-		ImmutableIntPOCache<Integer,MProduct> cache	= new ImmutableIntPOCache<Integer,MProduct>(MProduct.Table_Name, 40, 1);	//1 minutes
-		//keep the cache private to this test: CacheMgt.reset() from concurrent tests must not empty it
-		CacheMgt.get().unregister(cache);
+		ImmutableIntPOCache<Integer,MProduct> cache;
+		//keep the cache private to this test: CacheMgt.reset() from concurrent tests must not empty it.
+		//construct and unregister under the CacheMgt lock, so a concurrent reset cannot take it in its list of caches
+		synchronized (CacheMgt.get()) {
+			cache = new ImmutableIntPOCache<Integer,MProduct>(MProduct.Table_Name, 40, 1);	//1 minutes
+			CacheMgt.get().unregister(cache);
+		}
 		cache.put(DictionaryIDs.M_Product.AZALEA_BUSH.id, new MProduct(Env.getCtx(), DictionaryIDs.M_Product.AZALEA_BUSH.id, null));
 		cache.put(DictionaryIDs.M_Product.P_CHAIR.id, new MProduct(Env.getCtx(), DictionaryIDs.M_Product.P_CHAIR.id, null));
 
