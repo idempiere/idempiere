@@ -18,7 +18,9 @@ package org.adempiere.pipo2.handler;
 
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.logging.Level;
 
 import javax.xml.transform.sax.TransformerHandler;
@@ -200,6 +202,52 @@ public class TableElementHandler extends AbstractElementHandler {
 		}
 	}
 
+	private String getSQLCreate(MTable table, List<PIPOContext.PendingColumnSync> pendingColumns) {
+		if (pendingColumns == null || pendingColumns.isEmpty())
+			return table.getSQLCreate();
+		Set<Integer> pendingColumnIds = new HashSet<>(pendingColumns.size());
+		for (PIPOContext.PendingColumnSync pending : pendingColumns) {
+			if (pending.column() != null)
+				pendingColumnIds.add(pending.column().getAD_Column_ID());
+		}
+		MColumn[] allColumns = table.getColumns(true);
+		boolean allIncluded = true;
+		for (MColumn column : allColumns) {
+			if (!column.isVirtualColumn() && !pendingColumnIds.contains(column.getAD_Column_ID())) {
+				allIncluded = false;
+				break;
+			}
+		}
+		if (allIncluded)
+			return table.getSQLCreate();
+
+		StringBuilder sb = new StringBuilder("CREATE TABLE ")
+				.append(table.getTableName()).append(" (");
+		StringBuilder constraints = new StringBuilder();
+		boolean columnAdded = false;
+		for (MColumn column : allColumns) {
+			if (!pendingColumnIds.contains(column.getAD_Column_ID()))
+				continue;
+			String colSQL = column.getSQLDDL();
+			if (colSQL != null) {
+				if (columnAdded)
+					sb.append(", ");
+				else
+					columnAdded = true;
+				sb.append(colSQL);
+			} else {
+				continue;
+			}
+			String constraint = column.getConstraint(table.getTableName());
+			if (constraint != null && constraint.length() > 0)
+				constraints.append(", ").append(constraint);
+		}
+		if (!columnAdded)
+			return null;
+		sb.append(constraints).append(")");
+		return sb.toString();
+	}
+
 	void createPhysicalTable(PIPOContext ctx, MTable table, List<PIPOContext.PendingColumnSync> pendingColumns) throws SAXException {
 		Trx trx = Trx.get(getTrxName(ctx), true);
 		boolean tableExists;
@@ -219,7 +267,7 @@ public class TableElementHandler extends AbstractElementHandler {
 			return;
 		}
 		try {
-			String sql = table.getSQLCreate();
+			String sql = getSQLCreate(table, pendingColumns);
 			if (sql == null || sql.trim().length() == 0) {
 				return;
 			}

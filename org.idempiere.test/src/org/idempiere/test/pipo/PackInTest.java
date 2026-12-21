@@ -400,6 +400,88 @@ public class PackInTest extends AbstractTestCase {
 		verifyPendingSchemaFlushedBeforeNestedSQL("SQLStatement");
 	}
 
+	@Test
+	void testOptOutColumnNotCreatedDuringBulkTableCreate() throws Exception {
+		String suffix = String.valueOf(System.nanoTime() % 1_000_000_000L);
+		String tableName = "ZZZ_PIPO_OPTOUT_" + suffix;
+		String idColName = tableName + "_ID";
+		String optedOutColName = "OptOutCol";
+		String packageName = "zzzTestOptOutCol_" + suffix;
+
+		String tableUU = UUID.randomUUID().toString();
+		String idColUU = UUID.randomUUID().toString();
+		String optedOutColUU = UUID.randomUUID().toString();
+
+		Properties sysCtx = new Properties();
+		sysCtx.putAll(Env.getCtx());
+		Env.setContext(sysCtx, Env.AD_CLIENT_ID, 0);
+		Env.setContext(sysCtx, Env.AD_ORG_ID, 0);
+
+		String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+				+ "<idempiere Name=\"" + packageName + "\" Version=\"1.0.0\" idempiereVersion=\"\" DataBaseVersion=\"\""
+				+ " Description=\"Test IsSyncDatabase=N opt-out during bulk create\" Author=\"PackInTest\" AuthorEmail=\"test@example.com\""
+				+ " CreatedDate=\"2026-04-13 15:51:18.0\" UpdatedDate=\"2026-04-29 14:51:32.596\" PackOutVersion=\"100\" UpdateDictionary=\"false\""
+				+ " Client=\"0-SYSTEM-System\" AD_Client_UU=\"00000000-0000-0000-0000-000000000000\">\n"
+				+ "  <AD_Table type=\"table\">\n"
+				+ "    <EntityType>U</EntityType>\n"
+				+ "    <AD_Table_UU>" + tableUU + "</AD_Table_UU>\n"
+				+ "    <TableName>" + tableName + "</TableName>\n"
+				+ "    <Name>" + tableName + "</Name>\n"
+				+ "    <AccessLevel>4</AccessLevel>\n"
+				+ "    <AD_Column type=\"table\">\n"
+				+ "      <EntityType>U</EntityType>\n"
+				+ "      <AD_Column_UU>" + idColUU + "</AD_Column_UU>\n"
+				+ "      <AD_Table_ID reference=\"uuid\" reference-key=\"AD_Table\">" + tableUU + "</AD_Table_ID>\n"
+				+ "      <ColumnName>" + idColName + "</ColumnName>\n"
+				+ "      <Name>" + idColName + "</Name>\n"
+				+ "      <AD_Reference_ID reference=\"id\" reference-key=\"AD_Reference\">" + SystemIDs.REFERENCE_DATATYPE_INTEGER + "</AD_Reference_ID>\n"
+				+ "      <FieldLength>10</FieldLength>\n"
+				+ "      <IsKey>Y</IsKey>\n"
+				+ "      <IsMandatory>Y</IsMandatory>\n"
+				+ "      <IsSyncDatabase>Y</IsSyncDatabase>\n"
+				+ "    </AD_Column>\n"
+				+ "    <AD_Column type=\"table\">\n"
+				+ "      <EntityType>U</EntityType>\n"
+				+ "      <AD_Column_UU>" + optedOutColUU + "</AD_Column_UU>\n"
+				+ "      <AD_Table_ID reference=\"uuid\" reference-key=\"AD_Table\">" + tableUU + "</AD_Table_ID>\n"
+				+ "      <ColumnName>" + optedOutColName + "</ColumnName>\n"
+				+ "      <Name>" + optedOutColName + "</Name>\n"
+				+ "      <AD_Reference_ID reference=\"id\" reference-key=\"AD_Reference\">" + SystemIDs.REFERENCE_DATATYPE_STRING + "</AD_Reference_ID>\n"
+				+ "      <FieldLength>40</FieldLength>\n"
+				+ "      <IsSyncDatabase>N</IsSyncDatabase>\n"
+				+ "    </AD_Column>\n"
+				+ "  </AD_Table>\n"
+				+ "</idempiere>\n";
+
+		Path file = createPackageFile(xml);
+		PackIn packIn = newPackIn(file, packageName);
+		try {
+			try (MockedStatic<MSysConfig> mocked = Mockito.mockStatic(MSysConfig.class, Mockito.CALLS_REAL_METHODS)) {
+				stubNotifierSettings(mocked);
+				String msg = packIn.importXML(file.toString(), sysCtx, getTrxName());
+				assertTrue(msg.startsWith("Processed="), msg);
+			}
+			assertTrue(physicalColumnExists(tableName, idColName, getTrxName()),
+					"Synchronized key column must exist in the physical table");
+			assertFalse(physicalColumnExists(tableName, optedOutColName, getTrxName()),
+					"Column with IsSyncDatabase=N must not be created during deferred bulk table creation");
+		} finally {
+			rollback();
+			cleanup(packageName, packIn.getAD_Package_Imp_ID());
+			if (DB.isOracle()) {
+				try {
+					DB.executeUpdateEx("DELETE FROM AD_Column WHERE AD_Table_ID IN (SELECT AD_Table_ID FROM AD_Table WHERE TableName=?)", new Object[] {tableName}, null);
+					DB.executeUpdateEx("DELETE FROM AD_Element WHERE ColumnName IN (?, ?)", new Object[] {idColName, optedOutColName}, null);
+					DB.executeUpdateEx("DELETE FROM AD_Table WHERE TableName=?", new Object[] {tableName}, null);
+					DB.executeUpdateEx("DELETE FROM AD_Sequence WHERE Name=?", new Object[] {tableName}, null);
+					DB.executeUpdateEx("DROP TABLE " + tableName, null);
+				} catch (Exception e) {
+					e.printStackTrace();
+				}
+			}
+		}
+	}
+
 	private void verifyPendingSchemaFlushedBeforeNestedSQL(String sqlTag) throws Exception {
 		String suffix = String.valueOf(System.nanoTime() % 1_000_000_000L);
 		String tableName = "ZZZ_PIPO_SQLF_" + suffix;
