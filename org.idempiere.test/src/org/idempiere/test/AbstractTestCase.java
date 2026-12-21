@@ -253,34 +253,80 @@ public abstract class AbstractTestCase {
 		}		
 	}
 	
-	private static boolean sequenceGapsAllowed = false;
+	/** IN (...) placeholders and parameters of the sequences changed by {@link #allowSequenceGapsForTestClient(ExtensionContext)}, null when none are changed */
+	private static String gapSequencePlaceholders = null;
+	private static Object[] gapSequenceParams = null;
+	/** true once the JVM wide setup (leftover clean up and shutdown hook) is done */
+	private static boolean jvmSetupDone = false;
 
 	/**
-	 * Once per test run: let the document number sequences of the test client allow gaps.<br/>
+	 * Let the document number sequences of the test client allow gaps while tests run.<br/>
 	 * Without gaps, a document number is taken with a row lock on AD_Sequence in the test transaction,
 	 * which is only released when the test rolls back. Tests that run in parallel and create the same
 	 * document type then wait for each other, and fail with GenerateDocumentNoTimeOut.
 	 * With gaps, the number is taken in its own short transaction (see IDEMPIERE avoid sequence locks).<br/>
-	 * The sequences changed here are set back to IsAllowSequenceGaps='N' when all tests have finished.
-	 * @param context extension context, used to register the restore at the end of the test run
+	 * A launcher can run the test engine many times in one JVM (Eclipse does), so the end of an engine run
+	 * is not the end of the tests. The sequences changed here are set back to IsAllowSequenceGaps='N', and the
+	 * business partner copies of {@link TestBPartners} are deleted, once, by a JVM shutdown hook.
+	 * Copies left over by an earlier JVM that was killed are deleted before the first test class.<br/>
+	 * On every call (once per test class) it also checks that the sequences still allow gaps, and
+	 * sets them again if something switched them back while tests are still running.
+	 * @param context extension context of the test class
 	 */
 	private static synchronized void allowSequenceGapsForTestClient(ExtensionContext context) {
-		if (sequenceGapsAllowed)
+		if (!jvmSetupDone) {
+			jvmSetupDone = true;
+			// no test has created a copy yet in this JVM, so these are left over from an earlier run
+			TestBPartners.deleteCopies();
+			Runtime.getRuntime().addShutdownHook(new Thread(AbstractTestCase::cleanupAtJvmEnd, "AbstractTestCase cleanup"));
+		}
+		if (gapSequenceParams != null) {
+			int reverted = DB.getSQLValueEx(null, "SELECT COUNT(*) FROM AD_Sequence WHERE IsAllowSequenceGaps='N' AND AD_Sequence_ID IN ("
+					+ gapSequencePlaceholders + ")", gapSequenceParams);
+			if (reverted > 0) {
+				System.out.println("AbstractTestCase: " + reverted + " document sequences were switched back to IsAllowSequenceGaps='N' during the run"
+						+ " (found before " + context.getDisplayName() + "), setting them to 'Y' again");
+				DB.executeUpdateEx("UPDATE AD_Sequence SET IsAllowSequenceGaps='Y' WHERE AD_Sequence_ID IN (" + gapSequencePlaceholders + ")", gapSequenceParams, null);
+				CacheMgt.get().reset(MSequence.Table_Name);
+			}
 			return;
-		sequenceGapsAllowed = true;
+		}
 		final String where = "AD_Client_ID=? AND IsTableID='N' AND IsAllowSequenceGaps='N'";
 		int[] sequenceIds = DB.getIDsEx(null, "SELECT AD_Sequence_ID FROM AD_Sequence WHERE " + where, DictionaryIDs.AD_Client.GARDEN_WORLD.id);
 		if (sequenceIds.length == 0)
 			return;
-		String idList = Arrays.stream(sequenceIds).mapToObj(String::valueOf).collect(Collectors.joining(","));
-		DB.executeUpdateEx("UPDATE AD_Sequence SET IsAllowSequenceGaps='Y' WHERE AD_Sequence_ID IN (" + idList + ")", null);
+		String placeholders = Arrays.stream(sequenceIds).mapToObj(id -> "?").collect(Collectors.joining(","));
+		Object[] params = Arrays.stream(sequenceIds).boxed().toArray();
+		DB.executeUpdateEx("UPDATE AD_Sequence SET IsAllowSequenceGaps='Y' WHERE AD_Sequence_ID IN (" + placeholders + ")", params, null);
 		CacheMgt.get().reset(MSequence.Table_Name);
-		// the root store is closed after the last test of the run
-		context.getRoot().getStore(ExtensionContext.Namespace.GLOBAL).put(AbstractTestCase.class.getName() + ".SequenceGaps",
-				(ExtensionContext.Store.CloseableResource) () -> {
-					DB.executeUpdateEx("UPDATE AD_Sequence SET IsAllowSequenceGaps='N' WHERE AD_Sequence_ID IN (" + idList + ")", null);
-					CacheMgt.get().reset(MSequence.Table_Name);
-				});
+		gapSequencePlaceholders = placeholders;
+		gapSequenceParams = params;
+		System.out.println("AbstractTestCase: set IsAllowSequenceGaps='Y' for " + sequenceIds.length + " document sequences");
+	}
+
+	/**
+	 * JVM shutdown hook: set the sequences changed by {@link #allowSequenceGapsForTestClient(ExtensionContext)} back to
+	 * IsAllowSequenceGaps='N' and delete the business partner copies of {@link TestBPartners}.
+	 * It runs once, after the last test. Failures are printed and do not stop the JVM from ending.
+	 */
+	private static synchronized void cleanupAtJvmEnd() {
+		if (gapSequenceParams != null) {
+			try {
+				int count = DB.executeUpdateEx("UPDATE AD_Sequence SET IsAllowSequenceGaps='N' WHERE AD_Sequence_ID IN (" + gapSequencePlaceholders + ")", gapSequenceParams, null);
+				System.out.println("AbstractTestCase: restored IsAllowSequenceGaps='N' for " + count + " document sequences");
+			} catch (Exception e) {
+				System.out.println("AbstractTestCase: could not restore IsAllowSequenceGaps='N' for " + gapSequenceParams.length
+						+ " document sequences, AD_Sequence_ID IN " + Arrays.toString(gapSequenceParams) + ": " + e);
+			}
+			gapSequencePlaceholders = null;
+			gapSequenceParams = null;
+		}
+		try {
+			int count = TestBPartners.deleteCopiesWithSQL();
+			System.out.println("AbstractTestCase: deleted " + count + " business partner copies of TestBPartners");
+		} catch (Exception e) {
+			System.out.println("AbstractTestCase: could not delete the business partner copies of TestBPartners: " + e);
+		}
 	}
 
 	/**

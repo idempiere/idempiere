@@ -33,7 +33,7 @@ import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Trx;
 import org.idempiere.test.AbstractTestCase;
-import org.idempiere.test.DictionaryIDs;
+import org.idempiere.test.TestBPartners;
 import org.junit.jupiter.api.Test;
 
 /**
@@ -50,12 +50,13 @@ public class DBTrxTimeoutTest extends AbstractTestCase {
 	public void testTrxTimeout() 
 	{
 		try {
-			MBPartner bp = new MBPartner(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id, getTrxName());
+			int joeBlockId = TestBPartners.getJoeBlock().getC_BPartner_ID();
+			MBPartner bp = new MBPartner(Env.getCtx(), joeBlockId, getTrxName());
 			DB.getDatabase().forUpdate(bp, 0);
 
 			Exception exception = null;
 			Trx trx2 = Trx.get(Trx.createTrxName(), true);
-			MBPartner bp2 = new MBPartner(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id, trx2.getTrxName());
+			MBPartner bp2 = new MBPartner(Env.getCtx(), joeBlockId, trx2.getTrxName());
 			try {
 				Thread thread = new Thread (() -> { 
 					try {

@@ -24,14 +24,22 @@
  **********************************************************************/
 package org.idempiere.test;
 
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.adempiere.util.ServerContext;
 import org.compiere.model.MBPartner;
 import org.compiere.model.MBPartnerLocation;
 import org.compiere.model.PO;
 import org.compiere.model.Query;
+import org.compiere.util.CLogger;
+import org.compiere.util.DB;
 import org.compiere.util.Env;
 
 /**
@@ -39,9 +47,10 @@ import org.compiere.util.Env;
  * Completing an invoice or shipment locks the business partner row (credit status and open balance
  * update) until the test transaction rolls back. When tests running in parallel share one partner,
  * such as Patio or Joe Block, they wait for each other and fail with a lock timeout.<br/>
- * Each worker thread gets its own committed copy of the partner, created on first use and reused
- * by later runs (looked up by Value). Tests on the same thread never run at the same time, so they
- * can share the copy. Balances only change inside the test transactions, which are rolled back.
+ * Each worker thread gets its own committed copy of the partner, created on first use (looked up by
+ * Value first, in case an earlier run was stopped before its cleanup). Tests on the same thread never
+ * run at the same time, so they can share the copy. Balances only change inside the test transactions,
+ * which are rolled back. The copies are deleted by {@link #deleteCopiesWithSQL()} when the test JVM ends.
  */
 public final class TestBPartners {
 
@@ -96,5 +105,73 @@ public final class TestBPartners {
 			toLocation.saveEx();
 		}
 		return to.getC_BPartner_ID();
+	}
+
+	/**
+	 * Delete the business partner copies and their locations, including copies left behind by an
+	 * earlier run that was stopped before its cleanup. Called before the first test class.
+	 */
+	public static synchronized void deleteCopies() {
+		copies.clear();
+		// the test context of the thread may already be disposed when this runs
+		Properties ctx = new Properties();
+		Env.setContext(ctx, Env.AD_CLIENT_ID, DictionaryIDs.AD_Client.GARDEN_WORLD.id);
+		Env.setContext(ctx, Env.AD_ORG_ID, DictionaryIDs.AD_Org.HQ.id);
+		Env.setContext(ctx, Env.AD_USER_ID, DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+		Env.setContext(ctx, Env.AD_ROLE_ID, DictionaryIDs.AD_Role.GARDEN_WORLD_ADMIN.id);
+		ServerContext.setCurrentInstance(ctx);
+		try {
+			List<MBPartner> list = new Query(ctx, MBPartner.Table_Name,
+					"AD_Client_ID=? AND (Value LIKE 'UnitTest!_Patio!_%' ESCAPE '!' OR Value LIKE 'UnitTest!_JoeBlock!_%' ESCAPE '!')", null)
+					.setParameters(DictionaryIDs.AD_Client.GARDEN_WORLD.id)
+					.list();
+			for (MBPartner bp : list) {
+				try {
+					for (MBPartnerLocation location : bp.getLocations(true))
+						location.deleteEx(true);
+					bp.deleteEx(true);
+				} catch (Exception e) {
+					CLogger.getCLogger(TestBPartners.class).warning("Could not delete " + bp + ": " + e.getMessage());
+				}
+			}
+		} finally {
+			ServerContext.dispose();
+		}
+	}
+
+	/**
+	 * Delete the business partner copies with plain SQL, in one transaction. Used when the test JVM ends,
+	 * when OSGi has already stopped and PO.delete can no longer be used.<br/>
+	 * Deletes the accounting rows, BP tree nodes and locations created when the copies were saved. The
+	 * C_Location rows are shared with the original business partner (copied by copyValues), so they are kept.
+	 * If anything fails, nothing is deleted and {@link #deleteCopies()} removes the copies before the next run.
+	 * @return number of business partners deleted
+	 * @throws SQLException
+	 */
+	public static synchronized int deleteCopiesWithSQL() throws SQLException {
+		copies.clear();
+		final String bpIds = "SELECT C_BPartner_ID FROM C_BPartner WHERE AD_Client_ID=" + DictionaryIDs.AD_Client.GARDEN_WORLD.id
+				+ " AND (Value LIKE 'UnitTest!_Patio!_%' ESCAPE '!' OR Value LIKE 'UnitTest!_JoeBlock!_%' ESCAPE '!')";
+		final String[] deletes = new String[] {
+				"DELETE FROM C_BP_Customer_Acct WHERE C_BPartner_ID IN (" + bpIds + ")",
+				"DELETE FROM C_BP_Vendor_Acct WHERE C_BPartner_ID IN (" + bpIds + ")",
+				"DELETE FROM C_BP_Employee_Acct WHERE C_BPartner_ID IN (" + bpIds + ")",
+				"DELETE FROM AD_TreeNodeBP WHERE Node_ID IN (" + bpIds + ") AND AD_Tree_ID IN (SELECT AD_Tree_ID FROM AD_Tree WHERE TreeType='BP')",
+				"DELETE FROM C_BPartner_Location WHERE C_BPartner_ID IN (" + bpIds + ")",
+				"DELETE FROM C_BPartner WHERE C_BPartner_ID IN (" + bpIds + ")"
+		};
+		try (Connection conn = DB.createConnection(false, Connection.TRANSACTION_READ_COMMITTED);
+				Statement stmt = conn.createStatement()) {
+			try {
+				int count = 0;
+				for (String sql : deletes)
+					count = stmt.executeUpdate(sql);
+				conn.commit();
+				return count;
+			} catch (SQLException e) {
+				conn.rollback();
+				throw e;
+			}
+		}
 	}
 }
