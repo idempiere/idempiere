@@ -2565,4 +2565,74 @@ public class POTest extends AbstractTestCase
 			}
 		}
 	}
+
+	@Test
+	void testDeferredChangeLogDiscardedOnTrxRollback() {
+		MSession.create(Env.getCtx());
+		try (MockedStatic<MSysConfig> msConfigMock = Mockito.mockStatic(MSysConfig.class, Mockito.CALLS_REAL_METHODS);
+			 MockedStatic<MChangeLog> changeLogMock = Mockito.mockStatic(MChangeLog.class, Mockito.CALLS_REAL_METHODS)) {
+			msConfigMock.when(() -> MSysConfig.getValue(MSysConfig.SYSTEM_INSERT_CHANGELOG, "N", getAD_Client_ID()))
+					.thenReturn("Y");
+			changeLogMock.when(() -> MChangeLog.isLogged(MTest.Table_ID)).thenReturn(true);
+
+			PO.beginDeferredChangeLogBatch(getTrxName());
+			try {
+				// 1. Save a record, then roll back the whole transaction
+				MTest rolledBack = new MTest(Env.getCtx(), "DeferredCL_TrxRollback_" + System.currentTimeMillis(), 10, getTrxName());
+				rolledBack.saveEx();
+				int rolledBackId = rolledBack.get_ID();
+
+				assertTrue(getTrx().rollback(), "Transaction rollback should succeed");
+
+				// 2. Continue using the same trxName after rollback; only post-rollback work should be flushed
+				MTest afterRollback = new MTest(Env.getCtx(), "DeferredCL_AfterTrxRollback_" + System.currentTimeMillis(), 10, getTrxName());
+				afterRollback.saveEx();
+
+				PO.flushDeferredChangeLogBatch();
+
+				long rolledBackLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=?", getTrxName())
+						.setParameters(MTest.Table_ID, rolledBackId)
+						.count();
+				assertEquals(0, rolledBackLogs, "Deferred change logs from rolled-back transaction should be discarded");
+
+				long afterRollbackLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=?", getTrxName())
+						.setParameters(MTest.Table_ID, afterRollback.get_ID())
+						.count();
+				assertTrue(afterRollbackLogs >= 1, "Deferred change logs saved after rollback should still be flushed");
+
+				// 3. Transaction rollback occurring while a staging frame is active (inside afterSave)
+				int[] nestedInRollbackId = new int[1];
+				MTest outerRollback = new MTest(Env.getCtx(), "DeferredCL_OuterTrxRollback_" + System.currentTimeMillis(), 10, getTrxName()) {
+					private static final long serialVersionUID = 1L;
+					@Override
+					protected boolean afterSave(boolean newRecord, boolean success) {
+						MTest child = new MTest(Env.getCtx(), "DeferredCL_InnerTrxRollback_" + System.currentTimeMillis(), 10, getTrxName());
+						child.saveEx();
+						nestedInRollbackId[0] = child.get_ID();
+						getTrx().rollback();
+						return true;
+					}
+				};
+				outerRollback.save();
+
+				PO.flushDeferredChangeLogBatch();
+
+				long outerRollbackLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=?", getTrxName())
+						.setParameters(MTest.Table_ID, outerRollback.get_ID())
+						.count();
+				assertEquals(0, outerRollbackLogs, "Active frame change logs should be discarded when trx rolls back");
+
+				long innerRollbackLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=?", getTrxName())
+						.setParameters(MTest.Table_ID, nestedInRollbackId[0])
+						.count();
+				assertEquals(0, innerRollbackLogs, "Nested frame change logs should be discarded when trx rolls back");
+			} finally {
+				PO.endDeferredChangeLogBatch(false);
+			}
+		}
+	}
 }

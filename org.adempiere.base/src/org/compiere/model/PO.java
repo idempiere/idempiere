@@ -3389,11 +3389,46 @@ public abstract class PO
 
 	private static final class DeferredChangeLogState {
 		final String trxName;
+		final Trx trx;
+		final TrxEventListener trxEventListener;
 		final Deque<BatchInsert<MChangeLog>> stagedFrames = new ArrayDeque<>();
 		BatchInsert<MChangeLog> batch = new BatchInsert<>(MChangeLog.class);
 
 		DeferredChangeLogState(String trxName) {
 			this.trxName = trxName;
+			this.trx = Trx.get(trxName, true);
+			if (this.trx != null) {
+				this.trxEventListener = new TrxEventListener() {
+					@Override
+					public void beforeCommit(Trx trx) {
+					}
+
+					@Override
+					public void afterCommit(Trx trx, boolean success) {
+					}
+
+					@Override
+					public void afterRollback(Trx trx, boolean success) {
+						if (success) {
+							batch = new BatchInsert<>(MChangeLog.class);
+							stagedFrames.clear();
+						}
+					}
+
+					@Override
+					public void afterClose(Trx trx) {
+					}
+				};
+				this.trx.addTrxEventListener(this.trxEventListener);
+			} else {
+				this.trxEventListener = null;
+			}
+		}
+
+		void dispose() {
+			if (trx != null && trxEventListener != null) {
+				trx.removeTrxEventListener(trxEventListener);
+			}
 		}
 	}
 
@@ -3410,6 +3445,10 @@ public abstract class PO
 	 */
 	public static void beginDeferredChangeLogBatch(String trxName) {
 		if (!Util.isEmpty(trxName, true)) {
+			DeferredChangeLogState previous = s_deferredChangeLogState.get();
+			if (previous != null) {
+				previous.dispose();
+			}
 			s_deferredChangeLogState.set(new DeferredChangeLogState(trxName));
 		}
 	}
@@ -3435,6 +3474,10 @@ public abstract class PO
 				flushDeferredChangeLogBatch();
 			}
 		} finally {
+			DeferredChangeLogState state = s_deferredChangeLogState.get();
+			if (state != null) {
+				state.dispose();
+			}
 			s_deferredChangeLogState.remove();
 		}
 	}
@@ -3487,12 +3530,14 @@ public abstract class PO
 		if (!(frameObj instanceof DeferredChangeLogFrame frame))
 			return;
 		DeferredChangeLogState state = frame.state();
+		boolean removed;
 		if (state.stagedFrames.peekLast() == frame.batch()) {
 			state.stagedFrames.removeLast();
+			removed = true;
 		} else {
-			state.stagedFrames.remove(frame.batch());
+			removed = state.stagedFrames.remove(frame.batch());
 		}
-		if (!commit || frame.batch().isEmpty())
+		if (!removed || !commit || frame.batch().isEmpty())
 			return;
 		BatchInsert<MChangeLog> parent = state.stagedFrames.peekLast();
 		if (parent != null) {
