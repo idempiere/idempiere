@@ -28,8 +28,13 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.fail;
 
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 
 import org.adempiere.base.IModelFactory;
 import org.adempiere.base.IServiceReferenceHolder;
@@ -40,16 +45,17 @@ import org.compiere.model.Query;
 import org.compiere.util.Env;
 import org.idempiere.test.AbstractTestCase;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
-import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.context.annotation.ClassPathScanningCandidateComponentProvider;
-import org.springframework.core.type.filter.AssignableTypeFilter;
+import org.springframework.core.type.ClassMetadata;
+import org.springframework.core.type.classreading.MetadataReader;
+import org.springframework.core.type.classreading.MetadataReaderFactory;
+import org.springframework.core.type.filter.TypeFilter;
 
 /**
- * @author hengsin
- *
+ * Check that every core table is mapped to its most specific model class.<br/>
+ * Read only, so it does not need to be isolated. The model packages are scanned once
+ * for all tables (instead of once per table), which keeps the test fast.
  */
-@Isolated
 public class ModelClassMappingTest extends AbstractTestCase {
 
 	//copy from DefaultModelFactory
@@ -77,6 +83,8 @@ public class ModelClassMappingTest extends AbstractTestCase {
 				+ "AND TableName NOT Like '%!_Trl' ESCAPE '!'", getTrxName());
 		List<IServiceReferenceHolder<IModelFactory>> references = Service.locator().list(IModelFactory.class).getServiceReferences();
 		List<MTable> tables = query.setOnlyActiveRecords(true).setOrderBy("TableName").list();
+		//table name -> X_ class, for the tables mapped to a generated X_ class
+		Map<String, Class<?>> xClassByTable = new LinkedHashMap<>();
 		for(MTable table : tables) {
 			if (table.getTableName().endsWith("_Trl"))
 				continue;
@@ -93,22 +101,51 @@ public class ModelClassMappingTest extends AbstractTestCase {
 			assertNotNull(clazz, "No model class found for TableName="+table.getTableName());
 			assertNotEquals(clazz.getSimpleName(), GenericPO.class.getSimpleName(), "GenericPO class is use for TableName="+table.getTableName());
 			
-			ClassPathScanningCandidateComponentProvider provider = new ClassPathScanningCandidateComponentProvider(false);		
-			if (clazz.getSimpleName().startsWith("X_")) {
-				provider.addIncludeFilter(new AssignableTypeFilter(clazz));
-				for(String p : s_packages) {
-					Set<BeanDefinition> beans = provider.findCandidateComponents(p);
-					if (beans != null && beans.size() > 0) {
-						for (BeanDefinition bean : beans) {
-							if (!bean.getBeanClassName().equals(clazz.getName()))
-								fail("Using " + clazz.getName() + " for table " + table.getTableName() + " instead of " + bean.getBeanClassName());
-						}
-					}
-				}
-			}
+			if (clazz.getSimpleName().startsWith("X_"))
+				xClassByTable.put(table.getTableName(), clazz);
 			
 			//uncomment to see all mappings at console
 			//System.out.println(table.getTableName()+"="+clazz.getName());
+		}
+
+		if (xClassByTable.isEmpty())
+			return;
+
+		//X_ class name -> concrete classes (in s_packages) that extend it
+		Set<String> xClassNames = new TreeSet<>();
+		xClassByTable.values().forEach(c -> xClassNames.add(c.getName()));
+		Map<String, Set<String>> subClassesByXClass = new HashMap<>();
+		TypeFilter collector = new TypeFilter() {
+			@Override
+			public boolean match(MetadataReader reader, MetadataReaderFactory factory) throws IOException {
+				ClassMetadata metadata = reader.getClassMetadata();
+				//same rule as ClassPathScanningCandidateComponentProvider.isCandidateComponent(AnnotatedBeanDefinition)
+				if (!metadata.isIndependent() || !metadata.isConcrete())
+					return false;
+				String superName = metadata.getSuperClassName();
+				while (superName != null && !superName.equals(Object.class.getName())) {
+					if (xClassNames.contains(superName))
+						subClassesByXClass.computeIfAbsent(superName, k -> new TreeSet<>()).add(metadata.getClassName());
+					try {
+						superName = factory.getMetadataReader(superName).getClassMetadata().getSuperClassName();
+					} catch (IOException e) {
+						break;
+					}
+				}
+				//collect only, the candidate set itself is not used
+				return false;
+			}
+		};
+		ClassPathScanningCandidateComponentProvider provider = new ClassPathScanningCandidateComponentProvider(false);
+		provider.addIncludeFilter(collector);
+		for(String p : s_packages) {
+			provider.findCandidateComponents(p);
+		}
+
+		for(Map.Entry<String, Class<?>> entry : xClassByTable.entrySet()) {
+			Set<String> subClasses = subClassesByXClass.get(entry.getValue().getName());
+			if (subClasses != null && !subClasses.isEmpty())
+				fail("Using " + entry.getValue().getName() + " for table " + entry.getKey() + " instead of " + subClasses.iterator().next());
 		}
 	}
 }

@@ -32,9 +32,11 @@ import java.math.RoundingMode;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.Properties;
+import java.util.stream.Collectors;
 
 import org.adempiere.util.ServerContext;
 import org.compiere.Adempiere;
@@ -42,6 +44,9 @@ import org.compiere.model.MAcctSchema;
 import org.compiere.model.MClientInfo;
 import org.compiere.model.MFactAcct;
 import org.compiere.model.MRole;
+import org.compiere.model.MSequence;
+import org.compiere.util.CacheMgt;
+import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Language;
 import org.compiere.util.Trx;
@@ -244,9 +249,40 @@ public abstract class AbstractTestCase {
 		@Override
 		public void beforeAll(ExtensionContext context) throws Exception {
 			Adempiere.startup(false);
+			allowSequenceGapsForTestClient(context);
 		}		
 	}
 	
+	private static boolean sequenceGapsAllowed = false;
+
+	/**
+	 * Once per test run: let the document number sequences of the test client allow gaps.<br/>
+	 * Without gaps, a document number is taken with a row lock on AD_Sequence in the test transaction,
+	 * which is only released when the test rolls back. Tests that run in parallel and create the same
+	 * document type then wait for each other, and fail with GenerateDocumentNoTimeOut.
+	 * With gaps, the number is taken in its own short transaction (see IDEMPIERE avoid sequence locks).<br/>
+	 * The sequences changed here are set back to IsAllowSequenceGaps='N' when all tests have finished.
+	 * @param context extension context, used to register the restore at the end of the test run
+	 */
+	private static synchronized void allowSequenceGapsForTestClient(ExtensionContext context) {
+		if (sequenceGapsAllowed)
+			return;
+		sequenceGapsAllowed = true;
+		final String where = "AD_Client_ID=? AND IsTableID='N' AND IsAllowSequenceGaps='N'";
+		int[] sequenceIds = DB.getIDsEx(null, "SELECT AD_Sequence_ID FROM AD_Sequence WHERE " + where, DictionaryIDs.AD_Client.GARDEN_WORLD.id);
+		if (sequenceIds.length == 0)
+			return;
+		String idList = Arrays.stream(sequenceIds).mapToObj(String::valueOf).collect(Collectors.joining(","));
+		DB.executeUpdateEx("UPDATE AD_Sequence SET IsAllowSequenceGaps='Y' WHERE AD_Sequence_ID IN (" + idList + ")", null);
+		CacheMgt.get().reset(MSequence.Table_Name);
+		// the root store is closed after the last test of the run
+		context.getRoot().getStore(ExtensionContext.Namespace.GLOBAL).put(AbstractTestCase.class.getName() + ".SequenceGaps",
+				(ExtensionContext.Store.CloseableResource) () -> {
+					DB.executeUpdateEx("UPDATE AD_Sequence SET IsAllowSequenceGaps='N' WHERE AD_Sequence_ID IN (" + idList + ")", null);
+					CacheMgt.get().reset(MSequence.Table_Name);
+				});
+	}
+
 	/**
 	 * Match expectedList against a list of MFactAcct records
 	 * @param factAccts
