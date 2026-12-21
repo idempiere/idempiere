@@ -2328,5 +2328,169 @@ public class POTest extends AbstractTestCase
 			assertTrue(count > 0, "There should be non-translated records when client language is base language");
 			
 		}
-	}	
+	}
+
+	@Test
+	void testDeferredChangeLogRollback() {
+		MSession.create(Env.getCtx());
+		try (MockedStatic<MSysConfig> msConfigMock = Mockito.mockStatic(MSysConfig.class, Mockito.CALLS_REAL_METHODS);
+			 MockedStatic<MChangeLog> changeLogMock = Mockito.mockStatic(MChangeLog.class, Mockito.CALLS_REAL_METHODS)) {
+			msConfigMock.when(() -> MSysConfig.getValue(MSysConfig.SYSTEM_INSERT_CHANGELOG, "N", getAD_Client_ID()))
+					.thenReturn("Y");
+			changeLogMock.when(() -> MChangeLog.isLogged(MTest.Table_ID)).thenReturn(true);
+
+			PO.beginDeferredChangeLogBatch(getTrxName());
+			try {
+				MTest t1 = new MTest(Env.getCtx(), "DeferredCL_" + System.currentTimeMillis(), 10, getTrxName());
+				t1.setDescription("Initial");
+				t1.saveEx();
+
+				MTest t1Stale = new MTest(Env.getCtx(), t1.get_ID(), getTrxName());
+
+				t1.setDescription("Accepted update");
+				t1.saveEx();
+
+				// 1. Failed doUpdate via optimistic locking conflict (0 rows updated)
+				t1Stale.set_UseOptimisticLocking(true);
+				t1Stale.set_OptimisticLockingColumns(new String[] { MTest.COLUMNNAME_Description });
+				t1Stale.setDescription("Rejected optimistic lock update");
+				assertFalse(t1Stale.save(), "Stale optimistic-lock update should fail");
+
+				// 2. Failed saveFinish after doUpdate succeeded
+				MTest tFailAfterUpdate = new MTest(Env.getCtx(), t1.get_ID(), getTrxName()) {
+					private static final long serialVersionUID = 1L;
+					@Override
+					protected boolean afterSave(boolean newRecord, boolean success) {
+						return false;
+					}
+				};
+				tFailAfterUpdate.setDescription("Rejected afterSave update");
+				assertFalse(tFailAfterUpdate.save(), "Update failing in afterSave should fail");
+
+				// 3. Failed insert after doInsert (parameterized)
+				int[] failedInsertId = new int[1];
+				MTest tFailInsert = new MTest(Env.getCtx(), "DeferredCL_FailInsert_" + System.currentTimeMillis(), 10, getTrxName()) {
+					private static final long serialVersionUID = 1L;
+					@Override
+					protected boolean afterSave(boolean newRecord, boolean success) {
+						failedInsertId[0] = get_ID();
+						return false;
+					}
+				};
+				assertFalse(tFailInsert.save(), "Insert failing in afterSave should fail");
+				assertTrue(failedInsertId[0] > 0, "Failed insert should have assigned ID before rollback");
+
+				// 4. Failed insert after afterInsertWithValues (withValues=true)
+				int[] failedWithValuesInsertId = new int[1];
+				MTest tFailInsertWithValues = new MTest(Env.getCtx(), "DeferredCL_FailInsertWV_" + System.currentTimeMillis(), 10, getTrxName()) {
+					private static final long serialVersionUID = 1L;
+					@Override
+					protected boolean isLogSQLScript() {
+						return true;
+					}
+					@Override
+					protected boolean afterSave(boolean newRecord, boolean success) {
+						failedWithValuesInsertId[0] = get_ID();
+						return false;
+					}
+				};
+				assertFalse(tFailInsertWithValues.save(), "withValues insert failing in afterSave should fail");
+				assertTrue(failedWithValuesInsertId[0] > 0, "Failed withValues insert should have assigned ID before rollback");
+
+				// 5. Nested save succeeds inside outer save that then rolls back
+				int[] nestedChildId = new int[1];
+				MTest tOuterFail = new MTest(Env.getCtx(), "DeferredCL_OuterFail_" + System.currentTimeMillis(), 10, getTrxName()) {
+					private static final long serialVersionUID = 1L;
+					@Override
+					protected boolean afterSave(boolean newRecord, boolean success) {
+						MTest child = new MTest(Env.getCtx(), "DeferredCL_NestedChild_" + System.currentTimeMillis(), 10, getTrxName());
+						child.saveEx();
+						nestedChildId[0] = child.get_ID();
+						return false;
+					}
+				};
+				assertFalse(tOuterFail.save(), "Outer save failing in afterSave should fail");
+				assertTrue(nestedChildId[0] > 0, "Nested child should have been saved before outer rollback");
+
+				// 6. BatchInsert calling afterInsertWithValues then failing in saveFinish
+				int[] failedBatchWithValuesId = new int[1];
+				org.compiere.model.BatchInsert<MTest> batchInsert = new org.compiere.model.BatchInsert<>(MTest.class);
+				MTest batchItem = new MTest(Env.getCtx(), "DeferredCL_BatchWV_" + System.currentTimeMillis(), 10, getTrxName()) {
+					private static final long serialVersionUID = 1L;
+					@Override
+					protected boolean isLogSQLScript() {
+						return true;
+					}
+					@Override
+					protected boolean afterSave(boolean newRecord, boolean success) {
+						failedBatchWithValuesId[0] = get_ID();
+						return false;
+					}
+				};
+				batchInsert.add(batchItem);
+				assertThrows(RuntimeException.class, () -> batchInsert.executeBatch(getTrxName()),
+						"BatchInsert failing in afterSave should throw");
+				assertTrue(failedBatchWithValuesId[0] > 0, "Failed batch withValues insert should have assigned ID before rollback");
+
+				// Confirm entries are still deferred prior to flush
+				long beforeFlush = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=?", getTrxName())
+						.setParameters(MTest.Table_ID, t1.get_ID())
+						.count();
+				assertEquals(0, beforeFlush, "Change logs should remain deferred until flushed");
+
+				PO.flushDeferredChangeLogBatch();
+
+				long acceptedInsertLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=? AND EventChangeLog=?", getTrxName())
+						.setParameters(MTest.Table_ID, t1.get_ID(), MChangeLog.EVENTCHANGELOG_Insert)
+						.count();
+				assertTrue(acceptedInsertLogs >= 1, "Accepted insert change log should be flushed");
+
+				long acceptedUpdateLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=? AND EventChangeLog=? AND NewValue=?", getTrxName())
+						.setParameters(MTest.Table_ID, t1.get_ID(), MChangeLog.EVENTCHANGELOG_Update, "Accepted update")
+						.count();
+				assertEquals(1, acceptedUpdateLogs, "Accepted update change log should be flushed");
+
+				long rejectedOptLockLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=? AND NewValue=?", getTrxName())
+						.setParameters(MTest.Table_ID, t1.get_ID(), "Rejected optimistic lock update")
+						.count();
+				assertEquals(0, rejectedOptLockLogs, "Rejected optimistic-lock update change log should be discarded");
+
+				long rejectedAfterSaveUpdateLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=? AND NewValue=?", getTrxName())
+						.setParameters(MTest.Table_ID, t1.get_ID(), "Rejected afterSave update")
+						.count();
+				assertEquals(0, rejectedAfterSaveUpdateLogs, "Rejected afterSave update change log should be discarded");
+
+				long rejectedInsertLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=?", getTrxName())
+						.setParameters(MTest.Table_ID, failedInsertId[0])
+						.count();
+				assertEquals(0, rejectedInsertLogs, "Rejected insert change log should be discarded");
+
+				long rejectedInsertWVLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=?", getTrxName())
+						.setParameters(MTest.Table_ID, failedWithValuesInsertId[0])
+						.count();
+				assertEquals(0, rejectedInsertWVLogs, "Rejected withValues insert change log should be discarded");
+
+				long rejectedNestedChildLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=?", getTrxName())
+						.setParameters(MTest.Table_ID, nestedChildId[0])
+						.count();
+				assertEquals(0, rejectedNestedChildLogs, "Nested child change log from rolled-back outer save should be discarded");
+
+				long rejectedBatchWVLogs = new Query(Env.getCtx(), MChangeLog.Table_Name,
+						"AD_Table_ID=? AND Record_ID=?", getTrxName())
+						.setParameters(MTest.Table_ID, failedBatchWithValuesId[0])
+						.count();
+				assertEquals(0, rejectedBatchWVLogs, "Rejected BatchInsert withValues change log should be discarded");
+			} finally {
+				PO.endDeferredChangeLogBatch(false);
+			}
+		}
+	}
 }

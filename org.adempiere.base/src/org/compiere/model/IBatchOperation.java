@@ -50,6 +50,22 @@ public interface IBatchOperation<T extends PO> {
 	void executeBatch(String trxName);
 
 	/**
+	 * Execute batch operation.<br/>
+	 * When {@code useSavepoint} is {@code false} and {@code trxName} is non-null, no savepoint is
+	 * created, released, or rolled back; the caller is responsible for rolling back the transaction
+	 * or an outer savepoint on failure (partial writes are not undone, and on PostgreSQL a SQL
+	 * error aborts the transaction until rolled back). When {@code trxName} is {@code null}, an
+	 * internal transaction is still created, committed, and rolled back normally.<br/>
+	 * Throw RuntimeException if failed
+	 *
+	 * @param trxName transaction name
+	 * @param useSavepoint true to wrap execution in a savepoint when using an external transaction
+	 */
+	default void executeBatch(String trxName, boolean useSavepoint) {
+		executeBatch(trxName);
+	}
+
+	/**
 	 * Get is batch empty
 	 * @return true if batch is empty
 	 */

@@ -29,9 +29,11 @@ import java.sql.SQLException;
 import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.text.Collator;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -2816,11 +2818,17 @@ public abstract class PO
 		}
 
 		//	Before Save
+		boolean saveSucceeded = false;
+		boolean beforeSaveOk = false;
+		Object deferredChangeLogFrame = null;
 		try
 		{
 			// If not a localTrx we need to set a savepoint for rollback
 			if (localTrx == null)
+			{
 				savepoint = trx.setSavepoint(null);
+				deferredChangeLogFrame = beginDeferredChangeLogFrame(m_trxName);
+			}
 
 			if (!beforeSave(newRecord))
 			{
@@ -2838,6 +2846,7 @@ public abstract class PO
 				}
 				return false;
 			}
+			beforeSaveOk = true;
 		}
 		catch (Exception e)
 		{
@@ -2859,6 +2868,14 @@ public abstract class PO
 				savepoint = null;
 			}
 			return false;
+		}
+		finally
+		{
+			if (!beforeSaveOk && deferredChangeLogFrame != null)
+			{
+				endDeferredChangeLogFrame(deferredChangeLogFrame, false);
+				deferredChangeLogFrame = null;
+			}
 		}
 
 		try
@@ -2908,7 +2925,10 @@ public abstract class PO
 					if (localTrx != null)
 						return localTrx.commit();
 					else
+					{
+						saveSucceeded = true;
 						return b;
+					}
 				}
 				else
 				{
@@ -2928,7 +2948,10 @@ public abstract class PO
 					if (localTrx != null)
 						return localTrx.commit();
 					else
+					{
+						saveSucceeded = true;
 						return b;
+					}
 				}
 				else
 				{
@@ -2979,6 +3002,7 @@ public abstract class PO
 				}
 				savepoint = null;
 				trx = null;
+				endDeferredChangeLogFrame(deferredChangeLogFrame, saveSucceeded);
 			}
 		}
 	}	//	save
@@ -3362,8 +3386,19 @@ public abstract class PO
 		return Env.isLogMigrationScript(p_info.getTableName());
 	}
 
-	private static final ThreadLocal<BatchInsert<MChangeLog>> s_deferredChangeLogBatch = new ThreadLocal<>();
-	private static final ThreadLocal<String> s_deferredChangeLogTrxName = new ThreadLocal<>();
+	private static final class DeferredChangeLogState {
+		final String trxName;
+		final Deque<BatchInsert<MChangeLog>> stagedFrames = new ArrayDeque<>();
+		BatchInsert<MChangeLog> batch = new BatchInsert<>(MChangeLog.class);
+
+		DeferredChangeLogState(String trxName) {
+			this.trxName = trxName;
+		}
+	}
+
+	private record DeferredChangeLogFrame(DeferredChangeLogState state, BatchInsert<MChangeLog> batch) {}
+
+	private static final ThreadLocal<DeferredChangeLogState> s_deferredChangeLogState = new ThreadLocal<>();
 	private static final int DEFERRED_CHANGELOG_FLUSH_THRESHOLD = 1000;
 
 	/**
@@ -3374,8 +3409,7 @@ public abstract class PO
 	 */
 	public static void beginDeferredChangeLogBatch(String trxName) {
 		if (!Util.isEmpty(trxName, true)) {
-			s_deferredChangeLogBatch.set(new BatchInsert<>(MChangeLog.class));
-			s_deferredChangeLogTrxName.set(trxName);
+			s_deferredChangeLogState.set(new DeferredChangeLogState(trxName));
 		}
 	}
 
@@ -3383,11 +3417,10 @@ public abstract class PO
 	 * Flush any pending deferred {@link MChangeLog} records on the current thread.
 	 */
 	public static void flushDeferredChangeLogBatch() {
-		BatchInsert<MChangeLog> batch = s_deferredChangeLogBatch.get();
-		String trxName = s_deferredChangeLogTrxName.get();
-		if (batch != null && !batch.isEmpty()) {
-			batch.executeBatch(trxName);
-			s_deferredChangeLogBatch.set(new BatchInsert<>(MChangeLog.class));
+		DeferredChangeLogState state = s_deferredChangeLogState.get();
+		if (state != null && !state.batch.isEmpty()) {
+			state.batch.executeBatch(state.trxName);
+			state.batch = new BatchInsert<>(MChangeLog.class);
 		}
 	}
 
@@ -3401,18 +3434,73 @@ public abstract class PO
 				flushDeferredChangeLogBatch();
 			}
 		} finally {
-			s_deferredChangeLogBatch.remove();
-			s_deferredChangeLogTrxName.remove();
+			s_deferredChangeLogState.remove();
 		}
 	}
 
-	private static BatchInsert<MChangeLog> getDeferredChangeLogBatch(String trxName) {
+	private static DeferredChangeLogState getDeferredChangeLogState(String trxName) {
 		if (trxName == null)
 			return null;
-		String expectedTrx = s_deferredChangeLogTrxName.get();
-		if (trxName.equals(expectedTrx))
-			return s_deferredChangeLogBatch.get();
+		DeferredChangeLogState state = s_deferredChangeLogState.get();
+		if (state != null && trxName.equals(state.trxName))
+			return state;
 		return null;
+	}
+
+	/**
+	 * Start a staging frame for deferred change logs aligned with an outer savepoint.
+	 * @param trxName transaction name
+	 * @return frame token to pass to {@link #endDeferredChangeLogFrame(Object, boolean)}, or null if inactive
+	 */
+	static Object beginDeferredChangeLogFrame(String trxName) {
+		DeferredChangeLogState state = getDeferredChangeLogState(trxName);
+		if (state == null)
+			return null;
+		BatchInsert<MChangeLog> frameBatch = new BatchInsert<>(MChangeLog.class);
+		state.stagedFrames.addLast(frameBatch);
+		return new DeferredChangeLogFrame(state, frameBatch);
+	}
+
+	/**
+	 * Commit or discard a deferred change log staging frame.
+	 * When committing the outermost frame, flushes if the deferred batch reaches the threshold.
+	 * @param frameObj frame token returned by {@link #beginDeferredChangeLogFrame(String)}
+	 * @param commit true to keep entries, false to discard them
+	 */
+	static void endDeferredChangeLogFrame(Object frameObj, boolean commit) {
+		if (!(frameObj instanceof DeferredChangeLogFrame frame))
+			return;
+		DeferredChangeLogState state = frame.state();
+		if (state.stagedFrames.peekLast() == frame.batch()) {
+			state.stagedFrames.removeLast();
+		} else {
+			state.stagedFrames.remove(frame.batch());
+		}
+		if (!commit || frame.batch().isEmpty())
+			return;
+		BatchInsert<MChangeLog> parent = state.stagedFrames.peekLast();
+		if (parent != null) {
+			parent.addAll(frame.batch());
+		} else {
+			state.batch.addAll(frame.batch());
+			if (s_deferredChangeLogState.get() == state && state.batch.getCount() >= DEFERRED_CHANGELOG_FLUSH_THRESHOLD) {
+				flushDeferredChangeLogBatch();
+			}
+		}
+	}
+
+	private static void addDeferredChangeLogs(DeferredChangeLogState state, BatchInsert<MChangeLog> changeLogBatch) {
+		if (state == null || changeLogBatch == null || changeLogBatch.isEmpty())
+			return;
+		BatchInsert<MChangeLog> activeFrame = state.stagedFrames.peekLast();
+		if (activeFrame != null) {
+			activeFrame.addAll(changeLogBatch);
+		} else {
+			state.batch.addAll(changeLogBatch);
+			if (s_deferredChangeLogState.get() == state && state.batch.getCount() >= DEFERRED_CHANGELOG_FLUSH_THRESHOLD) {
+				flushDeferredChangeLogBatch();
+			}
+		}
 	}
 
 	/**
@@ -3421,17 +3509,13 @@ public abstract class PO
 	 * @return true if success
 	 */
 	private boolean doUpdate(boolean withValues) {
-		BatchInsert<MChangeLog> deferredBatch = getDeferredChangeLogBatch(m_trxName);
-		BatchInsert<MChangeLog> changeLogBatch = deferredBatch != null ? deferredBatch : new BatchInsert<>(MChangeLog.class);
+		DeferredChangeLogState deferredState = getDeferredChangeLogState(m_trxName);
+		BatchInsert<MChangeLog> changeLogBatch = new BatchInsert<>(MChangeLog.class);
 		StringBuilder whereClauseHolder = new StringBuilder();
 		SQLFragment sqlFragment = buildUpdateSQL(withValues, whereClauseHolder, changeLogBatch);
 		if (sqlFragment != null && !Util.isEmpty(sqlFragment.sqlClause())) {
-			if (deferredBatch != null) {
-				if (deferredBatch.getCount() >= DEFERRED_CHANGELOG_FLUSH_THRESHOLD) {
-					flushDeferredChangeLogBatch();
-				}
-			} else if (!changeLogBatch.isEmpty()) {
-				changeLogBatch.executeBatch(m_trxName);
+			if (deferredState == null && !changeLogBatch.isEmpty()) {
+				changeLogBatch.executeBatch(m_trxName, false);
 			}
 			var sql = sqlFragment.sqlClause();
 			var params = sqlFragment.parameters();			
@@ -3467,7 +3551,10 @@ public abstract class PO
 						log.log(Level.WARNING, "[" + m_trxName + "]" + msg);
 				}
 			}
-			if (!ok) return false;			
+			if (!ok) return false;
+			if (deferredState != null) {
+				addDeferredChangeLogs(deferredState, changeLogBatch);
+			}
 		}
 		return true;
 	}
@@ -4055,17 +4142,13 @@ public abstract class PO
 		//params for insert statement
 		List<Object> params = new ArrayList<Object>();
 				
-		BatchInsert<MChangeLog> deferredBatch = getDeferredChangeLogBatch(m_trxName);
-		BatchInsert<MChangeLog> changeLogBatch = deferredBatch != null ? deferredBatch : new BatchInsert<>(MChangeLog.class);
+		DeferredChangeLogState deferredState = getDeferredChangeLogState(m_trxName);
+		BatchInsert<MChangeLog> changeLogBatch = new BatchInsert<>(MChangeLog.class);
 		//	SQL
 		StringBuilder sqlInsert = new StringBuilder();
 		AD_ChangeLog_ID = buildInsertSQL(sqlInsert, withValues, params, session, AD_ChangeLog_ID, false, null, changeLogBatch);
-		if (deferredBatch != null) {
-			if (deferredBatch.getCount() >= DEFERRED_CHANGELOG_FLUSH_THRESHOLD) {
-				flushDeferredChangeLogBatch();
-			}
-		} else if (!changeLogBatch.isEmpty()) {
-			changeLogBatch.executeBatch(m_trxName);
+		if (deferredState == null && !changeLogBatch.isEmpty()) {
+			changeLogBatch.executeBatch(m_trxName, false);
 		}
 		//
 		boolean ok;
@@ -4127,6 +4210,10 @@ public abstract class PO
 			else
 				log.log(Level.WARNING, "[" + m_trxName + "]" + msg);
 		}
+		else if (deferredState != null)
+		{
+			addDeferredChangeLogs(deferredState, changeLogBatch);
+		}
 		return ok;
 	}
 
@@ -4161,8 +4248,8 @@ public abstract class PO
 							|| (   !p_info.hasKeyColumn() 
 								&& p_info.getColumn(ki).ColumnName.equals(PO.getUUIDColumnName(p_info.getTableName())))))))
 			{
-				BatchInsert<MChangeLog> deferredBatch = getDeferredChangeLogBatch(m_trxName);
-				BatchInsert<MChangeLog> changeLogBatch = deferredBatch != null ? deferredBatch : new BatchInsert<>(MChangeLog.class);
+				DeferredChangeLogState deferredState = getDeferredChangeLogState(m_trxName);
+				BatchInsert<MChangeLog> changeLogBatch = new BatchInsert<>(MChangeLog.class);
 				int id = (m_IDs.length == 1 ? get_ID() : 0);
 				// change log on new
 				MChangeLog cLog = session.changeLog (
@@ -4172,12 +4259,10 @@ public abstract class PO
 				if (cLog != null)
 				{
 					changeLogBatch.add(cLog);
-					if (deferredBatch != null) {
-						if (deferredBatch.getCount() >= DEFERRED_CHANGELOG_FLUSH_THRESHOLD) {
-							flushDeferredChangeLogBatch();
-						}
+					if (deferredState != null) {
+						addDeferredChangeLogs(deferredState, changeLogBatch);
 					} else {
-						changeLogBatch.executeBatch(m_trxName);
+						changeLogBatch.executeBatch(m_trxName, false);
 					}
 				}
 			}			
@@ -4972,7 +5057,7 @@ public abstract class PO
 							}	//   for all fields
 							
 							if (!changeLogBatch.isEmpty()) {
-								changeLogBatch.executeBatch(m_trxName != null ? m_trxName : localTrxName);
+								changeLogBatch.executeBatch(m_trxName != null ? m_trxName : localTrxName, false);
 							}
 						}
 	
