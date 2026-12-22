@@ -89,6 +89,7 @@ import org.compiere.model.MArchive;
 import org.compiere.model.MAttachment;
 import org.compiere.model.MAuthorizationAccount;
 import org.compiere.model.MClient;
+import org.compiere.model.MInfoWindow;
 import org.compiere.model.MLanguage;
 import org.compiere.model.MPInstance;
 import org.compiere.model.MProcess;
@@ -256,6 +257,7 @@ public class ZkReportViewer extends Window implements EventListener<Event>, IRep
 	private Center center;
 
 	private FindWindow find;
+	private InfoQueryCriteriaDialog infoFind;
 	/**
 	 * SysConfig USE_ESC_FOR_TAB_CLOSING
 	 */
@@ -283,6 +285,17 @@ public class ZkReportViewer extends Window implements EventListener<Event>, IRep
 			Dialog.error(m_WindowNo, "AccessCannotReport", m_reportEngine.getName());
 			this.onClose();
 			return;
+		}
+		int infoWindowId = re.getPrintFormat().getAD_InfoWindow_ID();
+		if (infoWindowId > 0)
+		{
+			Boolean infoAccess = MRole.getDefault().getInfoAccess(infoWindowId);
+			if (infoAccess == null || !infoAccess.booleanValue())
+			{
+				Dialog.error(m_WindowNo, "AccessCannotReport", m_reportEngine.getName());
+				this.onClose();
+				return;
+			}
 		}
 		m_isCanExport = MRole.getDefault().isCanExport(m_AD_Table_ID);
 
@@ -508,7 +521,12 @@ public class ZkReportViewer extends Window implements EventListener<Event>, IRep
 			bFind.setImage(ThemeManager.getThemeResource("images/Find24.png"));
 		bFind.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "Find")));		
 		bFind.addEventListener(Events.ON_CLICK, this);
-		if (getAD_Tab_ID(m_reportEngine.getPrintFormat().getAD_Table_ID()) <= 0) {
+		MPrintFormat initPf = m_reportEngine.getPrintFormat();
+		if (initPf.getAD_InfoWindow_ID() > 0) {
+			MInfoWindow iw = MInfoWindow.getInfoWindow(initPf.getAD_InfoWindow_ID());
+			if (!InfoQueryCriteriaDialog.hasQueryCriteria(Env.getCtx(), iw))
+				bFind.setVisible(false);
+		} else if (getAD_Tab_ID(initPf.getAD_Table_ID()) <= 0) {
 			bFind.setVisible(false); // IDEMPIERE-1185
 		}
 		
@@ -623,7 +641,7 @@ public class ZkReportViewer extends Window implements EventListener<Event>, IRep
 		MPrintFormat pf = m_reportEngine.getPrintFormat();
 		if (   pf != null
 			&& !pf.isForm()
-			&& pf.getAD_ReportView_ID() > 0
+			&& (pf.getAD_ReportView_ID() > 0 || pf.getAD_InfoWindow_ID() > 0)
 			&& m_reportEngine.isReplaceTabContent()) {
 			bReRun.setName("ReRun");
 			if (ThemeManager.isUseFontIconForImage())
@@ -1426,10 +1444,15 @@ public class ZkReportViewer extends Window implements EventListener<Event>, IRep
 					}
 					MPrintFormat pf = null;
 					if (!Util.isEmpty((String)result.getValue())) {
+						int AD_InfoWindow_ID = m_reportEngine.getPrintFormat().getAD_InfoWindow_ID();
 						int AD_ReportView_ID = m_reportEngine.getPrintFormat().getAD_ReportView_ID();
-						if (AD_ReportView_ID != 0)
+						String name = (String)result.getValue();
+						if (AD_InfoWindow_ID > 0)
 						{
-							String name = (String)result.getValue();
+							pf = MPrintFormat.createFromInfoWindow(m_ctx, AD_InfoWindow_ID, name);
+						}
+						else if (AD_ReportView_ID != 0)
+						{
 							pf = MPrintFormat.createFromReportView(m_ctx, AD_ReportView_ID, name);
 						}
 						else
@@ -1642,6 +1665,35 @@ public class ZkReportViewer extends Window implements EventListener<Event>, IRep
 	 */
 	private void cmd_find()
 	{
+		int AD_InfoWindow_ID = m_reportEngine.getPrintFormat().getAD_InfoWindow_ID();
+		if (AD_InfoWindow_ID > 0)
+		{
+			MInfoWindow iw = MInfoWindow.getInfoWindow(AD_InfoWindow_ID);
+			if (!InfoQueryCriteriaDialog.hasQueryCriteria(m_ctx, iw))
+			{
+				bFind.setVisible(false);
+				return;
+			}
+			if (infoFind == null)
+			{
+				infoFind = new InfoQueryCriteriaDialog(m_ctx, m_WindowNo, iw);
+				infoFind.addEventListener(DialogEvents.ON_WINDOW_CLOSE, new EventListener<Event>() {
+					@Override
+					public void onEvent(Event event) throws Exception {
+						if (!infoFind.isCancel())
+						{
+							m_reportEngine.setInfoWindowFilter(infoFind.getInfoWindowFilter());
+							m_reportEngine.setQuery(m_reportEngine.getQuery());
+							postRenderReportEvent();
+						}
+					}
+				});
+			}
+			getParent().appendChild(infoFind);
+			LayoutUtils.openHighlightedWindow(toolBar, infoFind, "after_start");
+			LayoutUtils.sameWidth(infoFind, this);
+			return;
+		}
 		String title = null; 
 		String tableName = null;
 

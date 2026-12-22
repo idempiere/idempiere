@@ -52,6 +52,7 @@ public final class ReportFormatLoader {
 		MRole role = MRole.getDefault();
 		List<ReportFormatEntry> entries = new ArrayList<>();
 		int reportViewID = current.getAD_ReportView_ID();
+		int infoWindowID = current.getAD_InfoWindow_ID();
 		StringBuilder where = new StringBuilder(MPrintFormat.COLUMNNAME_AD_Table_ID).append("=?");
 		List<Object> params = new ArrayList<>();
 		params.add(current.getAD_Table_ID());
@@ -60,9 +61,15 @@ public final class ReportFormatLoader {
 					.append(MPrintFormat.COLUMNNAME_AD_Window_ID).append(" IS NULL)");
 			params.add(windowId);
 		}
-		if (reportViewID > 0) {
-			where.append(" AND ").append(MPrintFormat.COLUMNNAME_AD_ReportView_ID).append("=?");
-			params.add(reportViewID);
+		if (infoWindowID > 0) {
+			where.append(" AND ").append(MPrintFormat.COLUMNNAME_AD_InfoWindow_ID).append("=?");
+			params.add(infoWindowID);
+		} else {
+			where.append(" AND ").append(MPrintFormat.COLUMNNAME_AD_InfoWindow_ID).append(" IS NULL");
+			if (reportViewID > 0) {
+				where.append(" AND ").append(MPrintFormat.COLUMNNAME_AD_ReportView_ID).append("=?");
+				params.add(reportViewID);
+			}
 		}
 		List<MPrintFormat> printFormats = new Query(Env.getCtx(), MPrintFormat.Table_Name, where.toString(), null)
 				.setParameters(params)

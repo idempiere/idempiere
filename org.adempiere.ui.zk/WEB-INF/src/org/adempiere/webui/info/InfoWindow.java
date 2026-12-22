@@ -237,6 +237,7 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 	// F3P: export 
 	
 	private Button exportButton = null;
+	private Button reportButton = null;
 	
 	/**
 	 * Popup menu for process
@@ -470,8 +471,10 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 		}
 		
 		// F3P: add export button
-		if (!isAutoComplete)
+		if (!isAutoComplete) {
 			initExport();
+			initReport();
+		}
 	}
 
 	/**
@@ -3835,6 +3838,82 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 	
 	    if (MRole.getDefault().isCanExport())
 	    	confirmPanel.addComponentsLeft(exportButton);
+	}
+
+	/**
+	 * init report button
+	 */
+	protected void initReport()
+	{
+		if (infoWindow == null || !MRole.getDefault().isCanReport(infoWindow.getAD_Table_ID()))
+			return;
+		reportButton = ButtonFactory.createNamedButton("Report", false, true);
+		reportButton.setId("Report");
+		reportButton.addEventListener(Events.ON_CLICK, e -> new InfoWindowReportAction(this, reportButton).show());
+		confirmPanel.addComponentsLeft(reportButton);
+	}
+
+	/**
+	 * @return underlying {@link MInfoWindow} model
+	 */
+	public MInfoWindow getInfoWindow() {
+		return infoWindow;
+	}
+
+	/**
+	 * @return isolated info window context
+	 */
+	public Properties getInfoContext() {
+		return infoContext;
+	}
+
+	/**
+	 * @return qualified key select clause (e.g. {@code alias.C_BPartner_ID})
+	 */
+	public String getKeySelectClause() {
+		if (tableInfos == null || tableInfos.length == 0 || Util.isEmpty(p_keyColumn, true))
+			return null;
+		String keyTableAlias = !Util.isEmpty(tableInfos[0].getSynonym(), true)
+			? tableInfos[0].getSynonym()
+			: tableInfos[0].getTableName();
+		return keyTableAlias + "." + p_keyColumn;
+	}
+
+	/**
+	 * @return selected row keys (Integer IDs or String UUIDs)
+	 */
+	public List<Object> getReportSelectedKeys() {
+		List<Object> keys = new ArrayList<>();
+		keys.addAll(getSelectedRowKeys());
+		return keys;
+	}
+
+	/**
+	 * Build active inner SQL filter (without duplicating {@code AD_InfoWindow.WhereClause}).
+	 * @return SQLFragment or null
+	 */
+	public SQLFragment getReportInnerFilter() {
+		SQLFragment filter = getSQLFilter();
+		StringBuilder sql = new StringBuilder();
+		List<Object> params = new ArrayList<>();
+		if (p_sqlFilter != null && !Util.isEmpty(p_sqlFilter.sqlClause(), true)) {
+			sql.append("(").append(p_sqlFilter.sqlClause().trim()).append(")");
+			if (p_sqlFilter.parameters() != null)
+				params.addAll(p_sqlFilter.parameters());
+		}
+		if (filter != null && !Util.isEmpty(filter.sqlClause(), true)) {
+			String fSql = filter.sqlClause().trim();
+			if (fSql.length() >= 4 && fSql.substring(0, 4).equalsIgnoreCase("AND "))
+				fSql = fSql.substring(4).trim();
+			if (!Util.isEmpty(fSql, true)) {
+				if (sql.length() > 0)
+					sql.append(" AND ");
+				sql.append("(").append(fSql).append(")");
+				if (filter.parameters() != null)
+					params.addAll(filter.parameters());
+			}
+		}
+		return sql.length() > 0 ? new SQLFragment(sql.toString(), params) : null;
 	}
 
 	/**

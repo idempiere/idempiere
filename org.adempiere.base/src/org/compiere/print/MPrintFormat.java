@@ -26,20 +26,31 @@ import java.util.Calendar;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.logging.Level;
 
 import org.adempiere.base.GeneratedCodeCoverageExclusion;
 import org.adempiere.model.MTabCustomization;
+import org.compiere.model.AccessSqlParser;
+import org.compiere.model.AccessSqlParser.TableInfo;
 import org.compiere.model.GridField;
 import org.compiere.model.GridTab;
 import org.compiere.model.GridTable;
+import org.compiere.model.InfoColumnVO;
 import org.compiere.model.MColumn;
+import org.compiere.model.MInfoColumn;
+import org.compiere.model.MInfoWindow;
 import org.compiere.model.MQuery;
 import org.compiere.model.MRole;
+import org.compiere.model.MUserDefInfo;
 import org.compiere.model.Query;
+import org.compiere.model.X_AD_InfoRelated;
 import org.compiere.model.X_AD_PrintFormat;
+import org.compiere.util.DisplayType;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
@@ -251,6 +262,106 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 	}	//	setItems
 
 	/**
+	 * 	Get AD_PrintFormatItem_ID of Order By items (supports both AD_Column_ID and AD_InfoColumn_ID)
+	 * 	@return Array of AD_PrintFormatItem_IDs in Sort order
+	 */
+	public int[] getOrderAD_PrintFormatItem_IDs()
+	{
+		HashMap<Integer,Integer> map = new HashMap<Integer,Integer>();	//	SortNo - AD_PrintFormatItem_ID
+		for (int i = 0; i < getItems().length; i++)
+		{
+			MPrintFormatItem item = getItems()[i];
+			if (item.getSortNo() != 0 && (item.getAD_Column_ID() != 0 || item.getAD_InfoColumn_ID() != 0))
+				map.put(Integer.valueOf(item.getSortNo()), Integer.valueOf(item.getAD_PrintFormatItem_ID()));
+		}
+		Integer[] keys = new Integer[map.keySet().size()];
+		map.keySet().toArray(keys);
+		Arrays.sort(keys);
+
+		int[] retValue = new int[keys.length];
+		for (int i = 0; i < keys.length; i++)
+		{
+			Integer value = map.get(keys[i]);
+			retValue[i] = value.intValue();
+		}
+		return retValue;
+	}	//	getOrderAD_PrintFormatItem_IDs
+
+	/**
+	 * 	Resolve effective TableInfo array for an Info Window (respecting MUserDefInfo.FromClause override)
+	 * 	@param ctx context
+	 * 	@param iw info window
+	 * 	@return TableInfo array (never null)
+	 */
+	static TableInfo[] getInfoWindowTableInfos(Properties ctx, MInfoWindow iw)
+	{
+		if (iw == null)
+			return new TableInfo[0];
+		String fromClause = iw.getFromClause();
+		MUserDefInfo userDef = MUserDefInfo.getBestMatch(ctx, iw.getAD_InfoWindow_ID());
+		if (userDef != null && !Util.isEmpty(userDef.getFromClause(), true))
+			fromClause = userDef.getFromClause();
+		if (Util.isEmpty(fromClause, true))
+			return new TableInfo[0];
+		AccessSqlParser parser = new AccessSqlParser("SELECT * FROM " + fromClause);
+		TableInfo[] tableInfos = parser.getTableInfo(0);
+		return tableInfos != null ? tableInfos : new TableInfo[0];
+	}	//	getInfoWindowTableInfos
+
+	/**
+	 * 	Load MInfoWindow respecting the current transaction when non-empty
+	 * 	@param ctx context
+	 * 	@param AD_InfoWindow_ID info window ID
+	 * 	@param trxName transaction name
+	 * 	@return MInfoWindow or null
+	 */
+	private static MInfoWindow loadInfoWindow(Properties ctx, int AD_InfoWindow_ID, String trxName)
+	{
+		if (AD_InfoWindow_ID <= 0)
+			return null;
+		if (!Util.isEmpty(trxName, true))
+		{
+			MInfoWindow iw = new MInfoWindow(ctx, AD_InfoWindow_ID, trxName);
+			return iw.get_ID() == AD_InfoWindow_ID ? iw : null;
+		}
+		return MInfoWindow.getInfoWindow(AD_InfoWindow_ID);
+	}	//	loadInfoWindow
+
+	/**
+	 * 	Check role access for a print format item (table column or info column)
+	 * 	@param role current role
+	 * 	@param pfi print format item
+	 * 	@param infoColumnMap map of AD_InfoColumn_ID -> MInfoColumn (for info window formats)
+	 * 	@param tableInfos parsed FROM clause tables (for info window formats)
+	 * 	@return true if accessible
+	 */
+	private boolean hasItemAccess(MRole role, MPrintFormatItem pfi, Map<Integer, MInfoColumn> infoColumnMap, TableInfo[] tableInfos)
+	{
+		if (getAD_InfoWindow_ID() > 0 && pfi.getAD_InfoColumn_ID() > 0)
+		{
+			MInfoColumn ic = infoColumnMap != null ? infoColumnMap.get(pfi.getAD_InfoColumn_ID()) : null;
+			return ic != null && ic.isColumnAccess(tableInfos);
+		}
+		return role.isColumnAccess(getAD_Table_ID(), pfi.getAD_Column_ID(), true, get_TrxName());
+	}	//	hasItemAccess
+
+	/**
+	 * 	Build map of AD_InfoColumn_ID -> MInfoColumn for this format's Info Window
+	 * 	@param iw info window
+	 * 	@return map of info columns
+	 */
+	private static Map<Integer, MInfoColumn> buildInfoColumnMap(MInfoWindow iw)
+	{
+		Map<Integer, MInfoColumn> map = new HashMap<Integer, MInfoColumn>();
+		if (iw != null)
+		{
+			for (MInfoColumn ic : iw.getInfoColumns())
+				map.put(ic.getAD_InfoColumn_ID(), ic);
+		}
+		return map;
+	}	//	buildInfoColumnMap
+
+	/**
 	 * 	Get active print format items from DB (exclude encrypted and obscure columns)
 	 * 	@return items
 	 */
@@ -267,6 +378,14 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 				+ " AND (f.IsEncrypted='Y' OR f.ObscureType IS NOT NULL)) "
 			+ "ORDER BY SeqNo";
 		MRole role = MRole.getDefault(getCtx(), false);
+		Map<Integer, MInfoColumn> infoColumnMap = null;
+		TableInfo[] tableInfos = null;
+		if (getAD_InfoWindow_ID() > 0)
+		{
+			MInfoWindow iw = loadInfoWindow(getCtx(), getAD_InfoWindow_ID(), get_TrxName());
+			infoColumnMap = buildInfoColumnMap(iw);
+			tableInfos = getInfoWindowTableInfos(getCtx(), iw);
+		}
 		PreparedStatement pstmt = null;
 		ResultSet rs = null;
 		try
@@ -277,7 +396,7 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 			while (rs.next())
 			{
 				MPrintFormatItem pfi = new MPrintFormatItem(p_ctx, rs, get_TrxName());
-				if (role.isColumnAccess(getAD_Table_ID(), pfi.getAD_Column_ID(), true, get_TrxName()))
+				if (hasItemAccess(role, pfi, infoColumnMap, tableInfos))
 					list.add (pfi);
 			}
 		}
@@ -323,7 +442,17 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 			.list();
 
 		MRole role = MRole.getDefault(getCtx(), false);
-		list.removeIf(pfi -> !role.isColumnAccess(getAD_Table_ID(), pfi.getAD_Column_ID(), true));
+		Map<Integer, MInfoColumn> infoColumnMap = null;
+		TableInfo[] tableInfos = null;
+		if (getAD_InfoWindow_ID() > 0)
+		{
+			MInfoWindow iw = loadInfoWindow(getCtx(), getAD_InfoWindow_ID(), get_TrxName());
+			infoColumnMap = buildInfoColumnMap(iw);
+			tableInfos = getInfoWindowTableInfos(getCtx(), iw);
+		}
+		final Map<Integer, MInfoColumn> icMap = infoColumnMap;
+		final TableInfo[] ti = tableInfos;
+		list.removeIf(pfi -> !hasItemAccess(role, pfi, icMap, ti));
 
 		MPrintFormatItem[] retValue = new MPrintFormatItem[list.size()];
 		list.toArray(retValue);
@@ -338,33 +467,53 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 	private MPrintFormatItem[] getItemsNotIn(int AD_PrintFormat_ID)
 	{
 		ArrayList<MPrintFormatItem> list = new ArrayList<MPrintFormatItem>();
-		String sql = "SELECT * FROM AD_PrintFormatItem pfi "
-			+ "WHERE pfi.AD_PrintFormat_ID=? AND pfi.IsActive='Y'"
+		StringBuilder sql = new StringBuilder("SELECT * FROM AD_PrintFormatItem pfi ")
+			.append("WHERE pfi.AD_PrintFormat_ID=? AND pfi.IsActive='Y'")
 			//	Display restrictions - Passwords, etc.
-			+ " AND NOT EXISTS (SELECT * FROM AD_Field f "
-				+ "WHERE pfi.AD_Column_ID=f.AD_Column_ID"
-				+ " AND (f.IsEncrypted='Y' OR f.ObscureType IS NOT NULL))" 
-				+ " AND AD_Column_ID NOT IN (SELECT pfi.AD_Column_ID FROM AD_PrintFormatItem pfi WHERE pfi.AD_PrintFormat_ID=? AND pfi.AD_Column_ID IS NOT NULL) "
-			+ "ORDER BY SeqNo";
+			.append(" AND NOT EXISTS (SELECT * FROM AD_Field f ")
+				.append("WHERE pfi.AD_Column_ID=f.AD_Column_ID")
+				.append(" AND (f.IsEncrypted='Y' OR f.ObscureType IS NOT NULL))");
+		if (getAD_InfoWindow_ID() > 0)
+		{
+			sql.append(" AND (pfi.AD_InfoColumn_ID IS NULL OR pfi.AD_InfoColumn_ID NOT IN (")
+				.append("SELECT x.AD_InfoColumn_ID FROM AD_PrintFormatItem x WHERE x.AD_PrintFormat_ID=? AND x.AD_InfoColumn_ID IS NOT NULL))")
+				.append(" AND (pfi.AD_Column_ID IS NULL OR pfi.AD_Column_ID NOT IN (")
+				.append("SELECT x.AD_Column_ID FROM AD_PrintFormatItem x WHERE x.AD_PrintFormat_ID=? AND x.AD_Column_ID IS NOT NULL))");
+		}
+		else
+		{
+			sql.append(" AND AD_Column_ID NOT IN (SELECT pfi.AD_Column_ID FROM AD_PrintFormatItem pfi WHERE pfi.AD_PrintFormat_ID=? AND pfi.AD_Column_ID IS NOT NULL) ");
+		}
+		sql.append(" ORDER BY SeqNo");
 		MRole role = MRole.getDefault(getCtx(), false);
+		Map<Integer, MInfoColumn> infoColumnMap = null;
+		TableInfo[] tableInfos = null;
+		if (getAD_InfoWindow_ID() > 0)
+		{
+			MInfoWindow iw = loadInfoWindow(getCtx(), getAD_InfoWindow_ID(), get_TrxName());
+			infoColumnMap = buildInfoColumnMap(iw);
+			tableInfos = getInfoWindowTableInfos(getCtx(), iw);
+		}
 		PreparedStatement pstmt = null;
 		ResultSet rs = null;
 		try
 		{
-			pstmt = DB.prepareStatement(sql, get_TrxName());
+			pstmt = DB.prepareStatement(sql.toString(), get_TrxName());
 			pstmt.setInt(1, get_ID());
 			pstmt.setInt(2, AD_PrintFormat_ID);
+			if (getAD_InfoWindow_ID() > 0)
+				pstmt.setInt(3, AD_PrintFormat_ID);
 			rs = pstmt.executeQuery();
 			while (rs.next())
 			{
 				MPrintFormatItem pfi = new MPrintFormatItem(p_ctx, rs, get_TrxName());
-				if (role.isColumnAccess(getAD_Table_ID(), pfi.getAD_Column_ID(), true))
+				if (hasItemAccess(role, pfi, infoColumnMap, tableInfos))
 					list.add (pfi);
 			}
 		}
 		catch (SQLException e)
 		{
-			log.log(Level.SEVERE, sql, e);
+			log.log(Level.SEVERE, sql.toString(), e);
 		}
 		finally {
 			DB.close(rs, pstmt);
@@ -525,6 +674,36 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 			.append("]");
 		return sb.toString();
 	}	//	toString
+
+	@Override
+	protected boolean beforeSave(boolean newRecord)
+	{
+		if (getAD_InfoWindow_ID() > 0 && getAD_ReportView_ID() > 0)
+		{
+			log.saveError("Error", "Cannot set both "
+				+ Msg.getElement(getCtx(), COLUMNNAME_AD_InfoWindow_ID)
+				+ " and " + Msg.getElement(getCtx(), COLUMNNAME_AD_ReportView_ID));
+			return false;
+		}
+		if (getAD_InfoWindow_ID() > 0)
+		{
+			if (!isUseInfoWindow())
+				setIsUseInfoWindow(true);
+			MInfoWindow iw = loadInfoWindow(getCtx(), getAD_InfoWindow_ID(), get_TrxName());
+			if (iw == null || !iw.isValid())
+			{
+				log.saveError("Error", Msg.getElement(getCtx(), COLUMNNAME_AD_InfoWindow_ID) + " is not valid");
+				return false;
+			}
+			setAD_Table_ID(iw.getAD_Table_ID());
+		}
+		else if (isUseInfoWindow())
+		{
+			log.saveError("FillMandatory", Msg.getElement(getCtx(), COLUMNNAME_AD_InfoWindow_ID));
+			return false;
+		}
+		return super.beforeSave(newRecord);
+	}	//	beforeSave
 
 	/**
 	 *  Save Special Data.
@@ -870,6 +1049,292 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 		//
 		return pf;
 	}	//	createFromReportView
+
+	/**
+	 * 	Create and save new MPrintFormat instance from Info Window
+	 * 	@param ctx context
+	 * 	@param AD_InfoWindow_ID info window ID
+	 * 	@return new print format instance or null
+	 */
+	static public MPrintFormat createFromInfoWindow (Properties ctx, int AD_InfoWindow_ID)
+	{
+		return createFromInfoWindow(ctx, AD_InfoWindow_ID, 0, null, false, null);
+	}	//	createFromInfoWindow
+
+	/**
+	 * 	Create and save new MPrintFormat instance from Info Window
+	 * 	@param ctx context
+	 * 	@param AD_InfoWindow_ID info window ID
+	 * 	@param reportName optional report name
+	 * 	@return new print format instance or null
+	 */
+	static public MPrintFormat createFromInfoWindow (Properties ctx, int AD_InfoWindow_ID, String reportName)
+	{
+		return createFromInfoWindow(ctx, AD_InfoWindow_ID, 0, reportName, false, null);
+	}	//	createFromInfoWindow
+
+	/**
+	 * 	Create and save new MPrintFormat instance from Info Window
+	 * 	@param ctx context
+	 * 	@param AD_InfoWindow_ID info window ID
+	 * 	@param AD_PrintFormat_ID 0 or existing PrintFormat
+	 * 	@param reportName optional report name
+	 * 	@param allColumns if true, print all active non-excluded columns regardless of IsDisplayed
+	 * 	@param trxName transaction name
+	 * 	@return new print format instance or null
+	 */
+	static public MPrintFormat createFromInfoWindow (Properties ctx, int AD_InfoWindow_ID,
+		int AD_PrintFormat_ID, String reportName, boolean allColumns, String trxName)
+	{
+		return createFromInfoWindow(ctx, AD_InfoWindow_ID, AD_PrintFormat_ID, reportName, allColumns, null, trxName);
+	}	//	createFromInfoWindow
+
+	/**
+	 * 	Create and save new MPrintFormat instance from Info Window, optionally including related info sub-reports.
+	 * 	When {@code infoRelatedIds} is non-empty, the format is created as a Form ({@code IsForm='Y'}).
+	 * 	@param ctx context
+	 * 	@param AD_InfoWindow_ID info window ID
+	 * 	@param AD_PrintFormat_ID 0 or existing PrintFormat
+	 * 	@param reportName optional report name
+	 * 	@param allColumns if true, print all active non-excluded columns regardless of IsDisplayed
+	 * 	@param infoRelatedIds optional array of AD_InfoRelated_IDs to include as sub-reports
+	 * 	@param trxName transaction name
+	 * 	@return new print format instance or null
+	 */
+	static public MPrintFormat createFromInfoWindow (Properties ctx, int AD_InfoWindow_ID,
+		int AD_PrintFormat_ID, String reportName, boolean allColumns, int[] infoRelatedIds, String trxName)
+	{
+		int AD_Client_ID = Env.getAD_Client_ID(ctx);
+		if (s_log.isLoggable(Level.INFO)) s_log.info("AD_InfoWindow_ID=" + AD_InfoWindow_ID + " - AD_Client_ID=" + AD_Client_ID + " - " + reportName);
+
+		MInfoWindow iw = loadInfoWindow(ctx, AD_InfoWindow_ID, trxName);
+		if (iw == null)
+		{
+			s_log.log(Level.SEVERE, "Not found: AD_InfoWindow_ID=" + AD_InfoWindow_ID);
+			return null;
+		}
+
+		boolean includeRelated = infoRelatedIds != null && infoRelatedIds.length > 0;
+		MPrintFormat pf = new MPrintFormat(ctx, AD_PrintFormat_ID, trxName);
+		pf.setIsUseInfoWindow(true);
+		pf.setAD_InfoWindow_ID(AD_InfoWindow_ID);
+		pf.setAD_ReportView_ID(0);
+		pf.setAD_Table_ID(iw.getAD_Table_ID());
+		if (includeRelated)
+		{
+			pf.setIsForm(true);
+			pf.setIsBreakPagePerRecord(true);
+		}
+
+		String sql = "SELECT "
+			+ " COALESCE (cpc.AD_PrintColor_ID, pc.AD_PrintColor_ID) AS AD_PrintColor_ID,"
+			+ " COALESCE (cpf.AD_PrintFont_ID, pf.AD_PrintFont_ID) AS AD_PrintFont_ID,"
+			+ " COALESCE (cpp.AD_PrintPaper_ID, pp.AD_PrintPaper_ID) AS AD_PrintPaper_ID "
+			+ "FROM AD_Client c"
+			+ " LEFT OUTER JOIN AD_PrintColor cpc ON (cpc.AD_Client_ID=c.AD_Client_ID AND cpc.IsDefault='Y')"
+			+ " LEFT OUTER JOIN AD_PrintFont cpf ON (cpf.AD_Client_ID=c.AD_Client_ID AND cpf.IsDefault='Y')"
+			+ " LEFT OUTER JOIN AD_PrintPaper cpp ON (cpp.AD_Client_ID=c.AD_Client_ID AND cpp.IsDefault='Y'),"
+			+ " AD_PrintColor pc, AD_PrintFont pf, AD_PrintPaper pp "
+			+ "WHERE c.AD_Client_ID=?"
+			+ " AND pc.IsDefault='Y' AND pf.IsDefault='Y' AND pp.IsDefault='Y'";
+		PreparedStatement pstmt = null;
+		ResultSet rs = null;
+		boolean error = true;
+		try
+		{
+			pstmt = DB.prepareStatement(sql, trxName);
+			pstmt.setInt(1, AD_Client_ID);
+			rs = pstmt.executeQuery();
+			if (rs.next())
+			{
+				String basename = reportName;
+				if (Util.isEmpty(basename, true))
+					basename = iw.get_Translation(MInfoWindow.COLUMNNAME_Name);
+				if (Util.isEmpty(basename, true))
+					basename = iw.getName();
+				setUniqueName(AD_Client_ID, pf, basename);
+				pf.setAD_PrintColor_ID(rs.getInt(1));
+				pf.setAD_PrintFont_ID(rs.getInt(2));
+				pf.setAD_PrintPaper_ID(rs.getInt(3));
+				error = false;
+			}
+			else
+				s_log.log(Level.SEVERE, "No default print settings found for AD_Client_ID=" + AD_Client_ID);
+		}
+		catch (SQLException e)
+		{
+			s_log.log(Level.SEVERE, sql, e);
+		}
+		finally
+		{
+			DB.close(rs, pstmt);
+		}
+		if (error)
+			return null;
+
+		pf.saveEx();
+		MPrintFormatItem[] baseItems = createItemsFromInfoWindow(ctx, pf, iw, allColumns);
+		if (includeRelated)
+		{
+			// Arrange header fields into a clean 2-column grid (250 + 15 + 250 = 515pt fits Letter & A4 portrait)
+			int headerColIdx = 0;
+			int nextSeqNo = 1;
+			for (MPrintFormatItem item : baseItems)
+			{
+				if (item.getSeqNo() >= nextSeqNo)
+					nextSeqNo = item.getSeqNo() + 1;
+				if (!item.isPrinted())
+					continue;
+				if (item.isTypeField())
+				{
+					boolean leftCol = (headerColIdx % 2 == 0);
+					String pName = item.getPrintName();
+					if (!Util.isEmpty(pName, true) && !pName.trim().endsWith(":"))
+						item.setPrintName(pName.trim() + ":");
+					item.setPrintNameSuffix(null);
+					item.setFieldAlignmentType(MPrintFormatItem.FIELDALIGNMENTTYPE_LeadingLeft);
+					item.setIsRelativePosition(true);
+					item.setIsNextLine(leftCol);
+					item.setIsSetNLPosition(leftCol);
+					item.setXSpace(leftCol ? 0 : 15);
+					item.setYSpace(leftCol ? 4 : 0);
+					item.setMaxWidth(250);
+					item.setIsFixedWidth(true);
+					item.saveEx();
+					headerColIdx++;
+				}
+				else
+				{
+					item.setIsRelativePosition(true);
+					item.setIsNextLine(true);
+					item.setIsSetNLPosition(true);
+					item.setXSpace(0);
+					item.setYSpace(4);
+					item.saveEx();
+					headerColIdx = 0;
+				}
+			}
+			List<MPrintFormatItem> allItems = new ArrayList<MPrintFormatItem>(Arrays.asList(baseItems));
+			MRole role = MRole.getDefault(ctx, false);
+			for (int relId : infoRelatedIds)
+			{
+				if (relId <= 0)
+					continue;
+				X_AD_InfoRelated infoRel = new X_AD_InfoRelated(ctx, relId, trxName);
+				if (infoRel.get_ID() != relId || !infoRel.isActive()
+					|| infoRel.getAD_InfoWindow_ID() != AD_InfoWindow_ID
+					|| infoRel.getRelatedInfo_ID() <= 0 || infoRel.getRelatedColumn_ID() <= 0)
+					continue;
+				Boolean relAccess = role.getInfoAccess(infoRel.getRelatedInfo_ID());
+				if (relAccess == null || !relAccess.booleanValue())
+					continue;
+				List<KeyNamePair> childFormats = getAccessiblePrintFormatsForInfoWindow(infoRel.getRelatedInfo_ID(), trxName, true);
+				if (childFormats.isEmpty())
+					continue;
+				int childPfId = childFormats.get(0).getKey();
+				String relName = infoRel.get_Translation(X_AD_InfoRelated.COLUMNNAME_Name);
+				if (Util.isEmpty(relName, true))
+					relName = infoRel.getName();
+				allItems.add(MPrintFormatItem.createFormDividerLine(pf, relName + " Line", nextSeqNo++, 10));
+				allItems.add(MPrintFormatItem.createFormSectionTitle(pf, relName, nextSeqNo++, 6));
+				allItems.add(MPrintFormatItem.createFromInfoRelated(pf, infoRel, childPfId, nextSeqNo++));
+			}
+			pf.setItems(allItems.toArray(new MPrintFormatItem[0]));
+		}
+		else
+		{
+			pf.setItems(baseItems);
+		}
+		return pf;
+	}	//	createFromInfoWindow
+
+	/**
+	 * 	Get active, accessible {@link X_AD_InfoRelated} entries for an Info Window.
+	 * 	@param ctx context
+	 * 	@param AD_InfoWindow_ID parent info window ID
+	 * 	@param trxName transaction name
+	 * 	@return list of accessible related info definitions ordered by SeqNo
+	 */
+	public static List<X_AD_InfoRelated> getAccessibleInfoRelated (Properties ctx, int AD_InfoWindow_ID, String trxName)
+	{
+		List<X_AD_InfoRelated> result = new ArrayList<X_AD_InfoRelated>();
+		if (AD_InfoWindow_ID <= 0)
+			return result;
+		MRole role = MRole.getDefault(ctx, false);
+		List<X_AD_InfoRelated> list = new Query(ctx, X_AD_InfoRelated.Table_Name,
+			"AD_InfoWindow_ID=? AND RelatedInfo_ID IS NOT NULL AND RelatedColumn_ID IS NOT NULL", trxName)
+			.setParameters(AD_InfoWindow_ID)
+			.setOnlyActiveRecords(true)
+			.setOrderBy("SeqNo, AD_InfoRelated_ID")
+			.list();
+		for (X_AD_InfoRelated rel : list)
+		{
+			Boolean access = role.getInfoAccess(rel.getRelatedInfo_ID());
+			if (access != null && access.booleanValue())
+				result.add(rel);
+		}
+		return result;
+	}	//	getAccessibleInfoRelated
+
+	/**
+	 * 	Create Print Format Items from active Info Window columns (respecting MUserDefInfoColumn overrides)
+	 * 	@param ctx context
+	 * 	@param format print format
+	 * 	@param iw info window
+	 * 	@param allColumns if true, mark all non-key non-excluded columns as printed
+	 * 	@return created items
+	 */
+	static private MPrintFormatItem[] createItemsFromInfoWindow(Properties ctx, MPrintFormat format, MInfoWindow iw, boolean allColumns)
+	{
+		if (s_log.isLoggable(Level.FINE)) s_log.fine("From InfoWindow ...");
+		Set<Integer> existingInfoColumnIds = new HashSet<Integer>();
+		String existingSql = "SELECT AD_InfoColumn_ID FROM AD_PrintFormatItem WHERE AD_PrintFormat_ID=? AND AD_InfoColumn_ID IS NOT NULL";
+		PreparedStatement pstmt = null;
+		ResultSet rs = null;
+		try
+		{
+			pstmt = DB.prepareStatement(existingSql, format.get_TrxName());
+			pstmt.setInt(1, format.getAD_PrintFormat_ID());
+			rs = pstmt.executeQuery();
+			while (rs.next())
+				existingInfoColumnIds.add(rs.getInt(1));
+		}
+		catch (SQLException e)
+		{
+			s_log.log(Level.SEVERE, existingSql, e);
+		}
+		finally
+		{
+			DB.close(rs, pstmt);
+		}
+
+		InfoColumnVO[] infoCols = InfoColumnVO.create(ctx, iw.getInfoColumns());
+		ArrayList<MPrintFormatItem> list = new ArrayList<MPrintFormatItem>();
+		int seqNo = 1;
+		for (InfoColumnVO vo : infoCols)
+		{
+			if (existingInfoColumnIds.contains(vo.getAD_InfoColumn_ID()))
+				continue;
+			int dt = vo.getAD_Reference_ID();
+			boolean excludedType = vo.isKey()
+				|| dt == DisplayType.Button || dt == DisplayType.Binary
+				|| dt == DisplayType.ID || dt == DisplayType.Image
+				|| dt == DisplayType.RowID || dt == DisplayType.Chart;
+			boolean printable = !excludedType && (allColumns || vo.isDisplayed());
+			int itemSeqNo = printable ? seqNo++ : 0;
+			MPrintFormatItem pfi = MPrintFormatItem.createFromInfoColumn(format, vo, itemSeqNo);
+			if (pfi != null)
+			{
+				list.add(pfi);
+				if (s_log.isLoggable(Level.FINEST)) s_log.finest("InfoWindow: " + pfi);
+			}
+		}
+
+		MPrintFormatItem[] retValue = new MPrintFormatItem[list.size()];
+		list.toArray(retValue);
+		if (s_log.isLoggable(Level.INFO)) s_log.info(format + " - #" + retValue.length);
+		return retValue;
+	}	//	createItemsFromInfoWindow
 
 	/**
 	 * Set unique name for print format (starting from basename)
@@ -1272,7 +1737,7 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 		if (AD_ReportView_ID > 0)
 			sql += "AD_ReportView_ID=?";
 		else
-			sql += "AD_Table_ID=?";
+			sql += "AD_Table_ID=? AND AD_InfoWindow_ID IS NULL";
 		sql += " ORDER BY IsDefault DESC";
 		try
 		{
@@ -1331,7 +1796,7 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 	{
 		String constantForRoleAccess = "SELECT * FROM AD_PrintFormat WHERE ";
 		StringBuilder sqlWhereB = new StringBuilder(constantForRoleAccess)
-			.append("AD_Table_ID=? AND IsTableBased='Y' ");
+			.append("AD_Table_ID=? AND IsTableBased='Y' AND AD_InfoWindow_ID IS NULL ");
 		if (AD_Window_ID > 0)
 			sqlWhereB.append("AND (AD_Window_ID=? OR AD_Window_ID IS NULL)");		
 		//
@@ -1386,6 +1851,58 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 		
 		return m_list;
 	}
+
+	/**
+	 * 	Get accessible print formats for an Info Window
+	 * 	@param AD_InfoWindow_ID info window ID
+	 * 	@param trxName transaction name
+	 * 	@param makeNewWhenEmpty if true, create new print format if no existing print format found
+	 * 	@return accessible print formats
+	 */
+	public static List<KeyNamePair> getAccessiblePrintFormatsForInfoWindow (int AD_InfoWindow_ID, String trxName, boolean makeNewWhenEmpty)
+	{
+		List<KeyNamePair> result = new ArrayList<KeyNamePair>();
+		if (AD_InfoWindow_ID <= 0)
+			return result;
+		Boolean infoAccess = MRole.getDefault().getInfoAccess(AD_InfoWindow_ID);
+		if (infoAccess == null || !infoAccess.booleanValue())
+			return result;
+
+		String constantForRoleAccess = "SELECT * FROM AD_PrintFormat WHERE ";
+		String sqlWhereB = constantForRoleAccess + "AD_InfoWindow_ID=? AND IsTableBased='Y' ";
+		String sqlWhere = MRole.getDefault().addAccessSQL(
+			sqlWhereB, "AD_PrintFormat", MRole.SQL_NOTQUALIFIED, MRole.SQL_RO);
+		sqlWhere = sqlWhere.substring(constantForRoleAccess.length());
+
+		Query query = new Query(Env.getCtx(), MPrintFormat.Table_Name, sqlWhere, trxName)
+			.setParameters(Integer.valueOf(AD_InfoWindow_ID))
+			.setOnlyActiveRecords(true)
+			.setOrderBy(" ORDER BY AD_Client_ID DESC, IsDefault DESC, Name ");
+
+		List<MPrintFormat> lsPrintFormat = query.setClient_ID().list();
+		MPrintFormat newPrintFormat = null;
+		if (lsPrintFormat.isEmpty())
+		{
+			newPrintFormat = query.setClient_ID(false).first();
+		}
+		if (newPrintFormat != null)
+		{
+			newPrintFormat = MPrintFormat.copyToClient(Env.getCtx(), newPrintFormat.getAD_PrintFormat_ID(), Env.getAD_Client_ID(Env.getCtx()), trxName);
+			lsPrintFormat.add(newPrintFormat);
+		}
+		if (lsPrintFormat.isEmpty() && makeNewWhenEmpty)
+		{
+			newPrintFormat = MPrintFormat.createFromInfoWindow(Env.getCtx(), AD_InfoWindow_ID, 0, null, false, trxName);
+			if (newPrintFormat != null)
+				lsPrintFormat.add(newPrintFormat);
+		}
+
+		for (MPrintFormat printFormat : lsPrintFormat)
+		{
+			result.add(new KeyNamePair(printFormat.get_ID(), printFormat.get_Translation(MPrintFormat.COLUMNNAME_Name)));
+		}
+		return result;
+	}	//	getAccessiblePrintFormatsForInfoWindow
 
 	@Override
 	@Deprecated (since="13", forRemoval=true)

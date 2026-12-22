@@ -176,6 +176,9 @@ public class PivotReportRenderer implements IReportRenderer<PivotReportRendererC
 					MPrintFormatItem item = printFormat.getItem(col);
 					if (item.isPrinted())
 					{
+						// Related info sub-reports are rendered in Form layouts (PDF/XLSX/XLS), not as raw parent key columns in Pivot tables
+						if (item.isTypePrintFormat() && item.getAD_InfoRelated_ID() > 0)
+							continue;
 						var printName = item.getPrintName(lang);
 						if (Util.isEmpty(printName))
 							continue;

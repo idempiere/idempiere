@@ -56,6 +56,7 @@ import org.apache.ecs.xhtml.*;
 import org.compiere.model.AttachmentData;
 import org.compiere.model.MAttachment;
 import org.compiere.model.MColumn;
+import org.compiere.model.MInfoColumn;
 import org.compiere.model.MImage;
 import org.compiere.model.MQuery;
 import org.compiere.model.MRole;
@@ -181,6 +182,9 @@ public class HTMLReportRenderer implements IReportRenderer<HTMLReportRendererCon
 				MPrintFormatItem item = printFormat.getItem(col);
 				if (item.isPrinted())
 				{
+					// Related info sub-reports are rendered in Form layouts (PDF/XLSX/XLS), not as raw parent key columns in flat HTML tables
+					if (item.isTypePrintFormat() && item.getAD_InfoRelated_ID() > 0)
+						continue;
 					if (item.isTypeField() && item.isPrintInstanceAttributes())
 					{
 						InstanceAttributeData asiElement = new InstanceAttributeData(item, columnCount);
@@ -551,6 +555,14 @@ public class HTMLReportRenderer implements IReportRenderer<HTMLReportRendererCon
 										th.setClass(cssPrefix + "-number");
 									}
 								}
+								else if (item.getAD_InfoColumn_ID() > 0)
+								{
+									MInfoColumn ic = new MInfoColumn(Env.getCtx(), item.getAD_InfoColumn_ID(), null);
+									if (ic.get_ID() > 0 && DisplayType.isNumeric(ic.getAD_Reference_ID()))
+									{
+										th.setClass(cssPrefix + "-number");
+									}
+								}
 							}
 							if (item.isSuppressNull()) 
 							{
@@ -726,7 +738,7 @@ public class HTMLReportRenderer implements IReportRenderer<HTMLReportRendererCon
 			else if (pde.getColumnName().endsWith("_ID") && extension != null && !isExport)
 			{
 				boolean isZoom = false;
-				if (item.getColumnName().equals("Record_ID")) {
+				if ("Record_ID".equals(item.getColumnName())) {
 					Object tablePDE = printData.getNode("AD_Table_ID");
 					if (tablePDE != null && tablePDE instanceof PrintDataElement) {
 						int tableID = -1;

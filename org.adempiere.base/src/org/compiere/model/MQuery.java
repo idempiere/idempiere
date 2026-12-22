@@ -24,9 +24,11 @@ import java.sql.Timestamp;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.logging.Level;
 
 import org.compiere.util.CLogger;
@@ -68,10 +70,37 @@ public class MQuery implements Serializable, Cloneable
 	 */
 	static public MQuery get (Properties ctx, int AD_PInstance_ID, String TableName)
 	{
-		if (s_log.isLoggable(Level.INFO)) s_log.info("AD_PInstance_ID=" + AD_PInstance_ID + ", TableName=" + TableName);
+		return get(ctx, AD_PInstance_ID, TableName, 0);
+	}
+
+	/**
+	 *	Create new Query for report (optionally matching parameters against Info Window columns)
+	 *	@param ctx context
+	 *  @param AD_PInstance_ID process instance for report
+	 *  @param TableName table name
+	 *  @param AD_InfoWindow_ID info window ID or 0
+	 *  @return MQuery
+	 */
+	static public MQuery get (Properties ctx, int AD_PInstance_ID, String TableName, int AD_InfoWindow_ID)
+	{
+		if (s_log.isLoggable(Level.INFO)) s_log.info("AD_PInstance_ID=" + AD_PInstance_ID + ", TableName=" + TableName + ", AD_InfoWindow_ID=" + AD_InfoWindow_ID);
 		MQuery reportQuery = new MQuery(TableName);
 		//	Temporary Tables - add qualifier (not displayed)
 		MTable table =  MTable.get(ctx, TableName);
+		Set<String> infoColumnNames = null;
+		if (AD_InfoWindow_ID > 0)
+		{
+			MInfoWindow iw = MInfoWindow.getInfoWindow(AD_InfoWindow_ID);
+			if (iw != null)
+			{
+				infoColumnNames = new HashSet<String>();
+				for (MInfoColumn ic : iw.getInfoColumns())
+				{
+					if (!Util.isEmpty(ic.getColumnName(), true))
+						infoColumnNames.add(ic.getColumnName().toUpperCase());
+				}
+			}
+		}
 		if (TableName.startsWith("T_"))
 		{
 			reportQuery.addRestriction(new SQLFragment(TableName + ".AD_PInstance_ID=?", List.of(AD_PInstance_ID)));
@@ -175,12 +204,13 @@ public class MQuery implements Serializable, Cloneable
 					+ ", Not Clause=" + isNotClause);
 				//
 				//custom query or column not exists - render as report parameters
-				if (!Util.isEmpty(P_Query) || (table != null && table.getColumn(ParameterName) == null))
+				boolean isInfoColumn = infoColumnNames != null && infoColumnNames.contains(ParameterName.toUpperCase());
+				if (!Util.isEmpty(P_Query) || (!isInfoColumn && table != null && table.getColumn(ParameterName) == null))
 				{
 					query = reportQuery.getReportProcessQuery();
 				}
 
-				if (table != null && table.getColumn(ParameterName) != null) {
+				if (!isInfoColumn && table != null && table.getColumn(ParameterName) != null) {
 					MColumn column = table.getColumn(ParameterName);
 					if (column != null && !Util.isEmpty(column.getColumnSQL()))
 						ParameterName = column.getColumnSQL();

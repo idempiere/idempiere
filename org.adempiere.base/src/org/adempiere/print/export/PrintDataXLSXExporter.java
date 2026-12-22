@@ -40,6 +40,7 @@ import org.compiere.print.PrintData;
 import org.compiere.print.PrintDataElement;
 import org.compiere.print.layout.InstanceAttributeColumn;
 import org.compiere.print.layout.InstanceAttributeData;
+import org.compiere.print.layout.LayoutEngine;
 import org.compiere.print.layout.PrintDataEvaluatee;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Evaluator;
@@ -209,30 +210,37 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 			item = (MPrintFormatItem) colObj;
 		if(item != null && item.getAD_PrintFormatChild_ID()!=0)
 		{
-			MPrintFormat mPrintFormat = null;
-		
-			if(childPrintFormatDetails!=null)
+			MPrintFormat childFormat = null;
+			PrintData childData = null;
+			if (item.getAD_InfoRelated_ID() > 0)
+			{
+				childFormat = new MPrintFormat(getCtx(), item.getAD_PrintFormatChild_ID(), null);
+				childData = LayoutEngine.loadChildPrintData(getCtx(), m_printFormat, item, m_printData, 0, null);
+			}
+			else if(childPrintFormatDetails!=null)
 			{
 				for (Iterator<Map.Entry<MPrintFormatItem,PrintData>> iter = childPrintFormatDetails.entrySet().iterator(); iter.hasNext();) 
 				{
-					try {
-						Map.Entry<MPrintFormatItem,PrintData> entry = (Map.Entry<MPrintFormatItem,PrintData>) iter.next();
-						MPrintFormatItem mPrintFormatItem = (MPrintFormatItem)entry.getKey();
-						if (mPrintFormatItem.equals(item)) 
-						{
-							mPrintFormat = new MPrintFormat(getCtx(), mPrintFormatItem.getAD_PrintFormatChild_ID(), null);
-							PrintData printData = (PrintData)entry.getValue();	
-							PrintDataXLSXExporter exp =new PrintDataXLSXExporter(printData, mPrintFormat);
-							exp.exportToWorkbook(m_workbook, m_lang);
-							m_previousFormRow = m_workbook.getSheetAt(m_workbook.getNumberOfSheets()-1).getLastRowNum();
-							break;
-						}
-					}
-					catch(Exception ex)
+					Map.Entry<MPrintFormatItem,PrintData> entry = (Map.Entry<MPrintFormatItem,PrintData>) iter.next();
+					MPrintFormatItem mPrintFormatItem = (MPrintFormatItem)entry.getKey();
+					if (mPrintFormatItem.equals(item)) 
 					{
-						log.log(Level.WARNING, ex.getMessage(), ex);
+						childFormat = new MPrintFormat(getCtx(), mPrintFormatItem.getAD_PrintFormatChild_ID(), null);
+						childData = (PrintData)entry.getValue();
 						break;
 					}
+				}
+			}
+			if (childFormat != null && childData != null)
+			{
+				try {
+					PrintDataXLSXExporter exp = new PrintDataXLSXExporter(childData, childFormat);
+					exp.exportToWorkbook(m_workbook, m_lang);
+					m_previousFormRow = m_workbook.getSheetAt(m_workbook.getNumberOfSheets()-1).getLastRowNum();
+				}
+				catch(Exception ex)
+				{
+					log.log(Level.WARNING, ex.getMessage(), ex);
 				}
 			}
 		}
@@ -245,6 +253,8 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 		Object colObj = columns.get(col);
 		if (colObj instanceof MPrintFormatItem) {
 			MPrintFormatItem item = (MPrintFormatItem) colObj;
+			if (item.isTypePrintFormat() && !item.isImageField())
+				return "";
 			return item.getPrintName(getLanguage());
 		} else if (colObj instanceof InstanceAttributeColumn) {
 			InstanceAttributeColumn ia = (InstanceAttributeColumn) colObj;
@@ -505,6 +515,9 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 				previousCol = 0;
 			}
 			if (item.isRelativePosition()) {
+				if (item.isNextLine()) {
+					previousCol = 0;
+				}
 				int offset = item.getXSpace() > 0 ? item.getXSpace() / COLUMN_WIDTH_DIVISOR : 0;
 				if (offset == 0 && item.getXSpace() > 0)
 					offset = 1;
@@ -519,7 +532,8 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 					cell = row.createCell(offset);
 			}
 			if (cell != null) {
-				m_previousFormCol = cell.getColumnIndex();
+				String label = getHeaderName(colnum);
+				m_previousFormCol = cell.getColumnIndex() + (!Util.isEmpty(label, true) ? 1 : 0);
 				m_previousAreaType  = item.getPrintAreaType();
 			}
 		}
@@ -531,7 +545,7 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 	protected Row getFormRow(Sheet sheet, int colnum) {
 		Row row = null;
 		if (m_firstHeaderRow == -1) {
-			m_firstHeaderRow = sheet.getLastRowNum();
+			m_firstHeaderRow = Math.max(0, sheet.getLastRowNum());
 		}
 		if (colnum >= 0 && colnum < columns.size()) {
 			MPrintFormatItem item = (MPrintFormatItem) columns.get(colnum);

@@ -665,10 +665,12 @@ public abstract class AbstractProcessDialog extends Window implements IProcessUI
 				MReportView m_Reportview = MReportView.get(m_ctx, pr.getAD_ReportView_ID());
 				table_ID = m_Reportview.getAD_Table_ID();
 			}
-			else if (pr.getAD_PrintFormat_ID() > 0)
+			int infoWindow_ID = 0;
+			if (pr.getAD_PrintFormat_ID() > 0)
 			{
 				MPrintFormat format = new MPrintFormat(m_ctx, pr.getAD_PrintFormat_ID(), null);
 				table_ID = format.getAD_Table_ID();
+				infoWindow_ID = format.getAD_InfoWindow_ID();
 			}
 			StringBuilder valCode = new StringBuilder();
 			if (table_ID > 0)
@@ -676,6 +678,12 @@ public abstract class AbstractProcessDialog extends Window implements IProcessUI
 				valCode.append("AD_PrintFormat.AD_Table_ID=").append(table_ID);
 				m_isCanExport = MRole.getDefault().isCanExport(table_ID);
 			}
+			if (valCode.length() > 0)
+				valCode.append(" AND ");
+			if (infoWindow_ID > 0)
+				valCode.append("AD_PrintFormat.AD_InfoWindow_ID=").append(infoWindow_ID);
+			else
+				valCode.append("AD_PrintFormat.AD_InfoWindow_ID IS NULL");
 
 			if (pr.getAD_ReportView_ID() > 0 && MSysConfig.getBooleanValue(MSysConfig.ZK_REPORT_ONLY_PRINTFORMAT_LINKEDTO_REPORTVIEW, false, client.getAD_Client_ID())) {
 				if (valCode.length() > 0)

@@ -286,7 +286,7 @@ public class ReportCtl
 				instance.updatePrintFormatAndLanguageIfEmpty(format);
 			}
 			String TableName = MTable.getTableName(ctx, format.getAD_Table_ID());
-			MQuery query = MQuery.get (ctx, pi.getAD_PInstance_ID(), TableName);
+			MQuery query = MQuery.get (ctx, pi.getAD_PInstance_ID(), TableName, format.getAD_InfoWindow_ID());
 			PrintInfo info = new PrintInfo(pi);
 			re = new ReportEngine(ctx, format, query, info, pi.isSummary(), null, WindowNo);
 		}
