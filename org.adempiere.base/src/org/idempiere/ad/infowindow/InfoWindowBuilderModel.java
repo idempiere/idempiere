@@ -465,9 +465,10 @@ public class InfoWindowBuilderModel implements Serializable {
 		public String getEffectiveOnClause() {
 			if (!Util.isEmpty(customOnClause, true))
 				return customOnClause.trim();
+			String effectiveRight = !Util.isEmpty(rightAlias, true) ? rightAlias.trim() : rightTableName.trim();
 			if (!Util.isEmpty(leftAlias, true) && !Util.isEmpty(leftColumnName, true)
-					&& !Util.isEmpty(rightAlias, true) && !Util.isEmpty(rightColumnName, true)) {
-				return leftAlias.trim() + "." + leftColumnName.trim() + "=" + rightAlias.trim() + "." + rightColumnName.trim();
+					&& !Util.isEmpty(effectiveRight, true) && !Util.isEmpty(rightColumnName, true)) {
+				return leftAlias.trim() + "." + leftColumnName.trim() + "=" + effectiveRight + "." + rightColumnName.trim();
 			}
 			return "";
 		}

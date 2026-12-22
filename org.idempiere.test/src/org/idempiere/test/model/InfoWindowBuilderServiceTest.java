@@ -774,4 +774,29 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 		assertTrue(model.isRawFromOverride());
 		assertEquals(1, model.getJoins().size(), "Existing joins must be preserved when raw FROM parse fails");
 	}
+
+	@Test
+	public void testUnaliasedJoinPreservesOnClause() {
+		InfoWindowBuilderModel model = service.createForTable(Env.getCtx(), MOrder.Table_ID, getTrxName());
+		model.setFromClause("C_Order a LEFT JOIN C_BPartner ON a.C_BPartner_ID=C_BPartner.C_BPartner_ID");
+		assertTrue(service.parseFromClauseIntoModel(Env.getCtx(), model));
+		assertEquals(1, model.getJoins().size());
+		assertEquals("a.C_BPartner_ID=C_BPartner.C_BPartner_ID", model.getJoins().get(0).getEffectiveOnClause());
+		String rebuilt = service.buildFromClause(Env.getCtx(), model);
+		assertEquals("C_Order a\nLEFT OUTER JOIN C_BPartner ON (a.C_BPartner_ID=C_BPartner.C_BPartner_ID)", rebuilt);
+
+		// Reversed equality orientation
+		model.setFromClause("C_Order a LEFT JOIN C_BPartner ON C_BPartner.C_BPartner_ID=a.C_BPartner_ID");
+		assertTrue(service.parseFromClauseIntoModel(Env.getCtx(), model));
+		assertEquals("a.C_BPartner_ID=C_BPartner.C_BPartner_ID", model.getJoins().get(0).getEffectiveOnClause());
+		assertEquals("C_Order a\nLEFT OUTER JOIN C_BPartner ON (a.C_BPartner_ID=C_BPartner.C_BPartner_ID)",
+				service.buildFromClause(Env.getCtx(), model));
+
+		// Aliased join behavior preserved
+		model.setFromClause("C_Order a LEFT JOIN C_BPartner bp ON a.C_BPartner_ID=bp.C_BPartner_ID");
+		assertTrue(service.parseFromClauseIntoModel(Env.getCtx(), model));
+		assertEquals("bp", model.getJoins().get(0).getRightAlias());
+		assertEquals("C_Order a\nLEFT OUTER JOIN C_BPartner bp ON (a.C_BPartner_ID=bp.C_BPartner_ID)",
+				service.buildFromClause(Env.getCtx(), model));
+	}
 }
