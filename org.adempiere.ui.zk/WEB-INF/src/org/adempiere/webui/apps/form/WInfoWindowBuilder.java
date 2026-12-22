@@ -496,12 +496,7 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 		txtPrimaryAlias = new Textbox();
 		txtPrimaryAlias.setWidth("140px");
 		txtPrimaryAlias.addEventListener(Events.ON_CHANGE, e -> {
-			model.setPrimaryAlias(txtPrimaryAlias.getValue());
-			if (!model.isRawFromOverride()) {
-				service.buildFromClause(Env.getCtx(), model);
-				txtFromClause.setValue(model.getFromClause());
-				refreshSuggestedJoins();
-			}
+			applyPrimaryAliasChange(txtPrimaryAlias.getValue());
 			markDirty();
 		});
 		r2.appendChild(txtPrimaryAlias);
@@ -785,8 +780,7 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 			Textbox txtAlias = new Textbox(join.getRightAlias());
 			txtAlias.setWidth("75px");
 			txtAlias.addEventListener(Events.ON_CHANGE, e -> {
-				join.setRightAlias(txtAlias.getValue().trim());
-				rebuildFromIfGuided();
+				applyJoinAliasChange(idx, join, join.getRightAlias(), txtAlias.getValue());
 			});
 			cAlias.appendChild(txtAlias);
 			item.appendChild(cAlias);
@@ -845,6 +839,100 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 		}
 		refreshSuggestedJoins();
 		markDirty();
+	}
+
+	private void applyPrimaryAliasChange(String rawNewAlias) {
+		String newAlias = rawNewAlias != null ? rawNewAlias.trim() : "";
+		String oldAlias = model.getPrimaryAlias() != null ? model.getPrimaryAlias().trim() : "";
+		if (oldAlias.equals(newAlias)) {
+			return;
+		}
+		String primaryTableName = model.getAdTableId() > 0 ? MTable.getTableName(Env.getCtx(), model.getAdTableId()) : "";
+		String effectiveOld = !Util.isEmpty(oldAlias, true) ? oldAlias : primaryTableName;
+		String effectiveNew = !Util.isEmpty(newAlias, true) ? newAlias : primaryTableName;
+
+		model.setPrimaryAlias(newAlias);
+		boolean collides = false;
+		if (!Util.isEmpty(effectiveNew, true)) {
+			for (JoinSpec join : model.getJoins()) {
+				String jAlias = !Util.isEmpty(join.getRightAlias(), true)
+						? join.getRightAlias().trim()
+						: join.getRightTableName().trim();
+				if (effectiveNew.equalsIgnoreCase(jAlias)) {
+					collides = true;
+					break;
+				}
+			}
+		}
+		if (!collides && !model.isRawFromOverride()) {
+			int updated = service.renameAliasReferences(model, effectiveOld, effectiveNew);
+			if (updated > 0) {
+				refreshClauseFields();
+				renderJoinsList();
+			}
+		}
+		if (!model.isRawFromOverride()) {
+			service.buildFromClause(Env.getCtx(), model);
+			txtFromClause.setValue(model.getFromClause());
+			refreshSuggestedJoins();
+		}
+	}
+
+	private void applyJoinAliasChange(int joinIdx, JoinSpec join, String oldAlias, String rawNewAlias) {
+		String newAlias = rawNewAlias != null ? rawNewAlias.trim() : "";
+		String trimmedOld = oldAlias != null ? oldAlias.trim() : "";
+		if (trimmedOld.equals(newAlias)) {
+			return;
+		}
+		String effectiveOld = !Util.isEmpty(trimmedOld, true) ? trimmedOld : join.getRightTableName().trim();
+		String effectiveNew = !Util.isEmpty(newAlias, true) ? newAlias : join.getRightTableName().trim();
+
+		join.setRightAlias(newAlias);
+		boolean collides = false;
+		if (!Util.isEmpty(effectiveNew, true)) {
+			String primaryTableName = model.getAdTableId() > 0 ? MTable.getTableName(Env.getCtx(), model.getAdTableId()) : "";
+			String effectivePrimary = !Util.isEmpty(model.getPrimaryAlias(), true)
+					? model.getPrimaryAlias().trim()
+					: primaryTableName;
+			if (effectiveNew.equalsIgnoreCase(effectivePrimary)) {
+				collides = true;
+			}
+			for (int i = 0; i < model.getJoins().size() && !collides; i++) {
+				if (i == joinIdx) {
+					continue;
+				}
+				JoinSpec other = model.getJoins().get(i);
+				String otherAlias = !Util.isEmpty(other.getRightAlias(), true)
+						? other.getRightAlias().trim()
+						: other.getRightTableName().trim();
+				if (effectiveNew.equalsIgnoreCase(otherAlias)) {
+					collides = true;
+				}
+			}
+		}
+		int updated = 0;
+		if (!collides && !model.isRawFromOverride()) {
+			updated = service.renameAliasReferences(model, effectiveOld, effectiveNew);
+			if (updated > 0) {
+				refreshClauseFields();
+			}
+		}
+		rebuildFromIfGuided();
+		if (updated > 0) {
+			renderJoinsList();
+		}
+	}
+
+	private void refreshClauseFields() {
+		if (txtWhereClause != null) {
+			txtWhereClause.setValue(model.getWhereClause());
+		}
+		if (txtOrderByClause != null) {
+			txtOrderByClause.setValue(model.getOrderByClause());
+		}
+		if (txtOtherClause != null) {
+			txtOtherClause.setValue(model.getOtherClause());
+		}
 	}
 
 	// ---- Step 2: Columns & Criteria ----
@@ -2446,7 +2534,6 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 	private void syncCurrentStepToModel() {
 		if (currentStep == STEP_BASICS && txtName != null) {
 			model.setName(txtName.getValue());
-			model.setPrimaryAlias(txtPrimaryAlias.getValue());
 			model.setDescription(txtDescription.getValue());
 			model.setHelp(txtHelp.getValue());
 			model.setFromClause(txtFromClause.getValue());
@@ -2455,6 +2542,7 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 			model.setOtherClause(txtOtherClause.getValue());
 			model.setDistinct(chkDistinct.isChecked());
 			model.setActive(chkActive.isChecked());
+			applyPrimaryAliasChange(txtPrimaryAlias.getValue());
 		}
 		renumberColumnSequences();
 	}

@@ -794,6 +794,280 @@ public class InfoWindowBuilderService {
 	 * @param alias removed table alias or name
 	 * @return number of columns hidden
 	 */
+	private static final Pattern SQL_SIMPLE_IDENTIFIER = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*$");
+
+	/**
+	 * Safely rewrite alias-qualified SQL references (e.g. {@code oldAlias.Column}) to
+	 * {@code newAlias.Column} across the model's columns, joins, WHERE, ORDER BY, and
+	 * other clauses. Single-quoted string literals, double-quoted identifiers, comments,
+	 * context variables ({@code @...@}), and subqueries that re-declare {@code oldAlias}
+	 * are left untouched.
+	 *
+	 * @param model builder model
+	 * @param oldAlias previous alias (or table name when unaliased)
+	 * @param newAlias new alias (or table name when unaliased)
+	 * @return number of fields/expressions updated
+	 */
+	public int renameAliasReferences(InfoWindowBuilderModel model, String oldAlias, String newAlias) {
+		if (model == null || Util.isEmpty(oldAlias, true) || Util.isEmpty(newAlias, true)) {
+			return 0;
+		}
+		String oldName = oldAlias.trim();
+		String newName = newAlias.trim();
+		if (oldName.equals(newName)
+				|| !SQL_SIMPLE_IDENTIFIER.matcher(oldName).matches()
+				|| !SQL_SIMPLE_IDENTIFIER.matcher(newName).matches()) {
+			return 0;
+		}
+
+		int updated = 0;
+		String rewritten = rewriteAliasQualifier(model.getWhereClause(), oldName, newName);
+		if (!Objects.equals(model.getWhereClause(), rewritten)) {
+			model.setWhereClause(rewritten);
+			updated++;
+		}
+		rewritten = rewriteAliasQualifier(model.getOrderByClause(), oldName, newName);
+		if (!Objects.equals(model.getOrderByClause(), rewritten)) {
+			model.setOrderByClause(rewritten);
+			updated++;
+		}
+		rewritten = rewriteAliasQualifier(model.getOtherClause(), oldName, newName);
+		if (!Objects.equals(model.getOtherClause(), rewritten)) {
+			model.setOtherClause(rewritten);
+			updated++;
+		}
+
+		for (JoinSpec join : model.getJoins()) {
+			if (!Util.isEmpty(join.getLeftAlias(), true)
+					&& oldName.equalsIgnoreCase(join.getLeftAlias().trim())
+					&& !newName.equals(join.getLeftAlias().trim())) {
+				join.setLeftAlias(newName);
+				updated++;
+			}
+			String customOn = join.getCustomOnClause();
+			if (!Util.isEmpty(customOn, true)) {
+				rewritten = rewriteAliasQualifier(customOn, oldName, newName);
+				if (!Objects.equals(customOn, rewritten)) {
+					join.setCustomOnClause(rewritten);
+					updated++;
+				}
+			}
+		}
+
+		for (InfoColumnSpec spec : model.getColumns()) {
+			if (!Util.isEmpty(spec.getSourceTableAlias(), true)
+					&& oldName.equalsIgnoreCase(spec.getSourceTableAlias().trim())
+					&& !newName.equals(spec.getSourceTableAlias().trim())) {
+				spec.setSourceTableAlias(newName);
+				updated++;
+			}
+			String sel = spec.getSelectClause();
+			if (!Util.isEmpty(sel, true)) {
+				rewritten = rewriteAliasQualifier(sel, oldName, newName);
+				if (!Objects.equals(sel, rewritten)) {
+					spec.setSelectClause(rewritten);
+					updated++;
+				}
+			}
+		}
+		return updated;
+	}
+
+	private String rewriteAliasQualifier(String sql, String oldAlias, String newAlias) {
+		if (Util.isEmpty(sql, true)) {
+			return sql;
+		}
+		Pattern shadowPattern = Pattern.compile(
+				"(?i)(?<![A-Za-z0-9_])(?:FROM|JOIN)\\s+[A-Za-z_][A-Za-z0-9_]*\\s+(?:AS\\s+)?"
+						+ Pattern.quote(oldAlias) + "(?![A-Za-z0-9_])");
+		if (isSelectQueryShadowingAlias(sql, shadowPattern)) {
+			return sql;
+		}
+		StringBuilder sb = new StringBuilder(sql.length() + 16);
+		int len = sql.length();
+		int i = 0;
+		while (i < len) {
+			char ch = sql.charAt(i);
+			if (ch == '\'' || ch == '"') {
+				int end = findClosingQuote(sql, i, ch);
+				sb.append(sql, i, end);
+				i = end;
+			} else if (ch == '-' && i + 1 < len && sql.charAt(i + 1) == '-') {
+				int end = sql.indexOf('\n', i + 2);
+				if (end < 0) {
+					end = len;
+				}
+				sb.append(sql, i, end);
+				i = end;
+			} else if (ch == '/' && i + 1 < len && sql.charAt(i + 1) == '*') {
+				int end = sql.indexOf("*/", i + 2);
+				end = end < 0 ? len : end + 2;
+				sb.append(sql, i, end);
+				i = end;
+			} else if (ch == '@') {
+				int end = findContextVariableEnd(sql, i);
+				if (end > i) {
+					sb.append(sql, i, end);
+					i = end;
+				} else {
+					sb.append(ch);
+					i++;
+				}
+			} else if (ch == '(') {
+				int closeIdx = findMatchingCloseParen(sql, i);
+				if (closeIdx > i) {
+					String inner = sql.substring(i + 1, closeIdx);
+					if (isSelectQueryShadowingAlias(inner, shadowPattern)) {
+						sb.append(sql, i, closeIdx + 1);
+						i = closeIdx + 1;
+						continue;
+					}
+				}
+				sb.append(ch);
+				i++;
+			} else if (isIdentifierStart(ch)) {
+				boolean precededByIdentOrDot = i > 0 && (isIdentifierPart(sql.charAt(i - 1)) || sql.charAt(i - 1) == '.');
+				int end = i + 1;
+				while (end < len && isIdentifierPart(sql.charAt(end))) {
+					end++;
+				}
+				String ident = sql.substring(i, end);
+				if (!precededByIdentOrDot
+						&& ident.equalsIgnoreCase(oldAlias)
+						&& end < len && sql.charAt(end) == '.'
+						&& end + 1 < len) {
+					char afterDot = sql.charAt(end + 1);
+					if (isIdentifierStart(afterDot) || afterDot == '"' || afterDot == '*') {
+						sb.append(newAlias);
+						i = end;
+						continue;
+					}
+				}
+				sb.append(ident);
+				i = end;
+			} else {
+				sb.append(ch);
+				i++;
+			}
+		}
+		return sb.toString();
+	}
+
+	private boolean isSelectQueryShadowingAlias(String expr, Pattern shadowPattern) {
+		String trimmed = expr.trim();
+		if (trimmed.length() < 7
+				|| !trimmed.substring(0, 6).equalsIgnoreCase("SELECT")
+				|| !Character.isWhitespace(trimmed.charAt(6))) {
+			return false;
+		}
+		return shadowPattern.matcher(maskQuotesAndComments(trimmed)).find();
+	}
+
+	private String maskQuotesAndComments(String sql) {
+		StringBuilder sb = new StringBuilder(sql.length());
+		int len = sql.length();
+		int i = 0;
+		while (i < len) {
+			char ch = sql.charAt(i);
+			if (ch == '\'' || ch == '"') {
+				int end = findClosingQuote(sql, i, ch);
+				for (int j = i; j < end; j++) {
+					sb.append(' ');
+				}
+				i = end;
+			} else if (ch == '-' && i + 1 < len && sql.charAt(i + 1) == '-') {
+				int end = sql.indexOf('\n', i + 2);
+				if (end < 0) {
+					end = len;
+				}
+				for (int j = i; j < end; j++) {
+					sb.append(' ');
+				}
+				i = end;
+			} else if (ch == '/' && i + 1 < len && sql.charAt(i + 1) == '*') {
+				int end = sql.indexOf("*/", i + 2);
+				end = end < 0 ? len : end + 2;
+				for (int j = i; j < end; j++) {
+					sb.append(' ');
+				}
+				i = end;
+			} else {
+				sb.append(ch);
+				i++;
+			}
+		}
+		return sb.toString();
+	}
+
+	private int findClosingQuote(String sql, int start, char quote) {
+		int len = sql.length();
+		int i = start + 1;
+		while (i < len) {
+			if (sql.charAt(i) == quote) {
+				if (i + 1 < len && sql.charAt(i + 1) == quote) {
+					i += 2;
+				} else {
+					return i + 1;
+				}
+			} else {
+				i++;
+			}
+		}
+		return len;
+	}
+
+	private int findContextVariableEnd(String sql, int start) {
+		int len = sql.length();
+		for (int i = start + 1; i < len; i++) {
+			char c = sql.charAt(i);
+			if (c == '@') {
+				return i > start + 1 ? i + 1 : -1;
+			}
+			if (Character.isWhitespace(c)) {
+				return -1;
+			}
+		}
+		return -1;
+	}
+
+	private int findMatchingCloseParen(String sql, int openIdx) {
+		int len = sql.length();
+		int depth = 0;
+		int i = openIdx;
+		while (i < len) {
+			char ch = sql.charAt(i);
+			if (ch == '\'' || ch == '"') {
+				i = findClosingQuote(sql, i, ch);
+			} else if (ch == '-' && i + 1 < len && sql.charAt(i + 1) == '-') {
+				int end = sql.indexOf('\n', i + 2);
+				i = end < 0 ? len : end;
+			} else if (ch == '/' && i + 1 < len && sql.charAt(i + 1) == '*') {
+				int end = sql.indexOf("*/", i + 2);
+				i = end < 0 ? len : end + 2;
+			} else if (ch == '(') {
+				depth++;
+				i++;
+			} else if (ch == ')') {
+				depth--;
+				if (depth == 0) {
+					return i;
+				}
+				i++;
+			} else {
+				i++;
+			}
+		}
+		return -1;
+	}
+
+	private boolean isIdentifierStart(char ch) {
+		return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_';
+	}
+
+	private boolean isIdentifierPart(char ch) {
+		return isIdentifierStart(ch) || (ch >= '0' && ch <= '9');
+	}
+
 	public int hideColumnsForAlias(InfoWindowBuilderModel model, String alias) {
 		if (model == null || Util.isEmpty(alias, true)) {
 			return 0;

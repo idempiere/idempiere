@@ -546,4 +546,82 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 		String rebuilt = service.buildFromClause(loaded);
 		assertTrue(rebuilt.contains("bp.Name='A  B'"), "Rebuilt FROM clause should preserve whitespace inside SQL literal: " + rebuilt);
 	}
+
+	@Test
+	public void testRenameAliasReferences() {
+		InfoWindowBuilderModel model = service.createForTable(Env.getCtx(), MOrder.Table_ID, getTrxName());
+		model.setWhereClause("a.IsSOTrx='Y' AND a.Description<>'a.Literal' AND foo_a.Bar=1 /* a.Comment */ -- a.Line\nAND @a.Ctx@='X'");
+		model.setOrderByClause("a.DocumentNo, a.DateOrdered");
+		model.setOtherClause("GROUP BY a.DocumentNo");
+
+		JoinSpec join1 = new JoinSpec();
+		join1.setRightTableName("C_BPartner");
+		join1.setRightAlias("bp");
+		join1.setLeftAlias("a");
+		join1.setLeftColumnName("C_BPartner_ID");
+		join1.setRightColumnName("C_BPartner_ID");
+		join1.setCustomOnClause("a.C_BPartner_ID=bp.C_BPartner_ID AND bp.Name='bp.Test'");
+		model.getJoins().add(join1);
+
+		JoinSpec join2 = new JoinSpec();
+		join2.setRightTableName("C_BPartner_Location");
+		join2.setRightAlias("bpl");
+		join2.setLeftAlias("bp");
+		join2.setLeftColumnName("C_BPartner_ID");
+		join2.setRightColumnName("C_BPartner_ID");
+		model.getJoins().add(join2);
+
+		InfoColumnSpec colSubCorr = new InfoColumnSpec();
+		colSubCorr.setColumnName("CorrName");
+		colSubCorr.setSelectClause("(SELECT x.Name FROM C_BPartner x WHERE x.C_BPartner_ID=a.C_BPartner_ID)");
+		colSubCorr.setSourceTableAlias("a");
+		model.getColumns().add(colSubCorr);
+
+		InfoColumnSpec colSubShadow = new InfoColumnSpec();
+		colSubShadow.setColumnName("ShadowName");
+		colSubShadow.setSelectClause("(SELECT a.Name FROM C_BPartner a WHERE a.IsActive='Y')");
+		model.getColumns().add(colSubShadow);
+
+		InfoColumnSpec colQuoted = new InfoColumnSpec();
+		colQuoted.setColumnName("QuotedCol");
+		colQuoted.setSelectClause("\"a.Weird\" || a.DocumentNo");
+		model.getColumns().add(colQuoted);
+
+		InfoColumnSpec colJoin = new InfoColumnSpec();
+		colJoin.setColumnName("BPName");
+		colJoin.setSelectClause("bp.Name");
+		colJoin.setSourceTableAlias("bp");
+		model.getColumns().add(colJoin);
+
+		// Rename primary alias a -> ord
+		int updated = service.renameAliasReferences(model, "a", "ord");
+		assertTrue(updated > 0);
+		assertEquals("ord.IsSOTrx='Y' AND ord.Description<>'a.Literal' AND foo_a.Bar=1 /* a.Comment */ -- a.Line\nAND @a.Ctx@='X'",
+				model.getWhereClause());
+		assertEquals("ord.DocumentNo, ord.DateOrdered", model.getOrderByClause());
+		assertEquals("GROUP BY ord.DocumentNo", model.getOtherClause());
+		assertEquals("ord", join1.getLeftAlias());
+		assertEquals("ord.C_BPartner_ID=bp.C_BPartner_ID AND bp.Name='bp.Test'", join1.getCustomOnClause());
+		assertEquals("(SELECT x.Name FROM C_BPartner x WHERE x.C_BPartner_ID=ord.C_BPartner_ID)", colSubCorr.getSelectClause());
+		assertEquals("ord", colSubCorr.getSourceTableAlias());
+		assertEquals("(SELECT a.Name FROM C_BPartner a WHERE a.IsActive='Y')", colSubShadow.getSelectClause());
+		assertEquals("\"a.Weird\" || ord.DocumentNo", colQuoted.getSelectClause());
+
+		// Rename join alias bp -> partner
+		int joinUpdated = service.renameAliasReferences(model, "bp", "partner");
+		assertTrue(joinUpdated > 0);
+		assertEquals("ord.C_BPartner_ID=partner.C_BPartner_ID AND partner.Name='bp.Test'", join1.getCustomOnClause());
+		assertEquals("partner", join2.getLeftAlias());
+		assertEquals("partner.Name", colJoin.getSelectClause());
+		assertEquals("partner", colJoin.getSourceTableAlias());
+
+		// Verify rebuilt FROM + validate succeeds for renamed primary alias on freshly seeded model
+		InfoWindowBuilderModel seeded = service.createForTable(Env.getCtx(), MOrder.Table_ID, getTrxName());
+		seeded.setPrimaryAlias("ord");
+		service.renameAliasReferences(seeded, "a", "ord");
+		service.buildFromClause(Env.getCtx(), seeded);
+		ValidationResult result = service.validate(Env.getCtx(), seeded);
+		assertTrue(result.isValid(), "Validation should pass after primary alias rename: " + result.getErrorMessage());
+		assertTrue(result.getGeneratedSql().contains("FROM C_Order ord"));
+	}
 }
