@@ -706,10 +706,13 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 			cboEntityType.setDisabled(cust || tenantUnselected);
 			chkActive.setChecked(model.isActive());
 			chkActive.setDisabled(tenantUnselected);
+			String inheritHint = cust ? tr("InfoWindowBuilder_EmptyInheritsBase", "Empty inherits base value") : "";
 			txtDescription.setValue(model.getDescription());
 			txtDescription.setReadonly(tenantUnselected);
+			txtDescription.setPlaceholder(inheritHint);
 			txtHelp.setValue(model.getHelp());
 			txtHelp.setReadonly(tenantUnselected);
+			txtHelp.setPlaceholder(inheritHint);
 
 			cboSuggestedJoins.setDisabled(tenantUnselected);
 			btnAddSuggestedJoin.setDisabled(tenantUnselected);
@@ -2641,6 +2644,9 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 		Textbox tb = new Textbox(value != null ? value : "");
 		tb.setWidth("100%");
 		tb.setReadonly(readonly);
+		if (model.isCustomizationMode() && !readonly) {
+			tb.setPlaceholder(tr("InfoWindowBuilder_EmptyInheritsBase", "Empty inherits base value"));
+		}
 		tb.addEventListener(Events.ON_CHANGE, e -> onChange.accept(tb.getValue()));
 		r.appendChild(tb);
 	}

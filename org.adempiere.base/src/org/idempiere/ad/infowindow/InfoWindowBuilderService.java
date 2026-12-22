@@ -1088,19 +1088,19 @@ public class InfoWindowBuilderService {
 	}
 
 	private boolean isColumnDiff(InfoColumnSpec spec, InfoColumnSpec base) {
-		return !Objects.equals(norm(spec.getName()), norm(base.getName()))
-				|| !Objects.equals(norm(spec.getDescription()), norm(base.getDescription()))
-				|| !Objects.equals(norm(spec.getHelp()), norm(base.getHelp()))
+		return isStringOverride(spec.getName(), base.getName())
+				|| isStringOverride(spec.getDescription(), base.getDescription())
+				|| isStringOverride(spec.getHelp(), base.getHelp())
 				|| spec.isDisplayed() != base.isDisplayed()
 				|| spec.getSeqNo() != base.getSeqNo()
 				|| spec.isQueryCriteria() != base.isQueryCriteria()
 				|| spec.getSeqNoSelection() != base.getSeqNoSelection()
-				|| !Objects.equals(norm(spec.getQueryOperator()), norm(base.getQueryOperator()))
-				|| !Objects.equals(norm(spec.getQueryFunction()), norm(base.getQueryFunction()))
-				|| !Objects.equals(norm(spec.getDefaultValue()), norm(base.getDefaultValue()))
-				|| !Objects.equals(norm(spec.getPlaceholder()), norm(base.getPlaceholder()))
-				|| !Objects.equals(norm(spec.getDisplayLogic()), norm(base.getDisplayLogic()))
-				|| !Objects.equals(norm(spec.getInputFieldValidation()), norm(base.getInputFieldValidation()))
+				|| isStringOverride(spec.getQueryOperator(), base.getQueryOperator())
+				|| isStringOverride(spec.getQueryFunction(), base.getQueryFunction())
+				|| isStringOverride(spec.getDefaultValue(), base.getDefaultValue())
+				|| isStringOverride(spec.getPlaceholder(), base.getPlaceholder())
+				|| isStringOverride(spec.getDisplayLogic(), base.getDisplayLogic())
+				|| isStringOverride(spec.getInputFieldValidation(), base.getInputFieldValidation())
 				|| spec.isMandatory() != base.isMandatory()
 				|| spec.isReadOnly() != base.isReadOnly()
 				|| spec.isQueryAfterChange() != base.isQueryAfterChange()
@@ -1112,17 +1112,21 @@ public class InfoWindowBuilderService {
 	}
 
 	private boolean isRelatedDiff(InfoRelatedSpec spec, InfoRelatedSpec base) {
-		return !Objects.equals(norm(spec.getName()), norm(base.getName()))
-				|| !Objects.equals(norm(spec.getDescription()), norm(base.getDescription()))
-				|| !Objects.equals(norm(spec.getHelp()), norm(base.getHelp()))
+		return isStringOverride(spec.getName(), base.getName())
+				|| isStringOverride(spec.getDescription(), base.getDescription())
+				|| isStringOverride(spec.getHelp(), base.getHelp())
 				|| spec.getSeqNo() != base.getSeqNo()
-				|| !Objects.equals(norm(spec.getDisplayLogic()), norm(base.getDisplayLogic()));
+				|| isStringOverride(spec.getDisplayLogic(), base.getDisplayLogic());
+	}
+
+	private boolean isStringOverride(String current, String base) {
+		return diffString(current, base) != null;
 	}
 
 	private String diffString(String current, String base) {
 		String c = norm(current);
 		String b = norm(base);
-		return Objects.equals(c, b) ? null : c;
+		return (c.isEmpty() || Objects.equals(c, b)) ? null : c;
 	}
 
 	private String norm(String s) {

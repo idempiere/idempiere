@@ -24,6 +24,7 @@ package org.idempiere.test.model;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -368,6 +369,27 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 				"SELECT COUNT(*) FROM AD_UserDef_Info_Column WHERE AD_UserDef_Info_ID=?",
 				saved.getAD_UserDef_Info_ID());
 		assertEquals(0, afterResetCount, "Resetting column to base should delete its AD_UserDef_Info_Column row");
+
+		// Clearing a non-empty inherited string in customization mode stores null (inherits base)
+		// and does not create an empty override row
+		String origBaseName = reloadedCol.getName();
+		assertFalse(origBaseName == null || origBaseName.isEmpty(), "Expected non-empty base column name");
+		reloadedCol.setName("");
+		assertFalse(service.isColumnCustomized(reloaded, reloadedCol),
+				"Empty string should inherit base value rather than creating an override");
+		reloaded.setDescription("Custom Desc");
+		MUserDefInfo savedDesc = service.saveUserDefInfo(Env.getCtx(), reloaded, getTrxName());
+		assertEquals("Custom Desc", savedDesc.getDescription());
+		reloaded.setDescription("");
+		MUserDefInfo savedEmpty = service.saveUserDefInfo(Env.getCtx(), reloaded, getTrxName());
+		assertNull(savedEmpty.getDescription(), "Empty header string should be saved as null to inherit base");
+		int afterEmptyCount = DB.getSQLValueEx(getTrxName(),
+				"SELECT COUNT(*) FROM AD_UserDef_Info_Column WHERE AD_UserDef_Info_ID=?",
+				savedEmpty.getAD_UserDef_Info_ID());
+		assertEquals(0, afterEmptyCount, "Clearing inherited column string should not create an AD_UserDef_Info_Column row");
+		InfoWindowBuilderModel reloadedAfterEmpty = service.loadFromUserDefInfo(Env.getCtx(), savedEmpty.getAD_UserDef_Info_ID(), getTrxName());
+		assertEquals(baseIW.getDescription() != null ? baseIW.getDescription() : "", reloadedAfterEmpty.getDescription(),
+				"Reload should inherit base description when override is null");
 	}
 
 	@Test
