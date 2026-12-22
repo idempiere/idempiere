@@ -51,6 +51,7 @@ import org.compiere.model.MEntityType;
 import org.compiere.model.MInfoColumn;
 import org.compiere.model.MInfoWindow;
 import org.compiere.model.MMenu;
+import org.compiere.model.MRole;
 import org.compiere.model.MTable;
 import org.compiere.model.MTree;
 import org.compiere.model.MTree_Base;
@@ -1309,8 +1310,20 @@ public class InfoWindowBuilderService {
 			return new ValidationResult(false, "", Msg.getElement(ctx, "FromClause") + " is mandatory");
 		}
 
+		boolean isSystem = Env.getAD_Client_ID(ctx) == 0;
+		MRole role = getEffectiveRole(ctx);
+		if (!isSystem && role == null) {
+			return new ValidationResult(false, "", Msg.getMsg(ctx, "AccessTableNoView"));
+		}
+
 		TableInfo[] tableInfos = parseTableInfos(model.getFromClause());
 		if (tableInfos == null || tableInfos.length == 0) {
+			if (!isSystem) {
+				String accessError = checkRoleTableAccess(ctx, role, model.getFromClause(), "");
+				if (accessError != null) {
+					return new ValidationResult(false, "", accessError);
+				}
+			}
 			return new ValidationResult(false, "", Msg.getMsg(ctx, "ParseFromClauseError"));
 		}
 
@@ -1339,23 +1352,179 @@ public class InfoWindowBuilderService {
 		}
 
 		TransientInfoWindow tiw = buildTransientInfoWindow(ctx, model);
-		String sql = MInfoWindow.getSqlForValidation(ctx, tiw, null);
-		if (Util.isEmpty(sql, true)) {
+		String savedOther = tiw.getOtherClause();
+		String savedOrderBy = tiw.getOrderByClause();
+		tiw.setOtherClause(null);
+		tiw.setOrderByClause(null);
+		String baseSql = MInfoWindow.getSqlForValidation(ctx, tiw, null);
+		if (Util.isEmpty(baseSql, true)) {
 			return new ValidationResult(false, "", "Failed to generate validation SQL");
+		}
+
+		if (!isSystem) {
+			String accessError = checkRoleTableAccess(ctx, role, model.getFromClause(), baseSql);
+			if (accessError != null) {
+				return new ValidationResult(false, "", accessError);
+			}
+		}
+
+		String validationSql = baseSql;
+		if (role != null) {
+			String primaryQualifier = !Util.isEmpty(tableInfos[0].getSynonym(), true)
+					? tableInfos[0].getSynonym()
+					: tableInfos[0].getTableName();
+			validationSql = role.addAccessSQL(baseSql, primaryQualifier, MRole.SQL_FULLYQUALIFIED, MRole.SQL_RO);
+		}
+		if (!Util.isEmpty(savedOther, true)) {
+			validationSql = validationSql + " " + replaceContextPlaceholders(ctx, savedOther);
+		}
+		if (!Util.isEmpty(savedOrderBy, true)) {
+			validationSql = validationSql + " ORDER BY " + replaceContextPlaceholders(ctx, savedOrderBy);
 		}
 
 		PreparedStatement pstmt = null;
 		ResultSet rs = null;
 		try {
-			pstmt = DB.prepareStatement(sql, null);
+			pstmt = DB.prepareStatement(validationSql, null);
 			rs = pstmt.executeQuery();
-			return new ValidationResult(true, sql, "");
+			return new ValidationResult(true, validationSql, "");
 		} catch (SQLException e) {
-			log.log(Level.WARNING, "InfoWindow validation SQL failed: " + sql, e);
-			return new ValidationResult(false, sql, e.getMessage());
+			log.log(Level.WARNING, "InfoWindow validation SQL failed: " + validationSql, e);
+			String errorMsg = isSystem ? e.getMessage() : getSanitizedInvalidSqlMessage(ctx);
+			return new ValidationResult(false, validationSql, errorMsg);
 		} finally {
 			DB.close(rs, pstmt);
 		}
+	}
+
+	private MRole getEffectiveRole(Properties ctx) {
+		int roleId = Env.getAD_Role_ID(ctx);
+		if (Util.isEmpty(Env.getContext(ctx, Env.AD_ROLE_ID))) {
+			return null;
+		}
+		int userId = Env.getAD_User_ID(ctx);
+		return MRole.get(ctx, roleId, userId, false);
+	}
+
+	private String checkRoleTableAccess(Properties ctx, MRole role, String fromClause, String baseSql) {
+		Set<String> tableNames = new LinkedHashSet<>();
+		boolean parsedFrom = collectTableNames(fromClause, tableNames, true);
+		boolean parsedBase = collectTableNames(baseSql, tableNames, false);
+		extractTableNamesFromSql(fromClause, tableNames, true);
+		extractTableNamesFromSql(baseSql, tableNames, false);
+
+		for (String tableName : tableNames) {
+			if (Util.isEmpty(tableName, true)) {
+				continue;
+			}
+			MTable table = MTable.get(ctx, tableName);
+			if (table == null || table.getAD_Table_ID() <= 0) {
+				log.warning("InfoWindow validation rejected unmapped table: " + tableName);
+				return Msg.getMsg(ctx, "AccessTableNoView");
+			}
+			if (!role.isTableAccess(table.getAD_Table_ID(), true)) {
+				log.warning("InfoWindow validation rejected inaccessible table: " + tableName
+						+ " (AD_Table_ID=" + table.getAD_Table_ID() + ", AD_Role_ID=" + role.getAD_Role_ID() + ")");
+				return Msg.getMsg(ctx, "AccessTableNoView");
+			}
+		}
+		if (!parsedFrom || !parsedBase) {
+			return Msg.getMsg(ctx, "ParseFromClauseError");
+		}
+		return null;
+	}
+
+	private boolean collectTableNames(String sqlOrFrom, Set<String> out, boolean isFromClauseOnly) {
+		if (Util.isEmpty(sqlOrFrom, true)) {
+			return true;
+		}
+		String sql = normalizeSqlForAccessParser(isFromClauseOnly ? "SELECT * FROM " + sqlOrFrom : sqlOrFrom);
+		try {
+			AccessSqlParser parser = new AccessSqlParser(sql);
+			int count = parser.getNoSqlStatments();
+			for (int i = 0; i < count; i++) {
+				TableInfo[] infos = parser.getTableInfo(i);
+				if (infos == null) {
+					continue;
+				}
+				for (TableInfo info : infos) {
+					if (info != null && !Util.isEmpty(info.getTableName(), true)) {
+						String tbl = info.getTableName().trim();
+						if (!"##".equals(tbl) && !"(##)".equals(tbl)) {
+							out.add(tbl);
+						}
+					}
+				}
+			}
+			return true;
+		} catch (Exception e) {
+			log.log(Level.FINE, "AccessSqlParser failed during table access check", e);
+			return false;
+		}
+	}
+
+	private void extractTableNamesFromSql(String sqlOrFrom, Set<String> out, boolean isFromClauseOnly) {
+		if (Util.isEmpty(sqlOrFrom, true)) {
+			return;
+		}
+		String raw = isFromClauseOnly ? "SELECT * FROM " + sqlOrFrom : sqlOrFrom;
+		// Strip single-quoted string literals and SQL comments before scanning FROM/JOIN targets
+		String stripped = raw
+				.replaceAll("'(?:''|[^'])*'", "''")
+				.replaceAll("/\\*[\\s\\S]*?\\*/", " ")
+				.replaceAll("--[^\\r\\n]*", " ");
+		Matcher m = Pattern.compile("\\b(?:FROM|JOIN)\\s+([A-Za-z_][A-Za-z0-9_]*)", Pattern.CASE_INSENSITIVE)
+				.matcher(stripped);
+		while (m.find()) {
+			String token = m.group(1);
+			if (!RESERVED_SQL_ALIASES.contains(token.toLowerCase(Locale.ROOT))) {
+				out.add(token);
+			}
+		}
+	}
+
+	private String normalizeSqlForAccessParser(String sql) {
+		return sql.replaceAll("\\s+", " ")
+				.replaceAll("(?i)\\(\\s*select\\s+", "(SELECT ")
+				.replaceAll("(?i)\\s+from\\s+", " FROM ")
+				.replaceAll("(?i)\\s+where\\s+", " WHERE ")
+				.replaceAll("(?i)\\s+on\\s+", " ON ")
+				.replaceAll("(?i)\\s+inner\\s+join\\s+", " INNER JOIN ")
+				.replaceAll("(?i)\\s+left\\s+outer\\s+join\\s+", " LEFT OUTER JOIN ")
+				.replaceAll("(?i)\\s+right\\s+outer\\s+join\\s+", " RIGHT OUTER JOIN ")
+				.replaceAll("(?i)\\s+full\\s+outer\\s+join\\s+", " FULL JOIN ")
+				.replaceAll("(?i)\\s+full\\s+join\\s+", " FULL JOIN ")
+				.replaceAll("(?i)\\s+cross\\s+join\\s+", " JOIN ")
+				.replaceAll("(?i)\\s+left\\s+join\\s+", " LEFT JOIN ")
+				.replaceAll("(?i)\\s+right\\s+join\\s+", " RIGHT JOIN ")
+				.replaceAll("(?i)\\s+join\\s+", " JOIN ");
+	}
+
+	private String replaceContextPlaceholders(Properties ctx, String clause) {
+		StringBuilder sb = new StringBuilder(clause);
+		while (sb.indexOf("@") >= 0) {
+			int start = sb.indexOf("@");
+			int end = sb.indexOf("@", start + 1);
+			if (start >= 0 && end > start) {
+				String variable = sb.substring(start, end + 1);
+				String replaced = Env.parseContext(ctx, 0, variable, false);
+				if (Util.isEmpty(replaced)) {
+					replaced = "0";
+				}
+				sb.replace(start, end + 1, replaced);
+			} else {
+				break;
+			}
+		}
+		return sb.toString();
+	}
+
+	private String getSanitizedInvalidSqlMessage(Properties ctx) {
+		String msg = Msg.getMsg(ctx, "InfoWindowBuilder_InvalidSql");
+		if (Util.isEmpty(msg, true) || "InfoWindowBuilder_InvalidSql".equals(msg)) {
+			return "Invalid SQL";
+		}
+		return msg;
 	}
 
 	/**
@@ -1934,8 +2103,8 @@ public class InfoWindowBuilderService {
 			return new TableInfo[0];
 		}
 		try {
-			AccessSqlParser parser = new AccessSqlParser("SELECT * FROM " + fromClause.trim());
-			TableInfo[] infos = parser.getTableInfo(0);
+			AccessSqlParser parser = new AccessSqlParser(normalizeSqlForAccessParser("SELECT * FROM " + fromClause.trim()));
+			TableInfo[] infos = parser.getTableInfo(parser.getMainSqlIndex());
 			return infos != null ? infos : new TableInfo[0];
 		} catch (Exception e) {
 			log.log(Level.FINE, "Unable to parse FROM clause: " + fromClause, e);

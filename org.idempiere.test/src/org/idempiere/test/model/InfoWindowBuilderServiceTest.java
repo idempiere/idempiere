@@ -40,7 +40,9 @@ import org.compiere.model.MInfoWindow;
 import org.compiere.model.MMenu;
 import org.compiere.model.MOrder;
 import org.compiere.model.MProcess;
+import org.compiere.model.MRole;
 import org.compiere.model.MTable;
+import org.compiere.model.MTableAccess;
 import org.compiere.model.MTest;
 import org.compiere.model.MUserDefInfo;
 import org.compiere.model.PO;
@@ -48,6 +50,7 @@ import org.compiere.model.Query;
 import org.compiere.util.DB;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
+import org.compiere.util.Msg;
 import org.idempiere.ad.infowindow.InfoWindowBuilderModel;
 import org.idempiere.ad.infowindow.InfoWindowBuilderModel.InfoColumnSpec;
 import org.idempiere.ad.infowindow.InfoWindowBuilderModel.InfoProcessSpec;
@@ -58,7 +61,10 @@ import org.idempiere.ad.infowindow.InfoWindowBuilderModel.ValidationResult;
 import org.idempiere.ad.infowindow.InfoWindowBuilderService;
 import org.idempiere.ad.infowindow.InfoWindowBuilderService.TableColumnsGroup;
 import org.idempiere.test.AbstractTestCase;
+import org.idempiere.test.DictionaryIDs;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 
 /**
  * Unit and integration tests for {@link InfoWindowBuilderService}.
@@ -393,5 +399,76 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 		boolean tenantSeesOwn = tenantMenus.stream()
 				.anyMatch(m -> m.getAD_Menu_ID() == tenantSummary.getAD_Menu_ID());
 		assertTrue(tenantSeesOwn, "Tenant summary menus should include its own tenant menu");
+	}
+
+	@Test
+	public void testValidateRespectsTableAccessAndSanitizesDbErrorsInTenantSession() {
+		assertTrue(Env.getAD_Client_ID(Env.getCtx()) > 0, "Test runs in tenant session");
+
+		// 1. Invalid column SQL in tenant session must not leak raw DB column/table error details
+		InfoWindowBuilderModel badColModel = service.createForTable(Env.getCtx(), MTest.Table_ID, getTrxName());
+		badColModel.setName("Tenant Sanitized Error Test");
+		InfoColumnSpec badCol = new InfoColumnSpec();
+		badCol.setColumnName("BadCol");
+		badCol.setName("Bad Column");
+		badCol.setSelectClause("a.NonExistentColumn_XYZ_123");
+		badCol.setAdReferenceId(DisplayType.String);
+		badCol.setDisplayed(true);
+		badCol.setSeqNo(999);
+		badColModel.getColumns().add(badCol);
+
+		ValidationResult badResult = service.validate(Env.getCtx(), badColModel);
+		assertFalse(badResult.isValid());
+		assertFalse(badResult.getErrorMessage().toLowerCase().contains("nonexistentcolumn_xyz_123"),
+				"Tenant validation error must not leak raw database column error text: " + badResult.getErrorMessage());
+
+		// 2. Unmapped/raw DB catalog table must be rejected before JDBC execution
+		InfoWindowBuilderModel rawCatalogModel = service.createForTable(Env.getCtx(), MTest.Table_ID, getTrxName());
+		rawCatalogModel.setName("Tenant Raw Catalog Test");
+		rawCatalogModel.setFromClause("Test a CROSS JOIN information_schema_fake_tbl s");
+		ValidationResult unmappedResult = service.validate(Env.getCtx(), rawCatalogModel);
+		assertFalse(unmappedResult.isValid());
+		assertEquals(Msg.getMsg(Env.getCtx(), "AccessTableNoView"), unmappedResult.getErrorMessage());
+
+		// 3. Lowercase subquery in FROM clause referencing an excluded table must be rejected
+		MTableAccess excludeTa = new MTableAccess(Env.getCtx(), 0, getTrxName());
+		excludeTa.setAD_Table_ID(MOrder.Table_ID);
+		excludeTa.setAD_Role_ID(DictionaryIDs.AD_Role.GARDEN_WORLD_USER.id);
+		excludeTa.setIsExclude(true);
+		excludeTa.setIsReadOnly(false);
+		excludeTa.setAccessTypeRule(MTableAccess.ACCESSTYPERULE_Accessing);
+		excludeTa.saveEx(getTrxName());
+
+		Properties restrictedCtx = new Properties();
+		restrictedCtx.putAll(Env.getCtx());
+		Env.setContext(restrictedCtx, Env.AD_ROLE_ID, DictionaryIDs.AD_Role.GARDEN_WORLD_USER.id);
+		MRole restrictedRole = new MRole(restrictedCtx, DictionaryIDs.AD_Role.GARDEN_WORLD_USER.id, getTrxName());
+		restrictedRole.loadAccess(true);
+
+		try (MockedStatic<MRole> mockedRole = Mockito.mockStatic(MRole.class, Mockito.CALLS_REAL_METHODS)) {
+			mockedRole.when(() -> MRole.get(restrictedCtx, DictionaryIDs.AD_Role.GARDEN_WORLD_USER.id, Env.getAD_User_ID(restrictedCtx), false))
+					.thenReturn(restrictedRole);
+
+			InfoWindowBuilderModel excludedTableModel = service.createForTable(restrictedCtx, MOrder.Table_ID, getTrxName());
+			excludedTableModel.setName("Restricted Role Order Test");
+			ValidationResult deniedPrimary = service.validate(restrictedCtx, excludedTableModel);
+			assertFalse(deniedPrimary.isValid(), "Validation must reject primary table denied by role table access");
+			assertEquals(Msg.getMsg(restrictedCtx, "AccessTableNoView"), deniedPrimary.getErrorMessage());
+
+			InfoWindowBuilderModel subqueryModel = service.createForTable(restrictedCtx, MTest.Table_ID, getTrxName());
+			subqueryModel.setName("Restricted Role Subquery Test");
+			subqueryModel.setFromClause("Test a left join (select C_Order_ID from C_Order) o on (a.Test_ID=o.C_Order_ID)");
+			ValidationResult deniedSubquery = service.validate(restrictedCtx, subqueryModel);
+			assertFalse(deniedSubquery.isValid(), "Validation must reject subquery referencing excluded table");
+			assertEquals(Msg.getMsg(restrictedCtx, "AccessTableNoView"), deniedSubquery.getErrorMessage());
+		}
+
+		// 4. Valid query in tenant session includes role access SQL (matching InfoWindow preview)
+		InfoWindowBuilderModel validModel = service.createForTable(Env.getCtx(), MTest.Table_ID, getTrxName());
+		validModel.setName("Tenant Valid SQL Test");
+		ValidationResult validResult = service.validate(Env.getCtx(), validModel);
+		assertTrue(validResult.isValid(), "Valid query should succeed: " + validResult.getErrorMessage());
+		assertTrue(validResult.getGeneratedSql().contains("AD_Client_ID"),
+				"Validation SQL should apply role access SQL: " + validResult.getGeneratedSql());
 	}
 }

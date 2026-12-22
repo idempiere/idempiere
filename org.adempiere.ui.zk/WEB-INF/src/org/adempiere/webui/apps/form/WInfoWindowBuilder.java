@@ -21,6 +21,7 @@
  **********************************************************************/
 package org.adempiere.webui.apps.form;
 
+import java.sql.SQLException;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,6 +29,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.logging.Level;
 
+import org.adempiere.exceptions.DBException;
 import org.adempiere.model.MInfoProcess;
 import org.adempiere.webui.component.Button;
 import org.adempiere.webui.component.Checkbox;
@@ -242,6 +244,15 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 	 * Initialize the form UI and load initial state based on launch entry point.
 	 */
 	public void initForm() {
+		MRole role = MRole.getDefault();
+		if (role == null || !role.isAccessAdvanced()) {
+			form.setSclass("info-window-builder-form");
+			Div denied = new Div();
+			denied.setStyle("padding: 16px;");
+			denied.appendChild(new Label(Msg.getMsg(Env.getCtx(), "AccessTableNoView")));
+			form.appendChild(denied);
+			return;
+		}
 		loadReferenceCatalog();
 		buildShellUI();
 
@@ -2038,7 +2049,9 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 			log.log(Level.WARNING, "Failed to render live preview", ex);
 			lblPreviewBadge.setValue(Msg.getMsg(Env.getCtx(), "Error"));
 			lblPreviewBadge.setSclass("iwb-badge-invalid");
-			String detail = !Util.isEmpty(ex.getMessage(), true) ? ex.getMessage() : ex.getClass().getSimpleName();
+			String detail = isTenantSession()
+					? tr("InfoWindowBuilder_PreviewLoadFailed", "Failed to initialize Info Window preview.")
+					: (!Util.isEmpty(ex.getMessage(), true) ? ex.getMessage() : ex.getClass().getSimpleName());
 			lblPreviewError.setValue(Msg.getMsg(Env.getCtx(), "Error") + ": " + detail);
 			lblPreviewError.setVisible(true);
 		}
@@ -2330,7 +2343,10 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 			}
 		} catch (Exception ex) {
 			log.log(Level.WARNING, "Failed to save Info Window", ex);
-			Dialog.error(form.getWindowNo(), "SaveError", ex.getMessage());
+			String detail = (isTenantSession() && (ex instanceof DBException || ex.getCause() instanceof SQLException))
+					? tr("InfoWindowBuilder_InvalidSql", "Invalid SQL")
+					: ex.getMessage();
+			Dialog.error(form.getWindowNo(), "SaveError", detail);
 		}
 	}
 
