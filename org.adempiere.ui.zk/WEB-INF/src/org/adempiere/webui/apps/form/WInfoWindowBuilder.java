@@ -248,17 +248,19 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 		buildShellUI();
 
 		ProcessInfo pi = form.getProcessInfo();
+		boolean tenant = isTenantSession();
 		if (pi != null && pi.getTable_ID() == MUserDefInfo.Table_ID && pi.getRecord_ID() > 0) {
 			menuLauncherBar.setVisible(false);
 			loadExistingUserDefInfo(pi.getRecord_ID());
-		} else if (pi != null && pi.getTable_ID() == MInfoWindow.Table_ID && pi.getRecord_ID() > 0) {
+		} else if (!tenant && pi != null && pi.getTable_ID() == MInfoWindow.Table_ID && pi.getRecord_ID() > 0) {
 			menuLauncherBar.setVisible(false);
 			loadExistingInfoWindow(pi.getRecord_ID());
-		} else if (pi != null && pi.getTable_ID() == MTable.Table_ID && pi.getRecord_ID() > 0) {
+		} else if (!tenant && pi != null && pi.getTable_ID() == MTable.Table_ID && pi.getRecord_ID() > 0) {
 			menuLauncherBar.setVisible(false);
 			createNewForTable(pi.getRecord_ID());
 		} else {
 			menuLauncherBar.setVisible(true);
+			btnNewInfoWindow.setVisible(!tenant);
 			populateOpenExistingCombo();
 			resetToNewEmpty();
 		}
@@ -422,7 +424,7 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 	}
 
 	private void updateStepperState() {
-		boolean unlocked = model.getAdTableId() > 0;
+		boolean unlocked = model.getAdTableId() > 0 && (!isTenantSession() || model.isCustomizationMode());
 		for (int i = 0; i < stepButtons.length; i++) {
 			stepButtons[i].setDisabled(i > STEP_BASICS && !unlocked);
 			if (i == currentStep) {
@@ -689,28 +691,40 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 		updatingUI = true;
 		try {
 			boolean cust = model.isCustomizationMode();
+			boolean tenantUnselected = isTenantSession() && !cust;
 			txtName.setValue(model.getName());
+			txtName.setReadonly(tenantUnselected);
 			edTable.setValue(model.getAdTableId() > 0 ? model.getAdTableId() : null);
-			edTable.setReadWrite(!cust);
+			edTable.setReadWrite(!cust && !tenantUnselected);
 			txtPrimaryAlias.setValue(model.getPrimaryAlias());
+			txtPrimaryAlias.setReadonly(tenantUnselected);
 			selectComboByValue(cboEntityType, model.getEntityType());
-			cboEntityType.setDisabled(cust);
+			cboEntityType.setDisabled(cust || tenantUnselected);
 			chkActive.setChecked(model.isActive());
+			chkActive.setDisabled(tenantUnselected);
 			txtDescription.setValue(model.getDescription());
+			txtDescription.setReadonly(tenantUnselected);
 			txtHelp.setValue(model.getHelp());
+			txtHelp.setReadonly(tenantUnselected);
+
+			cboSuggestedJoins.setDisabled(tenantUnselected);
+			btnAddSuggestedJoin.setDisabled(tenantUnselected);
+			btnAddCustomJoin.setDisabled(tenantUnselected);
 
 			chkRawFrom.setChecked(model.isRawFromOverride());
-			txtFromClause.setReadonly(!model.isRawFromOverride());
-			btnSyncTables.setVisible(model.isRawFromOverride());
+			chkRawFrom.setDisabled(tenantUnselected);
+			txtFromClause.setReadonly(tenantUnselected || !model.isRawFromOverride());
+			btnSyncTables.setVisible(!tenantUnselected && model.isRawFromOverride());
 			txtFromClause.setValue(model.getFromClause());
 			txtWhereClause.setValue(model.getWhereClause());
-			txtWhereClause.setReadonly(cust);
+			txtWhereClause.setReadonly(cust || tenantUnselected);
 			txtOrderByClause.setValue(model.getOrderByClause());
-			txtOrderByClause.setReadonly(cust);
+			txtOrderByClause.setReadonly(cust || tenantUnselected);
 			txtOtherClause.setValue(model.getOtherClause());
-			txtOtherClause.setReadonly(cust);
+			txtOtherClause.setReadonly(cust || tenantUnselected);
 			chkDistinct.setChecked(model.isDistinct());
-			chkDistinct.setDisabled(cust);
+			chkDistinct.setDisabled(cust || tenantUnselected);
+			btnValidateStep1.setDisabled(tenantUnselected);
 
 			renderJoinsList();
 			refreshSuggestedJoins();
@@ -2082,7 +2096,11 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 			confirmDiscardThen(this::resetToNewEmpty);
 		} else if (target == cboOpenExisting && cboOpenExisting.getSelectedItem() != null) {
 			int id = (Integer) cboOpenExisting.getSelectedItem().getValue();
-			if (id > 0 && id != model.getAdInfoWindowId()) {
+			if (isTenantSession()) {
+				if (id > 0 && id != model.getAdUserDefInfoId()) {
+					confirmDiscardThen(() -> loadExistingUserDefInfo(id));
+				}
+			} else if (id > 0 && id != model.getAdInfoWindowId()) {
 				confirmDiscardThen(() -> loadExistingInfoWindow(id));
 			}
 		} else if (target == btnAddSuggestedJoin) {
@@ -2308,6 +2326,9 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 	}
 
 	private void handleSave(boolean openAfterSave) {
+		if (isTenantSession() && !model.isCustomizationMode()) {
+			return;
+		}
 		syncCurrentStepToModel();
 		try {
 			int openInfoId;
@@ -2316,6 +2337,10 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 				MUserDefInfo saved = service.saveUserDefInfo(Env.getCtx(), model, null);
 				openInfoId = saved.getAD_InfoWindow_ID();
 				savedName = !Util.isEmpty(saved.getName(), true) ? saved.getName() : model.getName();
+				if (menuLauncherBar.isVisible() && isTenantSession()) {
+					populateOpenExistingCombo();
+					selectComboByValue(cboOpenExisting, saved.getAD_UserDef_Info_ID());
+				}
 			} else {
 				MInfoWindow saved = service.save(Env.getCtx(), model, null);
 				openInfoId = saved.getAD_InfoWindow_ID();
@@ -2436,13 +2461,38 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 
 	// ---- Utility Helpers ----
 
+	private boolean isTenantSession() {
+		return Env.getAD_Client_ID(Env.getCtx()) != 0;
+	}
+
 	private void populateOpenExistingCombo() {
 		cboOpenExisting.getItems().clear();
-		List<MInfoWindow> list = new Query(Env.getCtx(), MInfoWindow.Table_Name, null, null)
-				.setOrderBy("Name")
-				.list();
-		for (MInfoWindow iw : list) {
-			addComboItem(cboOpenExisting, iw.getName(), iw.getAD_InfoWindow_ID());
+		if (isTenantSession()) {
+			List<MUserDefInfo> list = new Query(Env.getCtx(), MUserDefInfo.Table_Name, null, null)
+					.setClient_ID(true)
+					.setOrderBy("Name, AD_UserDef_Info_ID")
+					.list();
+			for (MUserDefInfo ud : list) {
+				MInfoWindow baseIw = MInfoWindow.getInfoWindow(ud.getAD_InfoWindow_ID());
+				String baseName = baseIw != null ? baseIw.getName() : ("#" + ud.getAD_InfoWindow_ID());
+				String label = !Util.isEmpty(ud.getName(), true) && !ud.getName().equals(baseName)
+						? ud.getName() + " (" + baseName + ")"
+						: baseName;
+				if (ud.getAD_Role_ID() > 0) {
+					MRole role = MRole.get(Env.getCtx(), ud.getAD_Role_ID());
+					if (role != null) {
+						label += " - " + role.getName();
+					}
+				}
+				addComboItem(cboOpenExisting, label, ud.getAD_UserDef_Info_ID());
+			}
+		} else {
+			List<MInfoWindow> list = new Query(Env.getCtx(), MInfoWindow.Table_Name, null, null)
+					.setOrderBy("Name")
+					.list();
+			for (MInfoWindow iw : list) {
+				addComboItem(cboOpenExisting, iw.getName(), iw.getAD_InfoWindow_ID());
+			}
 		}
 	}
 

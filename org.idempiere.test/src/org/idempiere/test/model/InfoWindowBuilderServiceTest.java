@@ -24,11 +24,13 @@ package org.idempiere.test.model;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Optional;
 
+import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.model.MInfoProcess;
 import org.compiere.model.AccessSqlParser;
 import org.compiere.model.AccessSqlParser.TableInfo;
@@ -375,5 +377,14 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 		InfoWindowBuilderModel loaded = service.loadFromExisting(Env.getCtx(), bpInfo.getAD_InfoWindow_ID(), getTrxName());
 		assertFalse(loaded.isRawFromOverride(), "Business Partner Info FROM clause should parse into guided joins: " + loaded.getFromClause());
 		assertTrue(loaded.getJoins().size() >= 2, "Expected Business Partner Info joins to be populated");
+	}
+
+	@Test
+	public void testSaveSystemInfoWindowBlockedInTenantSession() {
+		assertTrue(Env.getAD_Client_ID(Env.getCtx()) > 0, "Test runs in tenant session");
+		InfoWindowBuilderModel model = service.createForTable(Env.getCtx(), MTest.Table_ID, getTrxName());
+		model.setName("Tenant Blocked Save Test");
+		assertThrows(AdempiereException.class, () -> service.save(Env.getCtx(), model, getTrxName()),
+				"Saving AD_InfoWindow from a tenant session must be rejected");
 	}
 }

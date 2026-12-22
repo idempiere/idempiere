@@ -1373,6 +1373,9 @@ public class InfoWindowBuilderService {
 	 * @return saved {@link MInfoWindow}
 	 */
 	public MInfoWindow save(Properties ctx, InfoWindowBuilderModel model, String trxName) {
+		if (Env.getAD_Client_ID(ctx) != 0 && !PO.isCrossTenantSafe()) {
+			throw new AdempiereException("System tenant access is required to create or modify Info Windows");
+		}
 		ValidationResult precheck = validate(ctx, model);
 		if (!precheck.isValid()) {
 			throw new AdempiereException(precheck.getErrorMessage());
