@@ -168,6 +168,15 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 
 		int countAfter = DB.getSQLValueEx(getTrxName(), "SELECT COUNT(*) FROM AD_InfoWindow");
 		assertEquals(countBefore, countAfter, "In-memory validation must not write any AD_InfoWindow rows");
+
+		// Unsaved transient columns must have positive synthetic AD_InfoColumn_IDs so live preview
+		// includes hidden key columns in InfoWindow.addMoreColumnToQuery / InfoPanel.columnDataIndex
+		MInfoColumn[] transientCols = service.buildTransientInfoWindow(Env.getCtx(), service.createForTable(Env.getCtx(), MTest.Table_ID, getTrxName()))
+				.getInfoColumns();
+		assertTrue(transientCols.length > 0);
+		for (MInfoColumn tc : transientCols) {
+			assertTrue(tc.getAD_InfoColumn_ID() > 0, "Transient column must have positive synthetic ID: " + tc.getColumnName());
+		}
 	}
 
 	@Test

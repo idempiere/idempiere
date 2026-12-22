@@ -2202,13 +2202,27 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 	}
 
 	private void handleSeedSmartDefaults() {
-		if (model.getAdTableId() <= 0) {
+		if (model.isCustomizationMode() || model.getAdTableId() <= 0) {
 			return;
 		}
 		MTable table = MTable.get(Env.getCtx(), model.getAdTableId());
 		if (table == null) {
 			return;
 		}
+		if (!model.getColumns().isEmpty()) {
+			String prompt = tr("InfoWindowBuilder_ConfirmReplaceColumns",
+					"Replace all existing configured columns with Smart Defaults?");
+			Dialog.ask(form.getWindowNo(), prompt, confirmed -> {
+				if (Boolean.TRUE.equals(confirmed)) {
+					applySmartDefaults(table);
+				}
+			});
+			return;
+		}
+		applySmartDefaults(table);
+	}
+
+	private void applySmartDefaults(MTable table) {
 		List<InfoColumnSpec> defaults = service.buildSmartDefaultColumns(Env.getCtx(), table, model.getPrimaryAlias());
 		model.getColumns().clear();
 		model.getColumns().addAll(defaults);

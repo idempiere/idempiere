@@ -1221,7 +1221,9 @@ public class InfoWindowBuilderService {
 	public TransientInfoWindow buildTransientInfoWindow(Properties ctx, InfoWindowBuilderModel model) {
 		List<MInfoColumn> infoCols = new ArrayList<>();
 		Map<String, Integer> tempColIds = new HashMap<>();
-		int nextTempId = -1;
+		// Use positive synthetic IDs so InfoWindow/InfoPanel (which skip AD_InfoColumn_ID <= 0)
+		// include hidden key/link columns in the query and columnDataIndex during live preview.
+		int nextTempId = Integer.MAX_VALUE;
 
 		for (InfoColumnSpec spec : model.getColumns()) {
 			if (!spec.isActive()) {
