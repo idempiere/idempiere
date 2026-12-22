@@ -56,6 +56,7 @@ import org.compiere.model.MTable;
 import org.compiere.model.MTree;
 import org.compiere.model.MTree_Base;
 import org.compiere.model.MTree_NodeMM;
+import org.compiere.model.MUser;
 import org.compiere.model.MUserDefInfo;
 import org.compiere.model.MUserDefInfoColumn;
 import org.compiere.model.MUserDefInfoRelated;
@@ -579,6 +580,26 @@ public class InfoWindowBuilderService {
 					? new MUserDefInfo(ctx, model.getAdUserDefInfoId(), trx)
 					: new MUserDefInfo(ctx, 0, trx);
 			udi.setAD_InfoWindow_ID(model.getAdInfoWindowId());
+			if (udi.is_new()) {
+				if (model.getUserDefRoleId() > 0) {
+					MRole role = new MRole(ctx, model.getUserDefRoleId(), trx);
+					if (role.getAD_Role_ID() <= 0 || role.getAD_Client_ID() != udi.getAD_Client_ID()) {
+						throw new AdempiereException("Invalid AD_Role_ID for Info Window Customization");
+					}
+					udi.setAD_Role_ID(role.getAD_Role_ID());
+				}
+				if (model.getUserDefUserId() > 0) {
+					MUser user = new MUser(ctx, model.getUserDefUserId(), trx);
+					if (user.getAD_User_ID() <= 0
+							|| (user.getAD_Client_ID() != 0 && user.getAD_Client_ID() != udi.getAD_Client_ID())) {
+						throw new AdempiereException("Invalid AD_User_ID for Info Window Customization");
+					}
+					udi.setAD_User_ID(user.getAD_User_ID());
+				}
+				if (!Util.isEmpty(model.getUserDefLanguage(), true)) {
+					udi.setAD_Language(model.getUserDefLanguage().trim());
+				}
+			}
 			udi.setIsActive(model.isActive());
 
 			udi.setName(diffString(model.getName(), base.getName()));

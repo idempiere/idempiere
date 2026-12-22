@@ -471,4 +471,42 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 		assertTrue(validResult.getGeneratedSql().contains("AD_Client_ID"),
 				"Validation SQL should apply role access SQL: " + validResult.getGeneratedSql());
 	}
+
+	@Test
+	public void testSaveUserDefInfoIdentityFieldsSetOnlyOnNew() {
+		MInfoWindow baseIW = new Query(Env.getCtx(), MInfoWindow.Table_Name, "IsValid='Y'", getTrxName())
+				.setOnlyActiveRecords(true)
+				.setOrderBy("AD_InfoWindow_ID")
+				.first();
+		assertNotNull(baseIW, "Expected at least one valid AD_InfoWindow in GardenWorld");
+
+		InfoWindowBuilderModel newModel = service.loadFromExisting(Env.getCtx(), baseIW.getAD_InfoWindow_ID(), getTrxName());
+		newModel.setCustomizationMode(true);
+		newModel.setAdUserDefInfoId(0);
+		newModel.setUserDefRoleId(DictionaryIDs.AD_Role.GARDEN_WORLD_USER.id);
+		newModel.setUserDefUserId(DictionaryIDs.AD_User.GARDEN_USER.id);
+		newModel.setUserDefLanguage("en_US");
+		newModel.setName("Scoped New Customization");
+
+		MUserDefInfo created = service.saveUserDefInfo(Env.getCtx(), newModel, getTrxName());
+		assertEquals(DictionaryIDs.AD_Role.GARDEN_WORLD_USER.id, created.getAD_Role_ID());
+		assertEquals(DictionaryIDs.AD_User.GARDEN_USER.id, created.getAD_User_ID());
+		assertEquals("en_US", created.getAD_Language());
+
+		// Reload, mutate identity fields on the model, and update -> DB identity fields must stay unchanged
+		InfoWindowBuilderModel reloaded = service.loadFromUserDefInfo(Env.getCtx(), created.getAD_UserDef_Info_ID(), getTrxName());
+		assertEquals(DictionaryIDs.AD_Role.GARDEN_WORLD_USER.id, reloaded.getUserDefRoleId());
+		assertEquals(DictionaryIDs.AD_User.GARDEN_USER.id, reloaded.getUserDefUserId());
+		assertEquals("en_US", reloaded.getUserDefLanguage());
+
+		reloaded.setUserDefRoleId(0);
+		reloaded.setUserDefUserId(0);
+		reloaded.setUserDefLanguage("");
+		reloaded.setName("Scoped Updated Customization");
+		MUserDefInfo updated = service.saveUserDefInfo(Env.getCtx(), reloaded, getTrxName());
+		assertEquals(DictionaryIDs.AD_Role.GARDEN_WORLD_USER.id, updated.getAD_Role_ID());
+		assertEquals(DictionaryIDs.AD_User.GARDEN_USER.id, updated.getAD_User_ID());
+		assertEquals("en_US", updated.getAD_Language());
+		assertEquals("Scoped Updated Customization", updated.getName());
+	}
 }
