@@ -2168,12 +2168,23 @@ public class InfoWindowBuilderService {
 		}
 	}
 
-	private void parseFromClauseIntoModel(Properties ctx, InfoWindowBuilderModel model) {
-		model.getJoins().clear();
+	/**
+	 * Parse {@code model.getFromClause()} into {@code primaryAlias} and {@code model.getJoins()}
+	 * when the SQL uses guided-compatible syntax (primary table plus zero or more
+	 * {@code INNER} / {@code LEFT [OUTER]} / bare {@code JOIN} clauses).
+	 * If the syntax cannot be represented in guided mode, {@code model.rawFromOverride} is set
+	 * to {@code true} and the existing {@code model.getJoins()} list is preserved unchanged.
+	 *
+	 * @param ctx context
+	 * @param model builder model
+	 * @return {@code true} if the FROM clause was parsed into guided mode, {@code false} if raw mode is required
+	 */
+	public boolean parseFromClauseIntoModel(Properties ctx, InfoWindowBuilderModel model) {
 		String from = model.getFromClause() != null ? model.getFromClause().trim() : "";
 		if (Util.isEmpty(from, true)) {
+			model.getJoins().clear();
 			model.setRawFromOverride(false);
-			return;
+			return true;
 		}
 
 		TableInfo[] tableInfos = parseTableInfos(from);
@@ -2190,7 +2201,7 @@ public class InfoWindowBuilderService {
 		Matcher primaryTblMatcher = IDENTIFIER_AT_POS.matcher(s);
 		if (!primaryTblMatcher.find()) {
 			model.setRawFromOverride(true);
-			return;
+			return false;
 		}
 		String primaryTableName = primaryTblMatcher.group(1);
 		pos = skipSpaces(s, primaryTblMatcher.end());
@@ -2198,7 +2209,7 @@ public class InfoWindowBuilderService {
 		MTable expectedPrimary = MTable.get(ctx, model.getAdTableId());
 		if (expectedPrimary != null && !expectedPrimary.getTableName().equalsIgnoreCase(primaryTableName)) {
 			model.setRawFromOverride(true);
-			return;
+			return false;
 		}
 
 		// Optional primary alias (must not be a join keyword)
@@ -2211,11 +2222,12 @@ public class InfoWindowBuilderService {
 				pos = skipSpaces(s, aliasPos + aliasMatcher.end());
 			}
 		}
-		model.setPrimaryAlias(primaryAlias);
 
 		if (pos >= len) {
+			model.setPrimaryAlias(primaryAlias);
+			model.getJoins().clear();
 			model.setRawFromOverride(false);
-			return;
+			return true;
 		}
 
 		List<JoinSpec> parsedJoins = new ArrayList<>();
@@ -2224,7 +2236,7 @@ public class InfoWindowBuilderService {
 			if (!joinMatcher.find() || joinMatcher.group(1) == null) {
 				// Unsupported join type (e.g. RIGHT/FULL/CROSS), comma join, or trailing syntax
 				model.setRawFromOverride(true);
-				return;
+				return false;
 			}
 			String rawJoinType = joinMatcher.group(1).toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
 			String joinType = rawJoinType.startsWith("LEFT")
@@ -2236,7 +2248,7 @@ public class InfoWindowBuilderService {
 			Matcher rightTblMatcher = IDENTIFIER_AT_POS.matcher(s.substring(pos));
 			if (!rightTblMatcher.find()) {
 				model.setRawFromOverride(true);
-				return;
+				return false;
 			}
 			String rightTableName = rightTblMatcher.group(1);
 			pos = skipSpaces(s, pos + rightTblMatcher.end());
@@ -2257,7 +2269,7 @@ public class InfoWindowBuilderService {
 			Matcher onKeyword = IDENTIFIER_AT_POS.matcher(s.substring(pos));
 			if (!onKeyword.find() || !"ON".equalsIgnoreCase(onKeyword.group(1))) {
 				model.setRawFromOverride(true);
-				return;
+				return false;
 			}
 			pos = skipSpaces(s, pos + onKeyword.end());
 
@@ -2266,7 +2278,7 @@ public class InfoWindowBuilderService {
 			int onEnd = findNextTopLevelJoin(s, pos);
 			if (onEnd <= onStart) {
 				model.setRawFromOverride(true);
-				return;
+				return false;
 			}
 			String onExpr = stripMatchingOuterParens(s.substring(onStart, onEnd).trim());
 			pos = skipSpaces(s, onEnd);
@@ -2304,8 +2316,11 @@ public class InfoWindowBuilderService {
 			parsedJoins.add(js);
 		}
 
+		model.setPrimaryAlias(primaryAlias);
+		model.getJoins().clear();
 		model.getJoins().addAll(parsedJoins);
 		model.setRawFromOverride(false);
+		return true;
 	}
 
 	private int skipSpaces(String s, int pos) {

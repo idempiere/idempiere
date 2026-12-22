@@ -609,7 +609,9 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 			markDirty();
 		});
 		fromLabelBox.appendChild(chkRawFrom);
-		btnSyncTables = new Button(tr("InfoWindowBuilder_SyncTables", "Sync Tables"));
+		btnSyncTables = new Button(tr("InfoWindowBuilder_SyncTables", "Refresh from SQL"));
+		btnSyncTables.setTooltiptext(trTip("InfoWindowBuilder_SyncTables",
+				"Scan the raw FROM clause to validate it and refresh suggested joins and available columns."));
 		btnSyncTables.setVisible(false);
 		btnSyncTables.addEventListener(Events.ON_CLICK, e -> {
 			model.setFromClause(txtFromClause.getValue());
@@ -2251,6 +2253,15 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 		js.setRightTableName(s.getTargetTableName());
 		js.setRightAlias(s.getSuggestedAlias());
 		js.setRightColumnName(s.getTargetKeyColumnName());
+		if (model.isRawFromOverride()) {
+			model.setFromClause(txtFromClause.getValue());
+			if (!service.parseFromClauseIntoModel(Env.getCtx(), model)) {
+				Dialog.warn(form.getWindowNo(),
+						tr("InfoWindowBuilder_CannotAddJoinToRawFrom",
+								"Current raw FROM clause cannot be represented in guided mode. Keep editing in Raw SQL mode or adjust the FROM clause first."));
+				return;
+			}
+		}
 		model.getJoins().add(js);
 		model.setRawFromOverride(false);
 		chkRawFrom.setChecked(false);
@@ -2833,10 +2844,18 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 	}
 
 	private String tr(String adMessage, String fallback) {
-		String translated = Msg.getMsg(Env.getCtx(), adMessage);
+		String translated = Msg.getMsg(Env.getCtx(), adMessage, true);
 		if (Util.isEmpty(translated, true) || adMessage.equals(translated)) {
 			return fallback;
 		}
 		return translated;
+	}
+
+	private String trTip(String adMessage, String fallback) {
+		String tip = Msg.getMsg(Env.getCtx(), adMessage, false);
+		if (Util.isEmpty(tip, true)) {
+			return fallback;
+		}
+		return tip;
 	}
 }

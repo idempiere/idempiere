@@ -753,4 +753,25 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 					"Related info parent column link should survive renaming the column after save");
 		}
 	}
+
+	@Test
+	public void testParseRawFromClauseBeforeAddingJoin() {
+		InfoWindowBuilderModel model = service.createForTable(Env.getCtx(), MOrder.Table_ID, getTrxName());
+		model.setRawFromOverride(true);
+		model.setFromClause("C_Order a\nLEFT JOIN C_BPartner bp ON (a.C_BPartner_ID=bp.C_BPartner_ID)");
+		assertTrue(service.parseFromClauseIntoModel(Env.getCtx(), model),
+				"Guided-compatible raw FROM should parse into model joins");
+		assertFalse(model.isRawFromOverride());
+		assertEquals(1, model.getJoins().size());
+		assertEquals("C_BPartner", model.getJoins().get(0).getRightTableName());
+		assertEquals("bp", model.getJoins().get(0).getRightAlias());
+
+		// Unrepresentable raw FROM must stay in raw mode and preserve existing model joins
+		model.setRawFromOverride(true);
+		model.setFromClause("C_Order a\nRIGHT OUTER JOIN C_BPartner bp ON (a.C_BPartner_ID=bp.C_BPartner_ID)");
+		assertFalse(service.parseFromClauseIntoModel(Env.getCtx(), model),
+				"Unsupported raw FROM must return false and stay in raw mode");
+		assertTrue(model.isRawFromOverride());
+		assertEquals(1, model.getJoins().size(), "Existing joins must be preserved when raw FROM parse fails");
+	}
 }

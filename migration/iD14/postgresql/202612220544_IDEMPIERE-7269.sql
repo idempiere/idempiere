@@ -118,7 +118,7 @@ INSERT INTO AD_Message (MsgType,MsgText,AD_Client_ID,AD_Org_ID,IsActive,Created,
 ;
 
 -- Dec 22, 2026, 5:46:34 AM MYT
-INSERT INTO AD_Message (MsgType,MsgText,AD_Client_ID,AD_Org_ID,IsActive,Created,CreatedBy,Updated,UpdatedBy,AD_Message_ID,Value,EntityType,AD_Message_UU) VALUES ('I','Sync Tables',0,0,'Y',TO_TIMESTAMP('2026-12-22 05:46:34','YYYY-MM-DD HH24:MI:SS'),100,TO_TIMESTAMP('2026-12-22 05:46:34','YYYY-MM-DD HH24:MI:SS'),100,201214,'InfoWindowBuilder_SyncTables','D','01a29a92-165b-79eb-8583-ceafe6705913')
+INSERT INTO AD_Message (MsgType,MsgText,MsgTip,AD_Client_ID,AD_Org_ID,IsActive,Created,CreatedBy,Updated,UpdatedBy,AD_Message_ID,Value,EntityType,AD_Message_UU) VALUES ('I','Refresh from SQL','Scan the raw FROM clause to validate it and refresh suggested joins and available columns.',0,0,'Y',TO_TIMESTAMP('2026-12-22 05:46:34','YYYY-MM-DD HH24:MI:SS'),100,TO_TIMESTAMP('2026-12-22 05:46:34','YYYY-MM-DD HH24:MI:SS'),100,201214,'InfoWindowBuilder_SyncTables','D','01a29a92-165b-79eb-8583-ceafe6705913')
 ;
 
 -- Dec 22, 2026, 5:46:35 AM MYT
