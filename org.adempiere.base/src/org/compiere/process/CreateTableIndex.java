@@ -92,7 +92,8 @@ public class CreateTableIndex extends SvrProcess {
 		String tableName = null;		
 		String catalog = DB.getDatabase().getCatalog();
 		String schema = DB.getDatabase().getSchema();		
-		String[] types = {"TABLE"};
+		// PostgreSQL JDBC reports partitioned tables with their own type
+		String[] types = DB.isPostgreSQL() ? new String[] {"TABLE", "PARTITIONED TABLE"} : new String[] {"TABLE"};
 		
 		ResultSet rs = md.getTables(catalog, schema, tableName, types);
 		while (rs.next())

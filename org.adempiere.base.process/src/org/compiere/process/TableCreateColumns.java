@@ -150,7 +150,7 @@ public class TableCreateColumns extends SvrProcess
 		ResultSet rsC = null;
 		try {
 			if (DB.isPostgreSQL())
-				rs = md.getTables(catalog, schema, null, new String [] {"TABLE", "VIEW"});
+				rs = md.getTables(catalog, schema, null, new String [] {"TABLE", "PARTITIONED TABLE", "VIEW"});
 			else
 				rs = md.getTables(catalog, schema, null, null);
 			// end globalqss 2005-10-25
