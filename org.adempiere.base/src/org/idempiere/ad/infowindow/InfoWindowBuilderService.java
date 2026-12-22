@@ -1865,22 +1865,25 @@ public class InfoWindowBuilderService {
 		menu.saveEx(trx);
 		model.setExistingMenuId(menu.getAD_Menu_ID());
 
-		if (model.getParentMenuId() > 0) {
+		int parentMenuId = model.getParentMenuId();
+		if (parentMenuId >= 0) {
 			int treeId = getMenuTreeId(trx);
 			if (treeId > 0) {
 				MTree_NodeMM node = new Query(ctx, MTree_NodeMM.Table_Name, "AD_Tree_ID=? AND Node_ID=? AND AD_Client_ID IN (0, ?)", trx)
 						.setParameters(treeId, menu.getAD_Menu_ID(), Env.getAD_Client_ID(ctx))
 						.first();
-				if (node == null) {
+				if (node == null && parentMenuId > 0) {
 					MTree_Base tree = new MTree_Base(ctx, treeId, trx);
 					node = new MTree_NodeMM(tree, menu.getAD_Menu_ID());
 				}
-				node.setParent_ID(model.getParentMenuId());
-				int nextSeq = DB.getSQLValueEx(trx,
-						"SELECT COALESCE(MAX(SeqNo),0)+10 FROM AD_TreeNodeMM WHERE AD_Tree_ID=? AND Parent_ID=?",
-						treeId, model.getParentMenuId());
-				node.setSeqNo(nextSeq);
-				node.saveEx(trx);
+				if (node != null && (node.is_new() || node.getParent_ID() != parentMenuId)) {
+					node.setParent_ID(parentMenuId);
+					int nextSeq = DB.getSQLValueEx(trx,
+							"SELECT COALESCE(MAX(SeqNo),0)+10 FROM AD_TreeNodeMM WHERE AD_Tree_ID=? AND Parent_ID=?",
+							treeId, parentMenuId);
+					node.setSeqNo(nextSeq);
+					node.saveEx(trx);
+				}
 			}
 		}
 	}
@@ -1900,7 +1903,7 @@ public class InfoWindowBuilderService {
 		}
 
 		// Parse primary table [AS] [alias] + zero or more INNER / LEFT [OUTER] / bare JOINs
-		String s = from.replaceAll("\\s+", " ").trim();
+		String s = from;
 		int len = s.length();
 		int pos = 0;
 

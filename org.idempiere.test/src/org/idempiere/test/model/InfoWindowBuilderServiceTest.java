@@ -268,6 +268,9 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 		customCol.setDisplayed(true);
 		customCol.setSeqNo(900);
 		reloaded.getColumns().add(customCol);
+		if (summaryMenu != null) {
+			reloaded.setParentMenuId(0);
+		}
 
 		try {
 			PO.setCrossTenantSafe();
@@ -280,6 +283,10 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 				"SELECT COUNT(*) FROM AD_InfoColumn WHERE AD_InfoWindow_ID=?",
 				saved.getAD_InfoWindow_ID());
 		assertEquals(beforeColCount, dbColCount, "Reconciliation should delete removed column and insert new column");
+		if (summaryMenu != null) {
+			InfoWindowBuilderModel afterRootSave = service.loadFromExisting(Env.getCtx(), saved.getAD_InfoWindow_ID(), getTrxName());
+			assertEquals(0, afterRootSave.getParentMenuId(), "Selecting (Root) should move existing menu node to parent 0");
+		}
 	}
 
 	@Test
@@ -517,5 +524,26 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 		assertEquals(DictionaryIDs.AD_User.GARDEN_USER.id, updated.getAD_User_ID());
 		assertEquals("en_US", updated.getAD_Language());
 		assertEquals("Scoped Updated Customization", updated.getName());
+	}
+
+	@Test
+	public void testParseFromClausePreservesWhitespaceInLiterals() {
+		MInfoWindow iw = new MInfoWindow(Env.getCtx(), 0, getTrxName());
+		iw.setAD_Table_ID(MOrder.Table_ID);
+		iw.setName("IWB Literal Whitespace Test");
+		iw.setFromClause("C_Order a\nLEFT JOIN C_BPartner bp ON (a.C_BPartner_ID=bp.C_BPartner_ID AND bp.Name='A  B')");
+		try {
+			PO.setCrossTenantSafe();
+			iw.saveEx(getTrxName());
+		} finally {
+			PO.clearCrossTenantSafe();
+		}
+
+		InfoWindowBuilderModel loaded = service.loadFromExisting(Env.getCtx(), iw.getAD_InfoWindow_ID(), getTrxName());
+		assertFalse(loaded.isRawFromOverride(), "Guided parser should handle literal in ON clause");
+		assertEquals(1, loaded.getJoins().size());
+		assertEquals("a.C_BPartner_ID=bp.C_BPartner_ID AND bp.Name='A  B'", loaded.getJoins().get(0).getCustomOnClause());
+		String rebuilt = service.buildFromClause(loaded);
+		assertTrue(rebuilt.contains("bp.Name='A  B'"), "Rebuilt FROM clause should preserve whitespace inside SQL literal: " + rebuilt);
 	}
 }

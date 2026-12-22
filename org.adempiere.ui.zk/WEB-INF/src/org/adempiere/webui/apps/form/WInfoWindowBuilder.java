@@ -1140,7 +1140,7 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 						spec.setRange(false);
 					}
 					cbRange.setChecked(spec.isRange());
-					cbRange.setDisabled(!spec.isQueryCriteria() || !spec.isRangeSupported());
+					cbRange.setDisabled(model.isCustomizationMode() || !spec.isQueryCriteria() || !spec.isRangeSupported());
 					markDirty();
 				}
 			});
