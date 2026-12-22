@@ -209,10 +209,6 @@ INSERT INTO AD_Message (MsgType,MsgText,AD_Client_ID,AD_Org_ID,IsActive,Created,
 INSERT INTO AD_Message (MsgType,MsgText,AD_Client_ID,AD_Org_ID,IsActive,Created,CreatedBy,Updated,UpdatedBy,AD_Message_ID,Value,EntityType,AD_Message_UU) VALUES ('I','Related Info',0,0,'Y',TO_TIMESTAMP('2026-12-22 05:47:28','YYYY-MM-DD HH24:MI:SS'),100,TO_TIMESTAMP('2026-12-22 05:47:28','YYYY-MM-DD HH24:MI:SS'),100,201236,'InfoWindowBuilder_TabRelated','D','01a29a92-e8f1-740c-8af3-808f2c4fad27')
 ;
 
--- Dec 22, 2026, 5:48:11 AM MYT
-INSERT INTO AD_Message (MsgType,MsgText,AD_Client_ID,AD_Org_ID,IsActive,Created,CreatedBy,Updated,UpdatedBy,AD_Message_ID,Value,EntityType,AD_Message_UU) VALUES ('I','Role Access',0,0,'Y',TO_TIMESTAMP('2026-12-22 05:48:10','YYYY-MM-DD HH24:MI:SS'),100,TO_TIMESTAMP('2026-12-22 05:48:10','YYYY-MM-DD HH24:MI:SS'),100,201237,'InfoWindowBuilder_TabAccess','D','01a29a93-8f5b-748b-9dc8-b1ea9942e340')
-;
-
 -- Dec 22, 2026, 5:48:12 AM MYT
 INSERT INTO AD_Message (MsgType,MsgText,AD_Client_ID,AD_Org_ID,IsActive,Created,CreatedBy,Updated,UpdatedBy,AD_Message_ID,Value,EntityType,AD_Message_UU) VALUES ('I','Create / Maintain Application Menu Item',0,0,'Y',TO_TIMESTAMP('2026-12-22 05:48:11','YYYY-MM-DD HH24:MI:SS'),100,TO_TIMESTAMP('2026-12-22 05:48:11','YYYY-MM-DD HH24:MI:SS'),100,201238,'InfoWindowBuilder_CreateMenu','D','01a29a93-91d4-7d3a-8dc7-b0adcb52bdac')
 ;
@@ -233,16 +229,8 @@ INSERT INTO AD_Message (MsgType,MsgText,AD_Client_ID,AD_Org_ID,IsActive,Created,
 INSERT INTO AD_Message (MsgType,MsgText,AD_Client_ID,AD_Org_ID,IsActive,Created,CreatedBy,Updated,UpdatedBy,AD_Message_ID,Value,EntityType,AD_Message_UU) VALUES ('I','+ Add Related Info',0,0,'Y',TO_TIMESTAMP('2026-12-22 05:48:14','YYYY-MM-DD HH24:MI:SS'),100,TO_TIMESTAMP('2026-12-22 05:48:14','YYYY-MM-DD HH24:MI:SS'),100,201242,'InfoWindowBuilder_AddRelated','D','01a29a93-9bd1-7cc6-9d2f-dcecc4a3ea10')
 ;
 
--- Dec 22, 2026, 5:48:15 AM MYT
-INSERT INTO AD_Message (MsgType,MsgText,AD_Client_ID,AD_Org_ID,IsActive,Created,CreatedBy,Updated,UpdatedBy,AD_Message_ID,Value,EntityType,AD_Message_UU) VALUES ('I','Automatic roles (IsManual = N) receive access automatically on save. Select manual roles below to grant access:',0,0,'Y',TO_TIMESTAMP('2026-12-22 05:48:14','YYYY-MM-DD HH24:MI:SS'),100,TO_TIMESTAMP('2026-12-22 05:48:14','YYYY-MM-DD HH24:MI:SS'),100,201243,'InfoWindowBuilder_ManualRolesNote','D','01a29a93-9e89-7cc5-bb86-c2cca4be850e')
-;
-
 -- Dec 22, 2026, 5:48:16 AM MYT
 INSERT INTO AD_Message (MsgType,MsgText,AD_Client_ID,AD_Org_ID,IsActive,Created,CreatedBy,Updated,UpdatedBy,AD_Message_ID,Value,EntityType,AD_Message_UU) VALUES ('I','(Root)',0,0,'Y',TO_TIMESTAMP('2026-12-22 05:48:15','YYYY-MM-DD HH24:MI:SS'),100,TO_TIMESTAMP('2026-12-22 05:48:15','YYYY-MM-DD HH24:MI:SS'),100,201244,'InfoWindowBuilder_RootMenu','D','01a29a93-a10e-7c74-9bc5-8146b1f5477e')
-;
-
--- Dec 22, 2026, 5:48:16 AM MYT
-INSERT INTO AD_Message (MsgType,MsgText,AD_Client_ID,AD_Org_ID,IsActive,Created,CreatedBy,Updated,UpdatedBy,AD_Message_ID,Value,EntityType,AD_Message_UU) VALUES ('I','No active manual roles found.',0,0,'Y',TO_TIMESTAMP('2026-12-22 05:48:16','YYYY-MM-DD HH24:MI:SS'),100,TO_TIMESTAMP('2026-12-22 05:48:16','YYYY-MM-DD HH24:MI:SS'),100,201245,'InfoWindowBuilder_NoManualRoles','D','01a29a93-a3bd-7321-9ae9-0b0bf65aed7e')
 ;
 
 -- Dec 22, 2026, 5:48:19 AM MYT

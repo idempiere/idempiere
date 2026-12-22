@@ -50,9 +50,7 @@ import org.compiere.model.MColumn;
 import org.compiere.model.MEntityType;
 import org.compiere.model.MInfoColumn;
 import org.compiere.model.MInfoWindow;
-import org.compiere.model.MInfoWindowAccess;
 import org.compiere.model.MMenu;
-import org.compiere.model.MRole;
 import org.compiere.model.MTable;
 import org.compiere.model.MTree;
 import org.compiere.model.MTree_Base;
@@ -188,8 +186,8 @@ public class InfoWindowBuilderService {
 	}
 
 	/**
-	 * Load an existing {@code AD_InfoWindow} and all of its children, menu entry,
-	 * and manual role access into an {@link InfoWindowBuilderModel}.
+	 * Load an existing {@code AD_InfoWindow} and all of its children and menu entry
+	 * into an {@link InfoWindowBuilderModel}.
 	 *
 	 * @param ctx context
 	 * @param adInfoWindowId info window ID
@@ -197,10 +195,15 @@ public class InfoWindowBuilderService {
 	 * @return populated builder model
 	 */
 	public InfoWindowBuilderModel loadFromExisting(Properties ctx, int adInfoWindowId, String trxName) {
+		return loadFromExisting(ctx, adInfoWindowId, true, trxName);
+	}
+
+	private InfoWindowBuilderModel loadFromExisting(Properties ctx, int adInfoWindowId, boolean includeMenu, String trxName) {
 		MInfoWindow iw = new MInfoWindow(ctx, adInfoWindowId, trxName);
 		if (iw.getAD_InfoWindow_ID() <= 0) {
 			throw new AdempiereException("Info Window not found: AD_InfoWindow_ID=" + adInfoWindowId);
 		}
+		int clientId = Env.getAD_Client_ID(ctx);
 
 		InfoWindowBuilderModel model = new InfoWindowBuilderModel();
 		model.setAdInfoWindowId(iw.getAD_InfoWindow_ID());
@@ -229,8 +232,8 @@ public class InfoWindowBuilderService {
 		parseFromClauseIntoModel(ctx, model);
 
 		// Load all info columns (including inactive so edit mode preserves them)
-		List<MInfoColumn> cols = new Query(ctx, MInfoColumn.Table_Name, "AD_InfoWindow_ID=?", trxName)
-				.setParameters(iw.getAD_InfoWindow_ID())
+		List<MInfoColumn> cols = new Query(ctx, MInfoColumn.Table_Name, "AD_InfoWindow_ID=? AND AD_Client_ID IN (0, ?)", trxName)
+				.setParameters(iw.getAD_InfoWindow_ID(), clientId)
 				.setOrderBy("SeqNo, AD_InfoColumn_ID")
 				.list();
 
@@ -284,8 +287,8 @@ public class InfoWindowBuilderService {
 		}
 
 		// Load info processes
-		List<MInfoProcess> procs = new Query(ctx, MInfoProcess.Table_Name, "AD_InfoWindow_ID=?", trxName)
-				.setParameters(iw.getAD_InfoWindow_ID())
+		List<MInfoProcess> procs = new Query(ctx, MInfoProcess.Table_Name, "AD_InfoWindow_ID=? AND AD_Client_ID IN (0, ?)", trxName)
+				.setParameters(iw.getAD_InfoWindow_ID(), clientId)
 				.setOrderBy("SeqNo, AD_InfoProcess_ID")
 				.list();
 		for (MInfoProcess ip : procs) {
@@ -306,8 +309,8 @@ public class InfoWindowBuilderService {
 		}
 
 		// Load related info windows
-		List<MInfoRelated> rels = new Query(ctx, MInfoRelated.Table_Name, "AD_InfoWindow_ID=?", trxName)
-				.setParameters(iw.getAD_InfoWindow_ID())
+		List<MInfoRelated> rels = new Query(ctx, MInfoRelated.Table_Name, "AD_InfoWindow_ID=? AND AD_Client_ID IN (0, ?)", trxName)
+				.setParameters(iw.getAD_InfoWindow_ID(), clientId)
 				.setOrderBy("SeqNo, AD_InfoRelated_ID")
 				.list();
 		for (MInfoRelated ir : rels) {
@@ -328,37 +331,30 @@ public class InfoWindowBuilderService {
 		}
 
 		// Load linked Menu (first active Info menu for this Info Window)
-		MMenu menu = new Query(ctx, MMenu.Table_Name, "Action=? AND AD_InfoWindow_ID=?", trxName)
-				.setParameters(MMenu.ACTION_Info, iw.getAD_InfoWindow_ID())
-				.setOnlyActiveRecords(true)
-				.setOrderBy("AD_Menu_ID")
-				.first();
-		if (menu != null) {
-			model.setCreateMenu(true);
-			model.setExistingMenuId(menu.getAD_Menu_ID());
-			model.setMenuName(menu.getName());
-			int treeId = getMenuTreeId(trxName);
-			if (treeId > 0) {
-				MTree_NodeMM node = new Query(ctx, MTree_NodeMM.Table_Name, "AD_Tree_ID=? AND Node_ID=?", trxName)
-						.setParameters(treeId, menu.getAD_Menu_ID())
-						.first();
-				if (node != null) {
-					model.setParentMenuId(node.getParent_ID());
+		if (includeMenu) {
+			MMenu menu = new Query(ctx, MMenu.Table_Name, "Action=? AND AD_InfoWindow_ID=? AND AD_Client_ID IN (0, ?)", trxName)
+					.setParameters(MMenu.ACTION_Info, iw.getAD_InfoWindow_ID(), clientId)
+					.setOnlyActiveRecords(true)
+					.setOrderBy("AD_Menu_ID")
+					.first();
+			if (menu != null) {
+				model.setCreateMenu(true);
+				model.setExistingMenuId(menu.getAD_Menu_ID());
+				model.setMenuName(menu.getName());
+				int treeId = getMenuTreeId(trxName);
+				if (treeId > 0) {
+					MTree_NodeMM node = new Query(ctx, MTree_NodeMM.Table_Name, "AD_Tree_ID=? AND Node_ID=? AND AD_Client_ID IN (0, ?)", trxName)
+							.setParameters(treeId, menu.getAD_Menu_ID(), clientId)
+							.first();
+					if (node != null) {
+						model.setParentMenuId(node.getParent_ID());
+					}
 				}
+			} else {
+				model.setMenuName(iw.getName());
 			}
 		} else {
 			model.setMenuName(iw.getName());
-		}
-
-		// Load manual roles that currently have access
-		List<MInfoWindowAccess> accesses = new Query(ctx, MInfoWindowAccess.Table_Name,
-				"AD_InfoWindow_ID=? AND EXISTS (SELECT 1 FROM AD_Role r WHERE r.AD_Role_ID=AD_InfoWindow_Access.AD_Role_ID AND r.IsManual='Y' AND r.IsActive='Y')",
-				trxName)
-				.setParameters(iw.getAD_InfoWindow_ID())
-				.setOnlyActiveRecords(true)
-				.list();
-		for (MInfoWindowAccess acc : accesses) {
-			model.getManualRoleIds().add(acc.getAD_Role_ID());
 		}
 
 		return model;
@@ -382,8 +378,8 @@ public class InfoWindowBuilderService {
 			throw new AdempiereException("Info Window Customization has no base AD_InfoWindow_ID");
 		}
 
-		InfoWindowBuilderModel baseModel = loadFromExisting(ctx, udi.getAD_InfoWindow_ID(), trxName);
-		InfoWindowBuilderModel model = loadFromExisting(ctx, udi.getAD_InfoWindow_ID(), trxName);
+		InfoWindowBuilderModel baseModel = loadFromExisting(ctx, udi.getAD_InfoWindow_ID(), false, trxName);
+		InfoWindowBuilderModel model = loadFromExisting(ctx, udi.getAD_InfoWindow_ID(), false, trxName);
 
 		model.setCustomizationMode(true);
 		model.setAdUserDefInfoId(udi.getAD_UserDef_Info_ID());
@@ -425,8 +421,8 @@ public class InfoWindowBuilderService {
 		}
 
 		// Apply column overrides
-		List<MUserDefInfoColumn> udCols = new Query(ctx, MUserDefInfoColumn.Table_Name, "AD_UserDef_Info_ID=?", trxName)
-				.setParameters(udi.getAD_UserDef_Info_ID())
+		List<MUserDefInfoColumn> udCols = new Query(ctx, MUserDefInfoColumn.Table_Name, "AD_UserDef_Info_ID=? AND AD_Client_ID=?", trxName)
+				.setParameters(udi.getAD_UserDef_Info_ID(), udi.getAD_Client_ID())
 				.setOnlyActiveRecords(true)
 				.list();
 		Map<Integer, MUserDefInfoColumn> udColByInfoColId = new HashMap<>();
@@ -507,8 +503,8 @@ public class InfoWindowBuilderService {
 				.thenComparingInt(InfoColumnSpec::getAdInfoColumnId));
 
 		// Apply related info overrides
-		List<MUserDefInfoRelated> udRels = new Query(ctx, MUserDefInfoRelated.Table_Name, "AD_UserDef_Info_ID=?", trxName)
-				.setParameters(udi.getAD_UserDef_Info_ID())
+		List<MUserDefInfoRelated> udRels = new Query(ctx, MUserDefInfoRelated.Table_Name, "AD_UserDef_Info_ID=? AND AD_Client_ID=?", trxName)
+				.setParameters(udi.getAD_UserDef_Info_ID(), udi.getAD_Client_ID())
 				.setOnlyActiveRecords(true)
 				.list();
 		Map<Integer, MUserDefInfoRelated> udRelByInfoRelId = new HashMap<>();
@@ -568,7 +564,7 @@ public class InfoWindowBuilderService {
 
 		InfoWindowBuilderModel base = model.getBaseModel() != null
 				? model.getBaseModel()
-				: loadFromExisting(ctx, model.getAdInfoWindowId(), trxName);
+				: loadFromExisting(ctx, model.getAdInfoWindowId(), false, trxName);
 
 		Trx localTrx = null;
 		String trx = trxName;
@@ -602,8 +598,8 @@ public class InfoWindowBuilderService {
 			for (InfoColumnSpec bc : base.getColumns()) {
 				baseColsById.put(bc.getAdInfoColumnId(), bc);
 			}
-			List<MUserDefInfoColumn> existingUdCols = new Query(ctx, MUserDefInfoColumn.Table_Name, "AD_UserDef_Info_ID=?", trx)
-					.setParameters(udi.getAD_UserDef_Info_ID())
+			List<MUserDefInfoColumn> existingUdCols = new Query(ctx, MUserDefInfoColumn.Table_Name, "AD_UserDef_Info_ID=? AND AD_Client_ID=?", trx)
+					.setParameters(udi.getAD_UserDef_Info_ID(), udi.getAD_Client_ID())
 					.list();
 			Map<Integer, MUserDefInfoColumn> existingByInfoColId = new HashMap<>();
 			for (MUserDefInfoColumn udc : existingUdCols) {
@@ -658,8 +654,8 @@ public class InfoWindowBuilderService {
 			for (InfoRelatedSpec br : base.getRelatedInfos()) {
 				baseRelsById.put(br.getAdInfoRelatedId(), br);
 			}
-			List<MUserDefInfoRelated> existingUdRels = new Query(ctx, MUserDefInfoRelated.Table_Name, "AD_UserDef_Info_ID=?", trx)
-					.setParameters(udi.getAD_UserDef_Info_ID())
+			List<MUserDefInfoRelated> existingUdRels = new Query(ctx, MUserDefInfoRelated.Table_Name, "AD_UserDef_Info_ID=? AND AD_Client_ID=?", trx)
+					.setParameters(udi.getAD_UserDef_Info_ID(), udi.getAD_Client_ID())
 					.list();
 			Map<Integer, MUserDefInfoRelated> existingByInfoRelId = new HashMap<>();
 			for (MUserDefInfoRelated udr : existingUdRels) {
@@ -1418,9 +1414,6 @@ public class InfoWindowBuilderService {
 			// Reconcile optional AD_Menu + AD_TreeNodeMM
 			reconcileMenu(ctx, iw, model, trx);
 
-			// Reconcile manual-role AD_InfoWindow_Access
-			reconcileManualRoleAccess(ctx, iw, model, trx);
-
 			if (localTrx != null) {
 				localTrx.commit(true);
 			}
@@ -1444,28 +1437,24 @@ public class InfoWindowBuilderService {
 	}
 
 	/**
-	 * Load active summary {@code AD_Menu} folders for Step 3 parent folder selection.
+	 * Load active summary {@code AD_Menu} folders for Step 3 parent folder selection,
+	 * scoped to the current session's client (System client sees only {@code AD_Client_ID=0};
+	 * tenant sessions see {@code AD_Client_ID IN (0, currentClient)}).
 	 *
 	 * @param ctx context
 	 * @param trxName transaction name
 	 * @return active summary menus ordered by Name
 	 */
 	public List<MMenu> getSummaryMenus(Properties ctx, String trxName) {
-		return new Query(ctx, MMenu.Table_Name, "IsSummary='Y'", trxName)
-				.setOnlyActiveRecords(true)
-				.setOrderBy("Name")
-				.list();
-	}
-
-	/**
-	 * Load active manual roles ({@code IsManual='Y'}) for Step 3 access checkboxes.
-	 *
-	 * @param ctx context
-	 * @param trxName transaction name
-	 * @return active manual roles ordered by Name
-	 */
-	public List<MRole> getManualRoles(Properties ctx, String trxName) {
-		return new Query(ctx, MRole.Table_Name, "IsManual='Y'", trxName)
+		int clientId = Env.getAD_Client_ID(ctx);
+		if (clientId == 0) {
+			return new Query(ctx, MMenu.Table_Name, "IsSummary='Y' AND AD_Client_ID=0", trxName)
+					.setOnlyActiveRecords(true)
+					.setOrderBy("Name")
+					.list();
+		}
+		return new Query(ctx, MMenu.Table_Name, "IsSummary='Y' AND AD_Client_ID IN (0, ?)", trxName)
+				.setParameters(clientId)
 				.setOnlyActiveRecords(true)
 				.setOrderBy("Name")
 				.list();
@@ -1687,8 +1676,8 @@ public class InfoWindowBuilderService {
 		if (model.getParentMenuId() > 0) {
 			int treeId = getMenuTreeId(trx);
 			if (treeId > 0) {
-				MTree_NodeMM node = new Query(ctx, MTree_NodeMM.Table_Name, "AD_Tree_ID=? AND Node_ID=?", trx)
-						.setParameters(treeId, menu.getAD_Menu_ID())
+				MTree_NodeMM node = new Query(ctx, MTree_NodeMM.Table_Name, "AD_Tree_ID=? AND Node_ID=? AND AD_Client_ID IN (0, ?)", trx)
+						.setParameters(treeId, menu.getAD_Menu_ID(), Env.getAD_Client_ID(ctx))
 						.first();
 				if (node == null) {
 					MTree_Base tree = new MTree_Base(ctx, treeId, trx);
@@ -1700,43 +1689,6 @@ public class InfoWindowBuilderService {
 						treeId, model.getParentMenuId());
 				node.setSeqNo(nextSeq);
 				node.saveEx(trx);
-			}
-		}
-	}
-
-	private void reconcileManualRoleAccess(Properties ctx, MInfoWindow iw, InfoWindowBuilderModel model, String trx) {
-		List<MInfoWindowAccess> existingManual = new Query(ctx, MInfoWindowAccess.Table_Name,
-				"AD_InfoWindow_ID=? AND EXISTS (SELECT 1 FROM AD_Role r WHERE r.AD_Role_ID=AD_InfoWindow_Access.AD_Role_ID AND r.IsManual='Y')",
-				trx)
-				.setParameters(iw.getAD_InfoWindow_ID())
-				.list();
-
-		Map<Integer, MInfoWindowAccess> existingByRole = new HashMap<>();
-		for (MInfoWindowAccess acc : existingManual) {
-			existingByRole.put(acc.getAD_Role_ID(), acc);
-		}
-
-		// Add or reactivate selected manual roles
-		for (Integer roleId : model.getManualRoleIds()) {
-			if (roleId == null || roleId <= 0) {
-				continue;
-			}
-			MInfoWindowAccess existing = existingByRole.get(roleId);
-			if (existing != null) {
-				if (!existing.isActive()) {
-					existing.setIsActive(true);
-					existing.saveEx(trx);
-				}
-			} else {
-				MInfoWindowAccess acc = new MInfoWindowAccess(iw, roleId);
-				acc.saveEx(trx);
-			}
-		}
-
-		// Delete unchecked manual roles
-		for (MInfoWindowAccess existing : existingManual) {
-			if (!model.getManualRoleIds().contains(existing.getAD_Role_ID())) {
-				existing.deleteEx(true, trx);
 			}
 		}
 	}

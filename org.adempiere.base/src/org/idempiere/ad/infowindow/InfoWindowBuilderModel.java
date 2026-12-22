@@ -23,9 +23,7 @@ package org.idempiere.ad.infowindow;
 
 import java.io.Serializable;
 import java.util.ArrayList;
-import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Set;
 
 import org.adempiere.model.MInfoProcess;
 import org.compiere.model.MEntityType;
@@ -34,8 +32,7 @@ import org.compiere.util.Util;
 
 /**
  * In-memory mutable state for building or editing an {@code AD_InfoWindow}
- * along with its joins, columns, processes, related info windows, menu entry,
- * and manual role access.
+ * along with its joins, columns, processes, related info windows, and menu entry.
  */
 public class InfoWindowBuilderModel implements Serializable {
 
@@ -81,7 +78,6 @@ public class InfoWindowBuilderModel implements Serializable {
 	private int existingMenuId;
 	private String menuName = "";
 	private int parentMenuId;
-	private final Set<Integer> manualRoleIds = new LinkedHashSet<>();
 
 	// Tenant Customization mode (AD_UserDef_Info)
 	private boolean customizationMode;
@@ -381,10 +377,6 @@ public class InfoWindowBuilderModel implements Serializable {
 
 	public void setParentMenuId(int parentMenuId) {
 		this.parentMenuId = parentMenuId;
-	}
-
-	public Set<Integer> getManualRoleIds() {
-		return manualRoleIds;
 	}
 
 	/**

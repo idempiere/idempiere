@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Properties;
 
 import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.model.MInfoProcess;
@@ -36,11 +37,9 @@ import org.compiere.model.AccessSqlParser;
 import org.compiere.model.AccessSqlParser.TableInfo;
 import org.compiere.model.MInfoColumn;
 import org.compiere.model.MInfoWindow;
-import org.compiere.model.MInfoWindowAccess;
 import org.compiere.model.MMenu;
 import org.compiere.model.MOrder;
 import org.compiere.model.MProcess;
-import org.compiere.model.MRole;
 import org.compiere.model.MTable;
 import org.compiere.model.MTest;
 import org.compiere.model.MUserDefInfo;
@@ -205,7 +204,7 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 		}
 
 		// Configure optional menu under a summary folder
-		MMenu summaryMenu = new Query(Env.getCtx(), MMenu.Table_Name, "IsSummary='Y'", getTrxName())
+		MMenu summaryMenu = new Query(Env.getCtx(), MMenu.Table_Name, "IsSummary='Y' AND AD_Client_ID=0", getTrxName())
 				.setOnlyActiveRecords(true)
 				.setOrderBy("AD_Menu_ID")
 				.first();
@@ -213,15 +212,6 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 		model.setMenuName("IWB RoundTrip Menu");
 		if (summaryMenu != null) {
 			model.setParentMenuId(summaryMenu.getAD_Menu_ID());
-		}
-
-		// Select a manual role if available
-		MRole manualRole = new Query(Env.getCtx(), MRole.Table_Name, "IsManual='Y'", getTrxName())
-				.setOnlyActiveRecords(true)
-				.setOrderBy("AD_Role_ID")
-				.first();
-		if (manualRole != null) {
-			model.getManualRoleIds().add(manualRole.getAD_Role_ID());
 		}
 
 		MInfoWindow saved;
@@ -248,14 +238,6 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 		assertTrue(reloaded.getExistingMenuId() > 0);
 		if (summaryMenu != null) {
 			assertEquals(summaryMenu.getAD_Menu_ID(), reloaded.getParentMenuId());
-		}
-		if (manualRole != null) {
-			assertTrue(reloaded.getManualRoleIds().contains(manualRole.getAD_Role_ID()));
-			MInfoWindowAccess acc = new Query(Env.getCtx(), MInfoWindowAccess.Table_Name,
-					"AD_InfoWindow_ID=? AND AD_Role_ID=?", getTrxName())
-					.setParameters(saved.getAD_InfoWindow_ID(), manualRole.getAD_Role_ID())
-					.first();
-			assertNotNull(acc, "Manual role access should be created");
 		}
 
 		// Modify: remove last non-key column, add custom SQL column, and re-save
@@ -386,5 +368,30 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 		model.setName("Tenant Blocked Save Test");
 		assertThrows(AdempiereException.class, () -> service.save(Env.getCtx(), model, getTrxName()),
 				"Saving AD_InfoWindow from a tenant session must be rejected");
+	}
+
+	@Test
+	public void testSummaryMenusClientScoping() {
+		MMenu tenantSummary = new MMenu(Env.getCtx(), 0, getTrxName());
+		tenantSummary.setName("IWB Tenant Summary Folder");
+		tenantSummary.setIsSummary(true);
+		tenantSummary.setEntityType("U");
+		tenantSummary.saveEx(getTrxName());
+		assertEquals(Env.getAD_Client_ID(Env.getCtx()), tenantSummary.getAD_Client_ID());
+
+		// System context (AD_Client_ID=0) must NOT see tenant-level summary menus
+		Properties sysCtx = new Properties();
+		sysCtx.putAll(Env.getCtx());
+		Env.setContext(sysCtx, Env.AD_CLIENT_ID, 0);
+		List<MMenu> sysMenus = service.getSummaryMenus(sysCtx, getTrxName());
+		boolean sysSeesTenant = sysMenus.stream()
+				.anyMatch(m -> m.getAD_Menu_ID() == tenantSummary.getAD_Menu_ID());
+		assertFalse(sysSeesTenant, "System summary menus must not include tenant-level menus");
+
+		// Tenant context sees its own summary menu
+		List<MMenu> tenantMenus = service.getSummaryMenus(Env.getCtx(), getTrxName());
+		boolean tenantSeesOwn = tenantMenus.stream()
+				.anyMatch(m -> m.getAD_Menu_ID() == tenantSummary.getAD_Menu_ID());
+		assertTrue(tenantSeesOwn, "Tenant summary menus should include its own tenant menu");
 	}
 }

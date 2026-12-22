@@ -202,7 +202,6 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 	private Div step3Panel;
 	private Tab tabMenu;
 	private Tab tabProcesses;
-	private Tab tabAccess;
 	private WTableDirEditor edWindow;
 	private WTableDirEditor edPoWindow;
 	private Checkbox chkIsDefault;
@@ -220,7 +219,6 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 	private Button btnAddProcess;
 	private Listbox lstRelated;
 	private Button btnAddRelated;
-	private Div manualRolesBox;
 
 	// Step 4 controls
 	private Div step4Panel;
@@ -1421,8 +1419,6 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 		tabProcesses = new Tab(tr("InfoWindowBuilder_TabProcesses", "Processes"));
 		tabs.appendChild(tabProcesses);
 		tabs.appendChild(new Tab(tr("InfoWindowBuilder_TabRelated", "Related Info")));
-		tabAccess = new Tab(tr("InfoWindowBuilder_TabAccess", "Role Access"));
-		tabs.appendChild(tabAccess);
 		tabbox.appendChild(tabs);
 
 		Tabpanels panels = new Tabpanels();
@@ -1629,20 +1625,6 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 		relBox.appendChild(lstRelated);
 		tpRel.appendChild(relBox);
 		panels.appendChild(tpRel);
-
-		// Sub-tab 5: Role Access (AD_InfoWindow_Access)
-		Tabpanel tpAccess = new Tabpanel();
-		tpAccess.setStyle("padding: 12px;");
-		Vlayout accBox = new Vlayout();
-		accBox.setSpacing("8px");
-		Label lblAccNote = new Label(tr("InfoWindowBuilder_ManualRolesNote",
-				"Automatic roles (IsManual = N) receive access automatically on save. Select manual roles below to grant access:"));
-		accBox.appendChild(lblAccNote);
-		manualRolesBox = new Div();
-		manualRolesBox.setSclass("iwb-roles-grid");
-		accBox.appendChild(manualRolesBox);
-		tpAccess.appendChild(accBox);
-		panels.appendChild(tpAccess);
 	}
 
 	private void refreshStep3UI() {
@@ -1651,7 +1633,6 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 			boolean cust = model.isCustomizationMode();
 			tabMenu.setVisible(!cust);
 			tabProcesses.setVisible(!cust);
-			tabAccess.setVisible(!cust);
 			btnAddRelated.setVisible(!cust);
 
 			edWindow.setValue(model.getAdWindowId() > 0 ? model.getAdWindowId() : null);
@@ -1677,7 +1658,6 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 				populateParentMenus();
 				cboParentMenu.setDisabled(!model.isCreateMenu());
 				renderProcessesList();
-				renderManualRolesList();
 			}
 			renderRelatedList();
 		} finally {
@@ -1696,10 +1676,16 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 
 	private void renderProcessesList() {
 		lstProcesses.getItems().clear();
-		List<MProcess> activeProcs = new Query(Env.getCtx(), MProcess.Table_Name, null, null)
+		int clientId = Env.getAD_Client_ID(Env.getCtx());
+		MRole role = MRole.getDefault();
+		List<MProcess> activeProcs = new Query(Env.getCtx(), MProcess.Table_Name, "AD_Client_ID IN (0, ?)", null)
+				.setParameters(clientId)
 				.setOnlyActiveRecords(true)
 				.setOrderBy("Name")
 				.list();
+		if (role != null) {
+			activeProcs.removeIf(p -> !Boolean.TRUE.equals(role.getProcessAccess(p.getAD_Process_ID())));
+		}
 
 		for (int i = 0; i < model.getProcesses().size(); i++) {
 			final int idx = i;
@@ -1801,10 +1787,16 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 
 	private void renderRelatedList() {
 		lstRelated.getItems().clear();
-		List<MInfoWindow> allInfoWins = new Query(Env.getCtx(), MInfoWindow.Table_Name, "IsValid='Y'", null)
+		int clientId = Env.getAD_Client_ID(Env.getCtx());
+		MRole role = MRole.getDefault();
+		List<MInfoWindow> allInfoWins = new Query(Env.getCtx(), MInfoWindow.Table_Name, "IsValid='Y' AND AD_Client_ID IN (0, ?)", null)
+				.setParameters(clientId)
 				.setOnlyActiveRecords(true)
 				.setOrderBy("Name")
 				.list();
+		if (role != null) {
+			allInfoWins.removeIf(iw -> !Boolean.TRUE.equals(role.getInfoAccess(iw.getAD_InfoWindow_ID())));
+		}
 
 		boolean cust = model.isCustomizationMode();
 		for (int i = 0; i < model.getRelatedInfos().size(); i++) {
@@ -1932,8 +1924,8 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 		if (relatedInfoId <= 0) {
 			return;
 		}
-		List<MInfoColumn> cols = new Query(Env.getCtx(), MInfoColumn.Table_Name, "AD_InfoWindow_ID=?", null)
-				.setParameters(relatedInfoId)
+		List<MInfoColumn> cols = new Query(Env.getCtx(), MInfoColumn.Table_Name, "AD_InfoWindow_ID=? AND AD_Client_ID IN (0, ?)", null)
+				.setParameters(relatedInfoId, Env.getAD_Client_ID(Env.getCtx()))
 				.setOnlyActiveRecords(true)
 				.setOrderBy("SeqNo, ColumnName")
 				.list();
@@ -1941,28 +1933,6 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 			addComboItem(combo, ic.getColumnName() + " (" + ic.getName() + ")", ic.getAD_InfoColumn_ID());
 		}
 		selectComboByValue(combo, selectedColId);
-	}
-
-	private void renderManualRolesList() {
-		manualRolesBox.getChildren().clear();
-		List<MRole> manualRoles = service.getManualRoles(Env.getCtx(), null);
-		if (manualRoles.isEmpty()) {
-			manualRolesBox.appendChild(new Label(tr("InfoWindowBuilder_NoManualRoles", "No active manual roles found.")));
-			return;
-		}
-		for (MRole role : manualRoles) {
-			Checkbox cb = createCheckbox(role.getName());
-			cb.setChecked(model.getManualRoleIds().contains(role.getAD_Role_ID()));
-			cb.addEventListener(Events.ON_CHECK, e -> {
-				if (cb.isChecked()) {
-					model.getManualRoleIds().add(role.getAD_Role_ID());
-				} else {
-					model.getManualRoleIds().remove(role.getAD_Role_ID());
-				}
-				markDirty();
-			});
-			manualRolesBox.appendChild(cb);
-		}
 	}
 
 	// ---- Step 4: Live Preview & Save ----
@@ -2487,7 +2457,7 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 				addComboItem(cboOpenExisting, label, ud.getAD_UserDef_Info_ID());
 			}
 		} else {
-			List<MInfoWindow> list = new Query(Env.getCtx(), MInfoWindow.Table_Name, null, null)
+			List<MInfoWindow> list = new Query(Env.getCtx(), MInfoWindow.Table_Name, "AD_Client_ID=0", null)
 					.setOrderBy("Name")
 					.list();
 			for (MInfoWindow iw : list) {
@@ -2498,7 +2468,8 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 
 	private void populateEntityTypes(Combobox combo) {
 		combo.getItems().clear();
-		List<MEntityType> types = new Query(Env.getCtx(), MEntityType.Table_Name, null, null)
+		List<MEntityType> types = new Query(Env.getCtx(), MEntityType.Table_Name, "AD_Client_ID IN (0, ?)", null)
+				.setParameters(Env.getAD_Client_ID(Env.getCtx()))
 				.setOnlyActiveRecords(true)
 				.setOrderBy("Name")
 				.list();
@@ -2509,7 +2480,8 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 
 	private void loadReferenceCatalog() {
 		referenceNames.clear();
-		List<MReference> refs = new Query(Env.getCtx(), MReference.Table_Name, "ValidationType='D'", null)
+		List<MReference> refs = new Query(Env.getCtx(), MReference.Table_Name, "ValidationType='D' AND AD_Client_ID IN (0, ?)", null)
+				.setParameters(Env.getAD_Client_ID(Env.getCtx()))
 				.setOnlyActiveRecords(true)
 				.setOrderBy("Name")
 				.list();
