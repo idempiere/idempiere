@@ -1358,7 +1358,10 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 
 		// ColumnName
 		addInspectorTextRow(rows, Msg.getElement(Env.getCtx(), "ColumnName"), spec.getColumnName(), cust, val -> {
-			spec.setColumnName(val);
+			String oldName = spec.getColumnName();
+			String newName = val != null ? val.trim() : "";
+			spec.setColumnName(newName);
+			updateLinkedColumnNameRefs(spec.getAdInfoColumnId(), oldName, newName);
 			markDirty();
 		});
 
@@ -2548,6 +2551,31 @@ public class WInfoWindowBuilder implements IFormController, EventListener<Event>
 			applyPrimaryAliasChange(txtPrimaryAlias.getValue());
 		}
 		renumberColumnSequences();
+	}
+
+	private void updateLinkedColumnNameRefs(int adInfoColumnId, String oldName, String newName) {
+		String trimmedOld = oldName != null ? oldName.trim() : "";
+		if (trimmedOld.equals(newName)) {
+			return;
+		}
+		for (InfoProcessSpec ps : model.getProcesses()) {
+			if (adInfoColumnId > 0 && ps.getAdInfoColumnId() > 0) {
+				if (ps.getAdInfoColumnId() == adInfoColumnId) {
+					ps.setColumnNameRef(newName);
+				}
+			} else if (!Util.isEmpty(trimmedOld, true) && trimmedOld.equals(ps.getColumnNameRef())) {
+				ps.setColumnNameRef(newName);
+			}
+		}
+		for (InfoRelatedSpec rs : model.getRelatedInfos()) {
+			if (adInfoColumnId > 0 && rs.getParentRelatedColumnId() > 0) {
+				if (rs.getParentRelatedColumnId() == adInfoColumnId) {
+					rs.setParentColumnNameRef(newName);
+				}
+			} else if (!Util.isEmpty(trimmedOld, true) && trimmedOld.equals(rs.getParentColumnNameRef())) {
+				rs.setParentColumnNameRef(newName);
+			}
+		}
 	}
 
 	// ---- Utility Helpers ----

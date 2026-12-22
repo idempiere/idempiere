@@ -2068,6 +2068,7 @@ public class InfoWindowBuilderService {
 			ip.setIsActive(ps.isActive());
 			ip.saveEx(trx);
 
+			ps.setAdInfoColumnId(colId);
 			ps.setAdInfoProcessId(ip.getAD_InfoProcess_ID());
 			retainedIds.add(ip.getAD_InfoProcess_ID());
 		}
@@ -2112,6 +2113,7 @@ public class InfoWindowBuilderService {
 			ir.setIsActive(rs.isActive());
 			ir.saveEx(trx);
 
+			rs.setParentRelatedColumnId(parentColId);
 			rs.setAdInfoRelatedId(ir.getAD_InfoRelated_ID());
 			retainedIds.add(ir.getAD_InfoRelated_ID());
 		}

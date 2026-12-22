@@ -646,4 +646,111 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 		assertTrue(result.isValid(), "Validation should pass after primary alias rename: " + result.getErrorMessage());
 		assertTrue(result.getGeneratedSql().contains("FROM C_Order ord"));
 	}
+
+	@Test
+	public void testLinkedColumnIdsPersistedAndSurviveRename() {
+		InfoWindowBuilderModel model = service.createForTable(Env.getCtx(), MTest.Table_ID, getTrxName());
+		model.setName("IWB Linked Col Rename Test");
+
+		InfoColumnSpec linkedCol = new InfoColumnSpec();
+		linkedCol.setColumnName("LinkColOrig");
+		linkedCol.setName("Link Col");
+		linkedCol.setSelectClause("'L'");
+		linkedCol.setAdReferenceId(DisplayType.String);
+		linkedCol.setDisplayed(true);
+		linkedCol.setSeqNo(900);
+		model.getColumns().add(linkedCol);
+
+		InfoColumnSpec otherCol = model.getColumns().get(0);
+
+		MProcess anyProcess = new Query(Env.getCtx(), MProcess.Table_Name, null, getTrxName())
+				.setOnlyActiveRecords(true)
+				.setOrderBy("AD_Process_ID")
+				.first();
+		assertNotNull(anyProcess);
+
+		InfoProcessSpec psLinked = new InfoProcessSpec();
+		psLinked.setAdProcessId(anyProcess.getAD_Process_ID());
+		psLinked.setLayoutType(MInfoProcess.LAYOUTTYPE_Button);
+		psLinked.setColumnNameRef("LinkColOrig");
+		psLinked.setAdInfoColumnId(0);
+		psLinked.setSeqNo(10);
+		model.getProcesses().add(psLinked);
+
+		InfoProcessSpec psOther = new InfoProcessSpec();
+		psOther.setAdProcessId(anyProcess.getAD_Process_ID());
+		psOther.setLayoutType(MInfoProcess.LAYOUTTYPE_Button);
+		psOther.setColumnNameRef(otherCol.getColumnName());
+		psOther.setAdInfoColumnId(0);
+		psOther.setSeqNo(20);
+		model.getProcesses().add(psOther);
+
+		MInfoWindow anyExistingIW = new Query(Env.getCtx(), MInfoWindow.Table_Name, "IsValid='Y'", getTrxName())
+				.setOnlyActiveRecords(true)
+				.setOrderBy("AD_InfoWindow_ID")
+				.first();
+		MInfoColumn anyRelCol = anyExistingIW != null
+				? new Query(Env.getCtx(), MInfoColumn.Table_Name, "AD_InfoWindow_ID=?", getTrxName())
+						.setParameters(anyExistingIW.getAD_InfoWindow_ID())
+						.setOnlyActiveRecords(true)
+						.first()
+				: null;
+		InfoRelatedSpec rsLinked = null;
+		if (anyExistingIW != null && anyRelCol != null) {
+			rsLinked = new InfoRelatedSpec();
+			rsLinked.setName("Related Link Test");
+			rsLinked.setRelatedInfoId(anyExistingIW.getAD_InfoWindow_ID());
+			rsLinked.setRelatedColumnId(anyRelCol.getAD_InfoColumn_ID());
+			rsLinked.setParentColumnNameRef("LinkColOrig");
+			rsLinked.setParentRelatedColumnId(0);
+			rsLinked.setSeqNo(10);
+			model.getRelatedInfos().add(rsLinked);
+		}
+
+		MInfoWindow saved;
+		try {
+			PO.setCrossTenantSafe();
+			saved = service.save(Env.getCtx(), model, getTrxName());
+		} finally {
+			PO.clearCrossTenantSafe();
+		}
+
+		assertTrue(linkedCol.getAdInfoColumnId() > 0);
+		assertTrue(otherCol.getAdInfoColumnId() > 0);
+		assertEquals(linkedCol.getAdInfoColumnId(), psLinked.getAdInfoColumnId(),
+				"save should write back resolved AD_InfoColumn_ID on InfoProcessSpec");
+		assertEquals(otherCol.getAdInfoColumnId(), psOther.getAdInfoColumnId(),
+				"save should write back resolved AD_InfoColumn_ID on unrelated InfoProcessSpec");
+		if (rsLinked != null) {
+			assertEquals(linkedCol.getAdInfoColumnId(), rsLinked.getParentRelatedColumnId(),
+					"save should write back resolved ParentRelatedColumn_ID on InfoRelatedSpec");
+		}
+
+		// Rename the linked column and re-save -> resolved IDs must remain intact
+		linkedCol.setColumnName("LinkColRenamed");
+		try {
+			PO.setCrossTenantSafe();
+			service.save(Env.getCtx(), model, getTrxName());
+		} finally {
+			PO.clearCrossTenantSafe();
+		}
+
+		int dbProcColId = DB.getSQLValueEx(getTrxName(),
+				"SELECT AD_InfoColumn_ID FROM AD_InfoProcess WHERE AD_InfoProcess_ID=?",
+				psLinked.getAdInfoProcessId());
+		assertEquals(linkedCol.getAdInfoColumnId(), dbProcColId,
+				"Process column link should survive renaming the column after save");
+		int dbOtherProcColId = DB.getSQLValueEx(getTrxName(),
+				"SELECT AD_InfoColumn_ID FROM AD_InfoProcess WHERE AD_InfoProcess_ID=?",
+				psOther.getAdInfoProcessId());
+		assertEquals(otherCol.getAdInfoColumnId(), dbOtherProcColId,
+				"Unrelated process column link must be preserved");
+		if (rsLinked != null) {
+			int dbRelParentColId = DB.getSQLValueEx(getTrxName(),
+					"SELECT ParentRelatedColumn_ID FROM AD_InfoRelated WHERE AD_InfoRelated_ID=?",
+					rsLinked.getAdInfoRelatedId());
+			assertEquals(linkedCol.getAdInfoColumnId(), dbRelParentColId,
+					"Related info parent column link should survive renaming the column after save");
+		}
+	}
 }
