@@ -259,7 +259,9 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 		// Modify: remove last non-key column, add custom SQL column, and re-save
 		int beforeColCount = reloaded.getColumns().size();
 		assertTrue(beforeColCount >= 2);
-		reloaded.getColumns().remove(beforeColCount - 1);
+		InfoColumnSpec removedCol = reloaded.getColumns().remove(beforeColCount - 1);
+		int removedColId = removedCol.getAdInfoColumnId();
+		assertTrue(removedColId > 0);
 
 		InfoColumnSpec customCol = new InfoColumnSpec();
 		customCol.setColumnName("CustomTag");
@@ -284,9 +286,18 @@ public class InfoWindowBuilderServiceTest extends AbstractTestCase {
 				"SELECT COUNT(*) FROM AD_InfoColumn WHERE AD_InfoWindow_ID=?",
 				saved.getAD_InfoWindow_ID());
 		assertEquals(beforeColCount, dbColCount, "Reconciliation should delete removed column and insert new column");
+
+		InfoWindowBuilderModel afterSecondSave = service.loadFromExisting(Env.getCtx(), saved.getAD_InfoWindow_ID(), getTrxName());
+		assertFalse(afterSecondSave.getColumns().stream().anyMatch(c -> c.getAdInfoColumnId() == removedColId),
+				"Removed column should no longer exist after reconciliation: AD_InfoColumn_ID=" + removedColId);
+		InfoColumnSpec reloadedCustom = afterSecondSave.getColumns().stream()
+				.filter(c -> "CustomTag".equals(c.getColumnName()))
+				.findFirst()
+				.orElse(null);
+		assertNotNull(reloadedCustom, "Newly added CustomTag column should exist after save");
+		assertEquals("'TAG'", reloadedCustom.getSelectClause());
 		if (summaryMenu != null) {
-			InfoWindowBuilderModel afterRootSave = service.loadFromExisting(Env.getCtx(), saved.getAD_InfoWindow_ID(), getTrxName());
-			assertEquals(0, afterRootSave.getParentMenuId(), "Selecting (Root) should move existing menu node to parent 0");
+			assertEquals(0, afterSecondSave.getParentMenuId(), "Selecting (Root) should move existing menu node to parent 0");
 		}
 	}
 
