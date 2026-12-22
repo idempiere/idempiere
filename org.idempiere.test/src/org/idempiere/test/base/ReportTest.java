@@ -71,6 +71,9 @@ import org.compiere.util.Env;
 import org.idempiere.acct.base.model.MReport;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
+import org.idempiere.test.TestCleanup;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
@@ -81,6 +84,24 @@ import org.junit.jupiter.api.parallel.Isolated;
 public class ReportTest extends AbstractTestCase {
 
 	public ReportTest() {
+	}
+
+	/** print formats of the tenant before the test */
+	private int[] printFormatIds;
+
+	@BeforeEach
+	public void savePrintFormatIds() {
+		printFormatIds = TestCleanup.getPrintFormatIds(getAD_Client_ID());
+	}
+
+	/**
+	 * The report engine commits the print formats it creates (copies of system formats, formats created from a table
+	 * or report view), so delete the ones created by the test
+	 */
+	@AfterEach
+	public void deleteNewPrintFormats() {
+		rollback();
+		TestCleanup.deletePrintFormatsExcept(getAD_Client_ID(), printFormatIds);
 	}
 
 	/**

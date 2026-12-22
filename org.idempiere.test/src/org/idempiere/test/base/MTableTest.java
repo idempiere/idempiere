@@ -80,6 +80,7 @@ import org.idempiere.acct.base.model.MFactReconciliation;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
 import org.idempiere.test.LoginDetails;
+import org.idempiere.test.TestCleanup;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
@@ -1026,6 +1027,8 @@ public class MTableTest extends AbstractTestCase {
 			} catch (Exception e) {
 				e.printStackTrace();
 			}
+			// the table sequence and the elements were committed with the table
+			TestCleanup.deleteTableLeftovers(tableName);
 		}
 	}
 	

@@ -54,6 +54,9 @@ import org.idempiere.acct.base.model.MReportColumn;
 import org.idempiere.acct.base.model.MReportColumnSet;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
+import org.idempiere.test.TestCleanup;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
@@ -70,6 +73,25 @@ public class FinancialReportTest extends AbstractTestCase
 
 	public FinancialReportTest()
 	{
+	}
+
+	/** print formats of the tenant before the test */
+	private int[] printFormatIds;
+
+	@BeforeEach
+	public void savePrintFormatIds()
+	{
+		printFormatIds = TestCleanup.getPrintFormatIds(getAD_Client_ID());
+	}
+
+	/**
+	 * The financial report commits the print format it creates, so delete the ones created by the test
+	 */
+	@AfterEach
+	public void deleteNewPrintFormats()
+	{
+		rollback();
+		TestCleanup.deletePrintFormatsExcept(getAD_Client_ID(), printFormatIds);
 	}
 
 	/**

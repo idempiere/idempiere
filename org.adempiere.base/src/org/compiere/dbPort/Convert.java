@@ -456,7 +456,31 @@ public abstract class Convert
 	 * @param oraStatement
 	 * @param pgStatement
 	 */
-	public synchronized static void logMigrationScript(String oraStatement, String pgStatement) {
+	public static void logMigrationScript(String oraStatement, String pgStatement) {
+		// Do the work that can reach the database, caches or translations (DisplayType, MLanguage, POInfo, Msg)
+		// before taking the class lock, to avoid a deadlock with threads that hold those locks and wait for this one
+		if (!isLogMigrationScript() || dontLog(oraStatement))
+			return;
+		if (pgStatement == null) {
+			// if oracle call convert for postgres before logging
+			Convert convert = Database.getDatabase(Database.DB_POSTGRESQL).getConvert();
+			String[] r = convert.convert(oraStatement);
+			pgStatement = r[0];
+		}
+		// log time and date
+		SimpleDateFormat format = DisplayType.getDateFormat(DisplayType.DateTime);
+		String dateTimeText = format.format(new Timestamp(System.currentTimeMillis()));
+		logMigrationScript(oraStatement, pgStatement, dateTimeText);
+	}
+
+	/**
+	 * Write oraStatement and pgStatement to SQL migration script file.
+	 * Holds the class lock only for the file handling and writing.
+	 * @param oraStatement
+	 * @param pgStatement
+	 * @param dateTimeText formatted date and time to write before each statement
+	 */
+	private synchronized static void logMigrationScript(String oraStatement, String pgStatement, String dateTimeText) {
 		// Check AdempiereSys
 		// check property Log migration script
 		boolean logMigrationScript = isLogMigrationScript();
@@ -508,13 +532,7 @@ public abstract class Convert
 						writerOr.append("SET SQLBLANKLINES ON\nSET DEFINE OFF\n\n");
 					}
 				}
-				writeLogMigrationScript(writerOr, oraStatement);
-				if (pgStatement == null) {
-					// if oracle call convert for postgres before logging
-					Convert convert = Database.getDatabase(Database.DB_POSTGRESQL).getConvert();
-					String[] r = convert.convert(oraStatement);
-					pgStatement = r[0];
-				}
+				writeLogMigrationScript(writerOr, oraStatement, dateTimeText);
 				if (fosScriptPg == null) {
 					filePg = new File(folderPg + fileName);
 					boolean isNewFile = !filePg.exists() || filePg.length() == 0;
@@ -526,7 +544,7 @@ public abstract class Convert
 						writerPg.append("\nSELECT register_migration_script('").append(fileName).append("') FROM dual;\n\n");
 					}
 				}
-				writeLogMigrationScript(writerPg, pgStatement);
+				writeLogMigrationScript(writerPg, pgStatement, dateTimeText);
 			} catch (IOException e) {
 				throw new AdempiereException(e);
 			}
@@ -703,13 +721,12 @@ public abstract class Convert
 	 * Use writer to append SQL statement to an output media (usually file).
 	 * @param w {@link Writer}
 	 * @param statement SQL statement
+	 * @param dateTimeText formatted date and time, already resolved outside of the class lock
 	 * @throws IOException
 	 */
-	private static void writeLogMigrationScript(Writer w, String statement) throws IOException
+	private static void writeLogMigrationScript(Writer w, String statement, String dateTimeText) throws IOException
 	{
 		// log time and date
-		SimpleDateFormat format = DisplayType.getDateFormat(DisplayType.DateTime);
-		String dateTimeText = format.format(new Timestamp(System.currentTimeMillis()));
 		w.append("-- ");
 		w.append(dateTimeText);
 		w.append("\n");

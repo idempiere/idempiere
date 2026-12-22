@@ -98,14 +98,24 @@ import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.ConversionRateHelper;
 import org.idempiere.test.DictionaryIDs;
 import org.idempiere.test.FactAcct;
+import org.idempiere.test.TestBPartners;
+import org.idempiere.test.TestResourceLocks;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
-@Isolated
+/**
+ * Back-date average PO costing tests.<br/>
+ * Not isolated: every test creates its own products and the accounting schema and client info
+ * changes are Mockito static mocks, which only apply to the thread that created them.
+ * The test methods run concurrently with each other.
+ */
+@Execution(ExecutionMode.CONCURRENT)
 public class BackDateAveragePOCostingTest extends AbstractTestCase {
 
 	private MockedStatic<MClientInfo> clientInfoMock;
@@ -3993,7 +4003,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			//create purchase order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -4138,7 +4148,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			assertFactAcctEntries(factAccts, expected);
 			
 			//landed cost invoice
-			MBPartner freightBP = MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id);
+			MBPartner freightBP = TestBPartners.getPatio();
 			MInvoice freightInvoice = new MInvoice(Env.getCtx(), 0, getTrxName());
 			freightInvoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
 			freightInvoice.setBPartner(freightBP);
@@ -4225,7 +4235,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 					.setScale(1, RoundingMode.HALF_UP), p2mcost.getCurrentCostPrice().setScale(1, RoundingMode.HALF_UP), "Unexpected current cost price");
 			
 			//so and shipment
-			MBPartner customer = MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id);
+			MBPartner customer = TestBPartners.getJoeBlock();
 			MOrder salesOrder = new MOrder(Env.getCtx(), 0, getTrxName());
 			salesOrder.setC_DocTypeTarget_ID(MOrder.DocSubTypeSO_Standard);
 			salesOrder.setBPartner(customer);
@@ -4341,7 +4351,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			BigDecimal price = new BigDecimal(6);
 
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			order.setBPartner(TestBPartners.getJoeBlock());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			order.setIsSOTrx(true);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -4429,7 +4439,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			BigDecimal price = new BigDecimal(6);
 
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			order.setBPartner(TestBPartners.getJoeBlock());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			order.setIsSOTrx(true);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -4573,7 +4583,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// PO
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -4747,7 +4757,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			assertEquals(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP), cost2.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
 			
 			order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -5219,7 +5229,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -5497,7 +5507,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -5676,7 +5686,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// PO
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -5859,7 +5869,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// PO
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -6043,7 +6053,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// PO
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -6308,7 +6318,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -6445,7 +6455,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -6582,7 +6592,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -6652,7 +6662,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -7047,7 +7057,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// SO2
 			MOrder salesOrder2 = new MOrder(Env.getCtx(), 0, getTrxName());
-			salesOrder2.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			salesOrder2.setBPartner(TestBPartners.getJoeBlock());
 			salesOrder2.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			salesOrder2.setIsSOTrx(true);
 			salesOrder2.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -7253,7 +7263,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// SO2
 			MOrder salesOrder2 = new MOrder(Env.getCtx(), 0, getTrxName());
-			salesOrder2.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			salesOrder2.setBPartner(TestBPartners.getJoeBlock());
 			salesOrder2.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			salesOrder2.setIsSOTrx(true);
 			salesOrder2.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -7504,7 +7514,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -7680,7 +7690,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -7821,7 +7831,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// PO Qty=100, Date1
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -8324,7 +8334,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// SO2
 			MOrder salesOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			salesOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			salesOrder.setBPartner(TestBPartners.getJoeBlock());
 			salesOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			salesOrder.setIsSOTrx(true);
 			salesOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -8354,7 +8364,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			purchaseOrder.setLink_Order_ID(salesOrder.getC_Order_ID());
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
 			purchaseOrder.setDocStatus(DocAction.STATUS_Drafted);
 			purchaseOrder.setDocAction(DocAction.ACTION_Complete);
@@ -8511,7 +8521,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -8601,7 +8611,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -8706,7 +8716,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -8789,7 +8799,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 
 			// Shipment
 			MOrder salesOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			salesOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			salesOrder.setBPartner(TestBPartners.getJoeBlock());
 			salesOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			salesOrder.setIsSOTrx(true);
 			salesOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -8961,7 +8971,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9093,7 +9103,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 
 			// Shipment
 			MOrder salesOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			salesOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			salesOrder.setBPartner(TestBPartners.getJoeBlock());
 			salesOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			salesOrder.setIsSOTrx(true);
 			salesOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9255,7 +9265,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9345,7 +9355,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9450,7 +9460,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9678,7 +9688,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9810,7 +9820,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 
 			// Shipment
 			MOrder salesOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			salesOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			salesOrder.setBPartner(TestBPartners.getJoeBlock());
 			salesOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			salesOrder.setIsSOTrx(true);
 			salesOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9977,7 +9987,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -10093,7 +10103,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setM_PriceList_ID(DictionaryIDs.M_PriceList.IMPORT.id);
 			order.setC_Currency_ID(DictionaryIDs.C_Currency.EUR.id);
@@ -10225,7 +10235,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setM_PriceList_ID(priceList.getM_PriceList_ID());
 			order.setC_Currency_ID(priceList.getC_Currency_ID());
@@ -10381,7 +10391,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setM_PriceList_ID(priceList.getM_PriceList_ID());
 			order.setC_Currency_ID(priceList.getC_Currency_ID());
@@ -10541,7 +10551,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setM_PriceList_ID(priceList.getM_PriceList_ID());
 			order.setC_Currency_ID(priceList.getC_Currency_ID());
@@ -10707,7 +10717,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setM_PriceList_ID(priceList.getM_PriceList_ID());
 			order.setC_Currency_ID(priceList.getC_Currency_ID());
@@ -10870,7 +10880,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setM_PriceList_ID(priceList.getM_PriceList_ID());
 			order.setC_Currency_ID(priceList.getC_Currency_ID());
@@ -11036,7 +11046,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setM_PriceList_ID(priceList.getM_PriceList_ID());
 			order.setC_Currency_ID(priceList.getC_Currency_ID());
@@ -11152,7 +11162,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			pp.saveEx();
 			
 			// PO
-			MBPartner bpartner = MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id);
+			MBPartner bpartner = TestBPartners.getPatio();
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
 			order.setBPartner(bpartner);
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
@@ -11413,7 +11423,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 	        ppB.saveEx();
 
 	        // PO
-	        MBPartner bpartner = MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id);
+	        MBPartner bpartner = TestBPartners.getPatio();
 	        MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
 	        order.setBPartner(bpartner);
 	        order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
@@ -11676,7 +11686,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			pp.saveEx();
 			
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -11763,7 +11773,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// PO
 			order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -12019,7 +12029,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			pp.saveEx();
 			
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -12106,7 +12116,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// PO
 			order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -12373,7 +12383,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 				
 			// PO
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -12702,7 +12712,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			//create purchase order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -12917,7 +12927,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, p2);
 			
 			//landed cost invoice
-			MBPartner freightBP = MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id);
+			MBPartner freightBP = TestBPartners.getPatio();
 			MInvoice freightInvoice = new MInvoice(Env.getCtx(), 0, getTrxName());
 			freightInvoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
 			freightInvoice.setBPartner(freightBP);
@@ -13164,6 +13174,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 	 * MR3 Product1, ASI3, Qty=1, Price=1 (Date1) - Back Date
 	 */
 	@Test
+	@ResourceLock(TestResourceLocks.ATTRIBUTE_SET_FERTILIZER_LOT)
 	public void testBatchLotCostingLevel() {
 		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
@@ -13377,7 +13388,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -13694,7 +13705,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		
 	private MInOutLine createPOAndMRForProduct(Timestamp acctDate, int productId, int asiId, BigDecimal qty, BigDecimal price) {
 		MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-		order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+		order.setBPartner(TestBPartners.getPatio());
 		order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 		order.setIsSOTrx(false);
 		order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -13749,7 +13760,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 	
 	private MInOutLine createSOAndSHForProduct(Timestamp acctDate, int productId, BigDecimal qty, BigDecimal price) {
 		MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-		order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+		order.setBPartner(TestBPartners.getJoeBlock());
 		order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 		order.setIsSOTrx(true);
 		order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -13800,7 +13811,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 	
 	private MInvoiceLine createLandedCost(MInOutLine receiptLine, Timestamp acctDate, BigDecimal price, boolean forProduct) {
 		MInvoice invoice = new MInvoice(Env.getCtx(), 0, getTrxName());
-		invoice.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+		invoice.setBPartner(TestBPartners.getPatio());
 		invoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
 		invoice.setDocStatus(DocAction.STATUS_Drafted);
 		invoice.setDocAction(DocAction.ACTION_Complete);

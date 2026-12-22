@@ -45,7 +45,9 @@ import org.compiere.util.Env;
 import org.compiere.util.TimeUtil;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
+import org.idempiere.test.TestResourceLocks;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.mockito.MockedStatic;
 
 /**
@@ -59,6 +61,7 @@ public class MStorageOnHandTest extends AbstractTestCase {
 	}
 
 	@Test
+	@ResourceLock(TestResourceLocks.ATTRIBUTE_SET_FERTILIZER_LOT)
 	public void testGetAll() {
 		MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
 		product.setName("testGetAll");
