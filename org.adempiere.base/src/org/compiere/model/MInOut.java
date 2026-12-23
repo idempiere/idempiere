@@ -369,9 +369,15 @@ public class MInOut extends X_M_InOut implements DocAction, IDocsPostProcess
 					oLines[i].getM_Product_ID(), oLines[i].getM_AttributeSetInstance_ID(),
 					minGuaranteeDate, MClient.MMPOLICY_FiFo.equals(MMPolicy), true, 0, trxName);
 				if (order.isSOTrx())
+				{
+					boolean hasStorages = storages.length > 0;
 					storages = Core.getLocatorLookup().getStorages(storages, new LocatorLookupRequest(
 						LocatorLookupRequest.PURPOSE_SHIPMENT, oLines[i], order.getM_Warehouse_ID(),
 						oLines[i].getM_Product_ID(), oLines[i].getM_AttributeSetInstance_ID(), qty, trxName));
+					//	Nothing left to issue from
+					if (hasStorages && storages.length == 0)
+						continue;
+				}
 			} else {
 				continue;
 			}

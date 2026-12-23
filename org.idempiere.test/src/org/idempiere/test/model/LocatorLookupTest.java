@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -109,6 +110,7 @@ public class LocatorLookupTest extends AbstractTestCase {
 
 	private final List<ServiceRegistration<?>> registrations = new ArrayList<>();
 	private final List<LocatorLookupRequest> requests = Collections.synchronizedList(new ArrayList<>());
+	private final List<MPInstance> instances = new ArrayList<>();
 	private MockedStatic<MProduct> productMock;
 	private MockedStatic<MLocator> locatorMock;
 	private MProduct product;
@@ -136,6 +138,10 @@ public class LocatorLookupTest extends AbstractTestCase {
 			locatorMock.close();
 		if (productMock != null)
 			productMock.close();
+		// process instances are saved outside of the test transaction, which must release its locks first
+		rollback();
+		instances.forEach(instance -> instance.deleteEx(true));
+		instances.clear();
 	}
 
 	@Test
@@ -215,6 +221,28 @@ public class LocatorLookupTest extends AbstractTestCase {
 		register(FILTER_RANKING, s -> without(s, L3), null);
 		assertEquals(List.of(pick(L1, 5), pick(L2, 5)), generateShipment(createOrder(MOrder.DELIVERYRULE_Availability, 12)));
 		assertEquals(List.of(), generateShipment(createOrder(MOrder.DELIVERYRULE_CompleteOrder, 12)));
+	}
+
+	@Test
+	public void testCompleteOrderWithDifferentStoragesForEachLine() {
+		MOrder order = createOrder(MOrder.DELIVERYRULE_CompleteOrder, 8, 5);
+		int firstLine = order.getLines()[0].get_ID();
+		register(new ILocatorLookup() {
+			@Override
+			public MStorageOnHand[] getStorages(MStorageOnHand[] storages, LocatorLookupRequest request) {
+				if (request.getM_Product_ID() != product.get_ID())
+					return storages;
+				return without(storages, request.getSource().get_ID() == firstLine ? L3 : L2);
+			}
+		}, SORT_RANKING);
+		assertEquals(List.of(pick(L1, 5), pick(L2, 3), pick(L3, 5)), generateShipment(order));
+	}
+
+	@Test
+	public void testShipmentCreateFromWithoutStorages() {
+		MOrder order = createOrder(MOrder.DELIVERYRULE_Availability, 8);
+		register(FILTER_RANKING, s -> new MStorageOnHand[0], null);
+		assertNull(MInOut.createFrom(order, order.getDateOrdered(), false, true, null, false, getTrxName()), "Shipment without lines");
 	}
 
 	@Test
@@ -586,6 +614,7 @@ public class LocatorLookupTest extends AbstractTestCase {
 	private int runProcess(int AD_Process_ID, PO selected, ProcessInfoParameter... parameters) {
 		MPInstance instance = new MPInstance(Env.getCtx(), AD_Process_ID, 0, 0, null);
 		instance.saveEx();
+		instances.add(instance);
 		if (selected != null)
 			DB.executeUpdateEx("INSERT INTO T_Selection (AD_PInstance_ID, T_Selection_ID) VALUES (?, ?)",
 					new Object[] {instance.get_ID(), selected.get_ID()}, getTrxName());
@@ -613,6 +642,7 @@ public class LocatorLookupTest extends AbstractTestCase {
 		// started by class, as the process of the deprecated ReplenishReport is not active
 		MPInstance instance = new MPInstance(Env.getCtx(), PROCESS_REPLENISH_REPORT_PRODUCTION, 0, 0, null);
 		instance.saveEx();
+		instances.add(instance);
 		ProcessInfo pi = new ProcessInfo("LocatorLookupTest", PROCESS_REPLENISH_REPORT_PRODUCTION);
 		pi.setAD_PInstance_ID(instance.get_ID());
 		pi.setAD_Client_ID(getAD_Client_ID());

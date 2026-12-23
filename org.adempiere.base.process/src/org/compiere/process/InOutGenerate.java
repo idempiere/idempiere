@@ -365,11 +365,10 @@ public class InOutGenerate extends SvrProcess
 					{
 						MStorageOnHand storage = storages[j];
 						onHand = onHand.add(storage.getQtyOnHand());
-						if (completeOrder && j == 0) {
-							// CompleteOrder is created at the end, so we need to subtract here to keep track of what is "consumed"
-							storage.setQtyOnHand(storage.getQtyOnHand().subtract(toDeliver));
-						}
 					}
+					// CompleteOrder is created at the end, so we need to subtract here to keep track of what is "consumed"
+					if (completeOrder)
+						consumeStorages(storages, toDeliver);
 					boolean autoProduce = product.isBOM() && product.isVerified() && product.isAutoProduce();
 					boolean fullLine = onHand.compareTo(toDeliver) >= 0
 						|| toDeliver.signum() < 0 || autoProduce;
@@ -662,6 +661,25 @@ public class InOutGenerate extends SvrProcess
 		return Core.getLocatorLookup().getStorages(storages, new LocatorLookupRequest(
 				LocatorLookupRequest.PURPOSE_SHIPMENT, line, line.getM_Warehouse_ID(),
 				line.getM_Product_ID(), line.getM_AttributeSetInstance_ID(), qty, get_TrxName()));
+	}
+
+	/**
+	 * Subtract the quantity from the storages in memory, split over the storages as createLine does.<br/>
+	 * What the storages do not cover is subtracted from the first one.
+	 * @param storages storages of the order line
+	 * @param qty quantity to deliver
+	 */
+	private void consumeStorages(MStorageOnHand[] storages, BigDecimal qty)
+	{
+		BigDecimal remaining = qty;
+		for (int i = 0; i < storages.length && remaining.signum() > 0; i++)
+		{
+			BigDecimal consumed = storages[i].getQtyOnHand().max(Env.ZERO).min(remaining);
+			storages[i].setQtyOnHand(storages[i].getQtyOnHand().subtract(consumed));
+			remaining = remaining.subtract(consumed);
+		}
+		if (remaining.signum() != 0 && storages.length > 0)
+			storages[0].setQtyOnHand(storages[0].getQtyOnHand().subtract(remaining));
 	}
 
 	/**

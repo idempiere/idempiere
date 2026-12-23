@@ -26,13 +26,16 @@ import org.compiere.model.MStorageOnHand;
 /**
  * Service to route the locator a document issues stock from.<br/>
  * Core calls every registered service, highest service.ranking first. Each one gets the result of the one before.
+ * The order of services with the same ranking is not defined.
  * With no service registered, the material policy applies unchanged.<br/>
  * Implementations must be read only, and must return the input for a request they do not handle.
  */
 public interface ILocatorLookup {
 
 	/**
-	 * Get the storages a document may issue from, in the order they are taken.
+	 * Get the storages a document may issue from, in the order they are taken.<br/>
+	 * This selects locators, not lots: shipment and production lines keep only the locator of a storage. On completion,
+	 * the material policy can take any attribute set instance on that locator, if the line does not have one.
 	 * @param storages candidates loaded by the caller, ordered by the material policy
 	 * @param request what is being filled, and why
 	 * @return a subset of storages (the same instances, never newly loaded ones) in the order to take them.

@@ -105,7 +105,7 @@ public final class LocatorLookupRequest {
 	}
 
 	/**
-	 * @return quantity to issue
+	 * @return quantity to issue. Negative for a line with a negative quantity, which puts stock back.
 	 */
 	public BigDecimal getQty() {
 		return qty;
