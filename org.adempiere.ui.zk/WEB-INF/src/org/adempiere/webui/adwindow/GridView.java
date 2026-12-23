@@ -27,6 +27,7 @@ import org.adempiere.model.MTabCustomization;
 import org.adempiere.util.Callback;
 import org.adempiere.util.GridRowCtx;
 import org.adempiere.webui.ClientInfo;
+import org.adempiere.webui.component.BPartnerLocationbox;
 import org.adempiere.webui.component.Checkbox;
 import org.adempiere.webui.component.Columns;
 import org.adempiere.webui.component.EditorBox;
@@ -1512,6 +1513,8 @@ public class GridView extends Vlayout implements EventListener<Event>, IdSpace, 
 					c = ((EditorBox)c).getTextbox();
 				} else if (c instanceof NumberBox) {
 					c = ((NumberBox)c).getDecimalbox();
+				} else if (c instanceof BPartnerLocationbox) {
+					c = ((BPartnerLocationbox)c).getCombobox();
 				}
 				Clients.response(new AuFocus(c));
 				break;

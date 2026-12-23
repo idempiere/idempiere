@@ -35,6 +35,7 @@ import org.adempiere.webui.AdempiereWebUI;
 import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.LayoutUtils;
 import org.adempiere.webui.apps.CalloutDialog;
+import org.adempiere.webui.component.BPartnerLocationbox;
 import org.adempiere.webui.component.Borderlayout;
 import org.adempiere.webui.component.Column;
 import org.adempiere.webui.component.Columns;
@@ -2277,6 +2278,8 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
 			c = ((NumberBox)c).getDecimalbox();
 		} else if (c instanceof Urlbox) {
 			c = ((Urlbox)c).getTextbox();
+		} else if (c instanceof BPartnerLocationbox) {
+			c = ((BPartnerLocationbox)c).getCombobox();
 		}
 		if (!checkCurrent) {
 			((HtmlBasedComponent)c).focus();

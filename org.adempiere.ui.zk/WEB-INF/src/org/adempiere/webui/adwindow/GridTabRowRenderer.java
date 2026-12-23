@@ -22,6 +22,7 @@ import java.util.Properties;
 import org.adempiere.util.GridRowCtx;
 import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.LayoutUtils;
+import org.adempiere.webui.component.BPartnerLocationbox;
 import org.adempiere.webui.component.Button;
 import org.adempiere.webui.component.Checkbox;
 import org.adempiere.webui.component.EditorBox;
@@ -408,17 +409,23 @@ public class GridTabRowRenderer implements RowRenderer<Object[]>, RowRendererExt
 			String sclass = style.substring(MStyle.SCLASS_PREFIX.length());
 			if (component instanceof EditorBox)
 				((EditorBox)component).getTextbox().setSclass(sclass);
+			else if (component instanceof BPartnerLocationbox)
+				((BPartnerLocationbox)component).getCombobox().setSclass(sclass);
 			else
 				component.setSclass(sclass);
 		} else if (MStyle.isZClass(style)) {
 			String zclass = style.substring(MStyle.ZCLASS_PREFIX.length());
 			if (component instanceof EditorBox)
 				((EditorBox)component).getTextbox().setZclass(zclass);
+			else if (component instanceof BPartnerLocationbox)
+				((BPartnerLocationbox)component).getCombobox().setZclass(zclass);
 			else
 				component.setZclass(zclass);
 		} else {
 			if (component instanceof EditorBox)
 				((EditorBox)component).getTextbox().setStyle(style);
+			else if (component instanceof BPartnerLocationbox)
+				((BPartnerLocationbox)component).getCombobox().setStyle(style);
 			else
 				component.setStyle(style);
 		}
@@ -971,6 +978,8 @@ public class GridTabRowRenderer implements RowRenderer<Object[]>, RowRendererExt
 			c = ((NumberBox)c).getDecimalbox();
 		} else if (c instanceof Urlbox) {
 			c = ((Urlbox) c).getTextbox();
+		} else if (c instanceof BPartnerLocationbox) {
+			c = ((BPartnerLocationbox) c).getCombobox();
 		}
 		((HtmlBasedComponent)c).focus();
 	}

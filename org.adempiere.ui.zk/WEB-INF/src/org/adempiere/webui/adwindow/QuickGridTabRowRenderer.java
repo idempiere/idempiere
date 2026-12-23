@@ -20,6 +20,7 @@ import java.util.Map;
 
 import org.adempiere.util.GridRowCtx;
 import org.adempiere.webui.LayoutUtils;
+import org.adempiere.webui.component.BPartnerLocationbox;
 import org.adempiere.webui.component.Button;
 import org.adempiere.webui.component.Checkbox;
 import org.adempiere.webui.component.Combinationbox;
@@ -559,6 +560,16 @@ public class QuickGridTabRowRenderer
 				isReadonly = true;
 			}
 		}
+		else if (component instanceof BPartnerLocationbox)
+		{
+			BPartnerLocationbox comp = ((BPartnerLocationbox) component);
+			if (comp.getCombobox().isReadonly())
+			{
+				comp.getCombobox().setDisabled(isDisable);
+				comp.setZclass(addOrRemoveCssClass(comp.getZclass(), isDisable));
+				isReadonly = true;
+			}
+		}
 		else if (component instanceof PAttributebox)
 		{
 			PAttributebox comp = ((PAttributebox) component);
@@ -830,6 +841,8 @@ public class QuickGridTabRowRenderer
 			return true;
 		else if (component instanceof Paymentbox && (((Paymentbox) component).isEnabled() && ((Paymentbox) component).isVisible()))
 			return true;
+		else if (component instanceof BPartnerLocationbox && (((BPartnerLocationbox) component).isEnabled() && ((BPartnerLocationbox) component).isVisible()))
+			return true;
 		else if (component instanceof PAttributebox && !((PAttributebox) component).getTextbox().isReadonly() && (((PAttributebox) component).isEnabled() && ((PAttributebox) component).isVisible()))
 			return true;
 		else if (component instanceof ComboEditorBox && !((ComboEditorBox) component).getCombobox().isReadonly() && (((ComboEditorBox) component).isEnabled() && ((ComboEditorBox) component).isVisible()))
@@ -889,6 +902,8 @@ public class QuickGridTabRowRenderer
 			((Timebox) component).focus();
 		else if (component instanceof Paymentbox)
 			((Paymentbox) component).focus();
+		else if (component instanceof BPartnerLocationbox)
+			((BPartnerLocationbox) component).focus();
 		else if (component instanceof PAttributebox)
 			((PAttributebox) component).focus();
 		else

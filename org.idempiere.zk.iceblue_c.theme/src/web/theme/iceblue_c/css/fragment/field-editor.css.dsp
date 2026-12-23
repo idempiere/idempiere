@@ -158,6 +158,36 @@ span.grid-combobox-editor {
   	min-height: 20px;
 }
 
+<%-- bpartner location editor --%>
+.bpartner-location-editor {
+	display: inline-flex;
+	align-items: center;
+	padding: 0px;
+	margin: 0px;
+	position: relative;
+}
+.bpartner-location-editor .z-combobox {
+	flex: 1 1 auto;
+	min-width: 0;
+	position: relative;
+}
+.bpartner-location-editor .z-combobox-input {
+	width: 100%;
+	box-sizing: border-box;
+	padding-right: 26px;
+}
+.bpartner-location-editor .z-combobox.z-combobox-disabled .z-combobox-input {
+	padding-right: 5px;
+}
+.bpartner-location-editor .z-combobox-button {
+	position: absolute;
+	right: 0px;
+}
+.bpartner-location-editor > .editor-button {
+	flex: 0 0 auto;
+	margin-left: 2px;
+}
+
 <%-- chart --%>
 .chart-field {
 	padding: 10px; 
