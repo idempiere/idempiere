@@ -33,6 +33,7 @@ import org.adempiere.webui.adwindow.ADWindow;
 import org.adempiere.webui.adwindow.GridTabRowRenderer;
 import org.adempiere.webui.adwindow.IFieldEditorContainer;
 import org.adempiere.webui.component.Bandbox;
+import org.adempiere.webui.component.BPartnerLocationbox;
 import org.adempiere.webui.component.Button;
 import org.adempiere.webui.component.ComboEditorBox;
 import org.adempiere.webui.component.Datebox;
@@ -797,6 +798,8 @@ public abstract class WEditor implements EventListener<Event>, PropertyChangeLis
 				((EditorBox)component).getTextbox().setSclass(sclass);
 			else if (component instanceof ComboEditorBox)
 				((ComboEditorBox)component).getCombobox().setSclass(sclass);
+			else if (component instanceof BPartnerLocationbox)
+				((BPartnerLocationbox)component).getCombobox().setSclass(sclass);
 			else
 				component.setSclass(sclass);
 		} else if (MStyle.isZClass(style)) {
@@ -805,6 +808,8 @@ public abstract class WEditor implements EventListener<Event>, PropertyChangeLis
 				((EditorBox)component).getTextbox().setZclass(zclass);
 			else if (component instanceof ComboEditorBox)
 				((ComboEditorBox)component).getCombobox().setZclass(zclass);
+			else if (component instanceof BPartnerLocationbox)
+				((BPartnerLocationbox)component).getCombobox().setZclass(zclass);
 			else
 				component.setZclass(zclass);
 		} else {
@@ -812,6 +817,8 @@ public abstract class WEditor implements EventListener<Event>, PropertyChangeLis
 				((EditorBox)component).getTextbox().setStyle(style);
 			else if (component instanceof ComboEditorBox)
 				((ComboEditorBox)component).getCombobox().setStyle(style);
+			else if (component instanceof BPartnerLocationbox)
+				((BPartnerLocationbox)component).getCombobox().setStyle(style);
 			else
 				component.setStyle(style);
 		}
@@ -1001,6 +1008,14 @@ public abstract class WEditor implements EventListener<Event>, PropertyChangeLis
 		else if (getComponent() instanceof Paymentbox)
 		{
 			Paymentbox component = (Paymentbox) getComponent();
+			if (comp == component.getCombobox())
+				return true;
+			if (comp == component.getButton())
+				return true;
+		}
+		else if (getComponent() instanceof BPartnerLocationbox)
+		{
+			BPartnerLocationbox component = (BPartnerLocationbox) getComponent();
 			if (comp == component.getCombobox())
 				return true;
 			if (comp == component.getButton())

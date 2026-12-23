@@ -92,7 +92,7 @@ public class WLocationDialog extends Window implements EventListener<Event>
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = -9116270523919373406L;
+	private static final long serialVersionUID = 5842917364028195342L;
 	/** Logger          */
 	private static final CLogger log = CLogger.getCLogger(WLocationDialog.class);
 	private Label lblAddress1;
@@ -153,6 +153,7 @@ public class WLocationDialog extends Window implements EventListener<Event>
 	private Checkbox cbxValid;
 	private ArrayList<String> enabledCountryList = new ArrayList<String>();
 	
+	private boolean m_readOnly = false;
 	private GridField m_GridField = null;
 	private boolean onSaveError = false;
 	/* SysConfig USE_ESC_FOR_TAB_CLOSING */
@@ -173,12 +174,25 @@ public class WLocationDialog extends Window implements EventListener<Event>
 	 * @param gridField
 	 */
 	public WLocationDialog(String title, MLocation location, GridField gridField) {
+		this(title, location, gridField, false);
+	}
+
+	/**
+	 * @param title
+	 * @param location
+	 * @param gridField
+	 * @param readOnly true to open dialog in read-only view mode
+	 */
+	public WLocationDialog(String title, MLocation location, GridField gridField, boolean readOnly) {
 		m_GridField  = gridField;
+		m_readOnly = readOnly;
 		m_location = location;
 		if (m_location == null)
 			m_location = new MLocation (Env.getCtx(), 0, null);
 		//  Overwrite title 
-		if (m_location.getC_Location_ID() == 0)
+		if (m_readOnly && m_location.getC_Location_ID() > 0)
+			setTitle(Msg.getMsg(Env.getCtx(), "Location"));
+		else if (m_location.getC_Location_ID() == 0)
 			setTitle(Msg.getMsg(Env.getCtx(), "LocationNew"));
 		else
 			setTitle(Msg.getMsg(Env.getCtx(), "LocationUpdate"));    
@@ -214,6 +228,8 @@ public class WLocationDialog extends Window implements EventListener<Event>
 
 		setRegion();
 		initLocation();
+		if (m_readOnly)
+			applyReadOnly();
 		//
 		if (!ThemeManager.isUseCSSForWindowSize()) 
 		{
@@ -716,6 +732,40 @@ public class WLocationDialog extends Window implements EventListener<Event>
 	}
 	
 	/**
+	 * @return true if dialog is opened in read-only view mode
+	 */
+	public boolean isReadOnly() {
+		return m_readOnly;
+	}
+
+	/**
+	 * Apply read-only state to all editable fields and hide mutating actions.
+	 */
+	private void applyReadOnly() {
+		txtAddress1.setReadonly(true);
+		txtAddress2.setReadonly(true);
+		txtAddress3.setReadonly(true);
+		txtAddress4.setReadonly(true);
+		txtAddress5.setReadonly(true);
+		txtComments.setReadonly(true);
+		txtPostal.setReadonly(true);
+		txtPostalAdd.setReadonly(true);
+
+		txtCity.setReadonly(true);
+		txtCity.setButtonVisible(false);
+		txtCity.setAutodrop(false);
+
+		lstCountry.setDisabled(true);
+		lstRegion.setDisabled(true);
+		lstAddressValidation.setDisabled(true);
+
+		if (confirmPanel.getOKButton() != null)
+			confirmPanel.getOKButton().setVisible(false);
+		if (btnOnline != null)
+			btnOnline.setVisible(false);
+	}
+
+	/**
 	 *  @return true if changed
 	 */
 	public boolean isChanged()
@@ -736,6 +786,8 @@ public class WLocationDialog extends Window implements EventListener<Event>
 	{
 		if (event.getTarget() == confirmPanel.getButton(ConfirmPanel.A_OK)) 
 		{
+			if (m_readOnly)
+				return;
 			onSaveError = false;
 			
 			inOKAction = true;
@@ -817,6 +869,8 @@ public class WLocationDialog extends Window implements EventListener<Event>
 		}
 		else if (btnOnline.equals(event.getTarget()))
 		{
+			if (m_readOnly)
+				return;
 			btnOnline.setEnabled(false);
 			
 			onSaveError = false;
@@ -907,6 +961,8 @@ public class WLocationDialog extends Window implements EventListener<Event>
 		//  Country Changed - display in new Format
 		else if (lstCountry.equals(event.getTarget()))
 		{
+			if (m_readOnly)
+				return;
 			inCountryAction = true;
 			MCountry c = (MCountry)lstCountry.getSelectedItem().getValue();
 			m_location.setCountry(c);
@@ -938,6 +994,8 @@ public class WLocationDialog extends Window implements EventListener<Event>
 		//  Region Changed 
 		else if (lstRegion.equals(event.getTarget()))
 		{
+			if (m_readOnly)
+				return;
 			if (inCountryAction || inOKAction)
 				return;
 			MRegion r = (MRegion)lstRegion.getSelectedItem().getValue();

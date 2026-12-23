@@ -16,6 +16,7 @@ package org.adempiere.webui.factory;
 import org.adempiere.webui.editor.IEditorConfiguration;
 import org.adempiere.webui.editor.WAccountEditor;
 import org.adempiere.webui.editor.WAssignmentEditor;
+import org.adempiere.webui.editor.WBPartnerLocationEditor;
 import org.adempiere.webui.editor.WBinaryEditor;
 import org.adempiere.webui.editor.WButtonEditor;
 import org.adempiere.webui.editor.WChartEditor;
@@ -54,6 +55,8 @@ import org.adempiere.webui.editor.grid.selection.WGridTabMultiSelectionEditor;
 import org.adempiere.webui.editor.grid.selection.WGridTabSingleSelectionEditor;
 import org.compiere.model.GridField;
 import org.compiere.model.GridTab;
+import org.compiere.model.Lookup;
+import org.compiere.model.MBPartnerLocation;
 import org.compiere.util.DisplayType;
 
 /**
@@ -166,7 +169,10 @@ public class DefaultEditorFactory implements IEditorFactory {
                 displayType == DisplayType.Table || displayType == DisplayType.TableUU ||
                 displayType == DisplayType.List)
         {
-            editor = new WTableDirEditor(gridField, tableEditor, editorConfiguration);
+            if (gridTab != null && isBPartnerLocationLookup(gridField))
+                editor = new WBPartnerLocationEditor(gridField, tableEditor, editorConfiguration);
+            else
+                editor = new WTableDirEditor(gridField, tableEditor, editorConfiguration);
         }
         
         else if (displayType == DisplayType.Payment)
@@ -262,6 +268,22 @@ public class DefaultEditorFactory implements IEditorFactory {
         }
 
         return editor;
+	}
+
+	/**
+	 * @param gridField
+	 * @return true if the field's lookup references {@code C_BPartner_Location}
+	 */
+	private boolean isBPartnerLocationLookup(GridField gridField) {
+		Lookup lookup = gridField.getLookup();
+		if (lookup == null || lookup.getColumnName() == null)
+			return false;
+		String columnName = lookup.getColumnName();
+		int dotIndex = columnName.indexOf(".");
+		if (dotIndex <= 0)
+			return false;
+		String tableName = columnName.substring(0, dotIndex);
+		return MBPartnerLocation.Table_Name.equalsIgnoreCase(tableName);
 	}
 
 }
