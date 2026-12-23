@@ -41,6 +41,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.adempiere.exceptions.AdempiereException;
+import org.adempiere.webui.adwindow.AbstractADWindowContent;
 import org.adempiere.webui.component.Combobox;
 import org.adempiere.webui.component.ListCell;
 import org.adempiere.webui.component.ListItem;
@@ -49,6 +50,7 @@ import org.adempiere.webui.window.FindWindow;
 import org.compiere.db.AdempiereDatabase;
 import org.compiere.model.GridField;
 import org.compiere.model.GridTab;
+import org.compiere.model.GridWindow;
 import org.compiere.model.MTable;
 import org.compiere.model.MQuery;
 import org.compiere.util.DB;
@@ -149,6 +151,7 @@ public class FindWindowRelatedSearchTest
         private static final long serialVersionUID = 1L;
         private Map<String, GridField> fields;
         private int savedQueries;
+        private String savedQueryCode;
         private int recordCounts;
 
         private SearchWindow()
@@ -164,10 +167,20 @@ public class FindWindowRelatedSearchTest
             m_gridTab = relatedTab;
             fields = searchFields;
             advancedPanel = mock(Listbox.class);
+            historyCombo = mock(Combobox.class);
             List<Component> children = new ArrayList<>();
             children.add(mock(Listhead.class));
             children.addAll(rows);
             doReturn(children).when(advancedPanel).getChildren();
+        }
+
+        void configureRelatedTabs(GridTab resolvedTab, GridTab unresolvedTab)
+        {
+            GridWindow gridWindow = mock(GridWindow.class);
+            when(gridWindow.getGridTab("related-tab")).thenReturn(resolvedTab);
+            when(gridWindow.getGridTab("unresolved-tab")).thenReturn(unresolvedTab);
+            m_windowPanel = mock(AbstractADWindowContent.class);
+            when(m_windowPanel.getGridWindow()).thenReturn(gridWindow);
         }
 
         @Override
@@ -181,6 +194,8 @@ public class FindWindowRelatedSearchTest
         {
             // Observe the persistence boundary without writing a named query.
             savedQueries++;
+            if (saveQuery)
+                savedQueryCode = code.toString();
         }
 
         @Override
@@ -247,6 +262,13 @@ public class FindWindowRelatedSearchTest
         void criterion(String column, String operator, Object value, Object valueTo,
                 String conjunction, String leftBracket, String rightBracket, boolean related)
         {
+            criterion(column, operator, value, valueTo, conjunction, leftBracket, rightBracket,
+                related ? "related-tab" : "current-tab");
+        }
+
+        void criterion(String column, String operator, Object value, Object valueTo,
+                String conjunction, String leftBracket, String rightBracket, String tab)
+        {
             GridField field = mock(GridField.class);
             when(field.getColumnName()).thenReturn(column);
             when(field.getSearchColumnSQL()).thenReturn(column);
@@ -255,7 +277,7 @@ public class FindWindowRelatedSearchTest
             ListItem row = mock(ListItem.class);
             String id = "row" + rows.size();
             when(row.getId()).thenReturn(id);
-            combo(row, "listTable" + id, related ? "related-tab" : "current-tab");
+            combo(row, "listTable" + id, tab);
             combo(row, "listColumn" + id, new ValueNamePair(column, column));
             combo(row, "listOperator" + id, operator);
             selection(row, "listAndOr" + id, conjunction);
@@ -462,6 +484,123 @@ public class FindWindowRelatedSearchTest
                     assertEquals(recovered, fixture.build());
                 }
             }
+        }
+    }
+
+    @Test
+    public void unresolvedLinkColumnAbortsSaveAndAcceptWithoutLosingCriteria()
+    {
+        for (String linkColumn : new String[] {null, ""})
+        {
+            try (MockedStatic<Msg> messages = mockStatic(Msg.class);
+                 SearchFixture fixture = new SearchFixture("C_Invoice", "C_InvoiceLine", linkColumn, false))
+            {
+                messages.when(() -> Msg.getMsg(Env.getCtx(), "NoParentLink")).thenReturn("Translated missing link message");
+                when(fixture.relatedTab.getName()).thenReturn("Invoice Lines");
+                fixture.criterion("GrandTotal", ">", BigDecimal.ZERO, null, "AND", "", "", false);
+                fixture.build();
+                MQuery previous = fixture.window.currentQuery();
+                int savedQueries = fixture.window.savedQueries;
+                fixture.criterion("Line", ">", BigDecimal.TEN, null, "AND", "", "", true);
+                fixture.window.cancel();
+                fixture.window.configure(fixture.sourceTable, fixture.relatedTab, fixture.rows, fixture.fields);
+
+                AdempiereException saveError = assertThrows(AdempiereException.class, () -> fixture.window.save(true));
+                assertEquals("Translated missing link message (Invoice Lines)", saveError.getMessage());
+                AdempiereException acceptError = assertThrows(AdempiereException.class, fixture.window::accept);
+                assertEquals("Translated missing link message (Invoice Lines)", acceptError.getMessage());
+                assertSame(previous, fixture.window.currentQuery());
+                assertEquals(savedQueries, fixture.window.savedQueries);
+                assertEquals(0, fixture.window.recordCounts);
+                assertTrue(fixture.window.isCancel());
+
+                when(fixture.relatedTab.getLinkColumnName()).thenReturn("C_Invoice_ID");
+                assertFilter("(GrandTotal > ? AND EXISTS(SELECT 1 FROM C_InvoiceLine find_related WHERE "
+                    + "find_related.C_Invoice_ID = C_Invoice.C_Invoice_ID AND find_related.Line > ?))",
+                    List.of(BigDecimal.ZERO, BigDecimal.TEN), fixture.build());
+            }
+        }
+    }
+
+    @Test
+    public void incompleteCriteriaWithUnresolvedLinksAreSkippedOnSaveAndAccept()
+    {
+        try (SearchFixture fixture = new SearchFixture("C_Invoice", "C_InvoiceLine", "", false))
+        {
+            fixture.criterion("GrandTotal", ">", BigDecimal.ZERO, null, "AND", "", "", false);
+            fixture.criterion("Line", ">", null, null, "AND", "", "", true);
+            fixture.criterion("QtyEntered", MQuery.BETWEEN, BigDecimal.ONE, null, "AND", "", "", true);
+            fixture.window.configure(fixture.sourceTable, fixture.relatedTab, fixture.rows, fixture.fields);
+
+            fixture.window.save(true);
+            assertFilter("(GrandTotal > ?)", List.of(BigDecimal.ZERO), fixture.window.currentQuery().getSQLFilter());
+            assertEquals(1, fixture.window.savedQueries);
+            assertEquals(0, fixture.window.recordCounts);
+
+            fixture.window.accept();
+            assertFilter("(GrandTotal > ?)", List.of(BigDecimal.ZERO), fixture.window.currentQuery().getSQLFilter());
+            assertEquals(1, fixture.window.recordCounts);
+        }
+    }
+
+    @Test
+    public void incompleteRelatedCriteriaAreOmittedFromGroupedSearchAndSavedCode()
+    {
+        try (SearchFixture fixture = new SearchFixture("C_Invoice", "C_InvoiceLine", "C_Invoice_ID", false))
+        {
+            GridTab unresolvedTab = mock(GridTab.class);
+            when(unresolvedTab.getTableName()).thenReturn("C_InvoiceLine");
+            when(unresolvedTab.getLinkColumnName()).thenReturn("");
+            fixture.criterion("QtyEntered", ">", BigDecimal.TEN, null, "AND", "(", "", true);
+            fixture.criterion("Line", ">", null, null, "AND", "", "", "unresolved-tab");
+            fixture.criterion("QtyInvoiced", MQuery.BETWEEN, BigDecimal.ONE, null, "AND", "", "", "unresolved-tab");
+            fixture.criterion("Description", "=", "credit", null, "OR", "", ")", true);
+            fixture.window.configure(fixture.sourceTable, fixture.relatedTab, fixture.rows, fixture.fields);
+            fixture.window.configureRelatedTabs(fixture.relatedTab, unresolvedTab);
+
+            String expectedSQL = "(EXISTS (SELECT 1 FROM C_InvoiceLine find_related WHERE "
+                + "find_related.C_Invoice_ID = C_Invoice.C_Invoice_ID AND (find_related.QtyEntered > ? "
+                + "OR find_related.Description = ?)))";
+            List<?> expectedParameters = List.of(BigDecimal.TEN, "credit");
+
+            fixture.window.accept();
+            assertFilter(expectedSQL, expectedParameters, fixture.window.currentQuery().getSQLFilter());
+            assertEquals(1, fixture.window.recordCounts);
+
+            fixture.window.save(true);
+            assertFilter(expectedSQL, expectedParameters, fixture.window.currentQuery().getSQLFilter());
+            assertEquals("QtyEntered<^>><^>10<^><^>AND<^>(<^><^>related-tab<~>"
+                + "Description<^>=<^>credit<^><^>OR<^><^>)<^>related-tab", fixture.window.savedQueryCode);
+            assertEquals(1, fixture.window.recordCounts);
+        }
+    }
+
+    @Test
+    public void unresolvedLinksAreRejectedForEveryOtherRestrictionPath()
+    {
+        assertUnresolvedRestriction("Line", MQuery.NULL, null, null, DisplayType.Integer);
+        assertUnresolvedRestriction("Line", MQuery.NOT_NULL, null, null, DisplayType.Integer);
+        assertUnresolvedRestriction("Line", MQuery.BETWEEN, 10, 20, DisplayType.Integer);
+        assertUnresolvedRestriction("M_Product_Category_ID", MQuery.EQUAL, 10, null, DisplayType.Integer);
+        assertUnresolvedRestriction("Selection", MQuery.EQUAL, "10,20", null, DisplayType.ChosenMultipleSelectionList);
+    }
+
+    private void assertUnresolvedRestriction(String column, String operator, Object value, Object valueTo, int displayType)
+    {
+        try (MockedStatic<Msg> messages = mockStatic(Msg.class);
+             SearchFixture fixture = new SearchFixture("C_Invoice", "C_InvoiceLine", null, false))
+        {
+            messages.when(() -> Msg.getMsg(Env.getCtx(), "NoParentLink")).thenReturn("Translated missing link message");
+            when(fixture.relatedTab.getName()).thenReturn("Invoice Lines");
+            fixture.criterion(column, operator, value, valueTo, "AND", "", "", true);
+            when(fixture.fields.get(column).getDisplayType()).thenReturn(displayType);
+            fixture.window.configure(fixture.sourceTable, fixture.relatedTab, fixture.rows, fixture.fields);
+
+            String expected = "Translated missing link message (Invoice Lines)";
+            assertEquals(expected, assertThrows(AdempiereException.class, () -> fixture.window.save(true)).getMessage());
+            assertEquals(expected, assertThrows(AdempiereException.class, fixture.window::accept).getMessage());
+            assertEquals(0, fixture.window.savedQueries);
+            assertEquals(0, fixture.window.recordCounts);
         }
     }
 
