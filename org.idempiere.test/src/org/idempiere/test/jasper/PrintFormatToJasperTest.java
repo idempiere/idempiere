@@ -1,0 +1,553 @@
+/***********************************************************************
+ * This file is part of iDempiere ERP Open Source                      *
+ * http://www.idempiere.org                                            *
+ *                                                                     *
+ * Copyright (C) Contributors                                          *
+ *                                                                     *
+ * This program is free software; you can redistribute it and/or       *
+ * modify it under the terms of the GNU General Public License         *
+ * as published by the Free Software Foundation; either version 2      *
+ * of the License, or (at your option) any later version.              *
+ *                                                                     *
+ * This program is distributed in the hope that it will be useful,     *
+ * but WITHOUT ANY WARRANTY; without even the implied warranty of      *
+ * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the        *
+ * GNU General Public License for more details.                        *
+ *                                                                     *
+ * You should have received a copy of the GNU General Public License   *
+ * along with this program; if not, write to the Free Software         *
+ * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston,          *
+ * MA 02110-1301, USA.                                                 *
+ **********************************************************************/
+package org.idempiere.test.jasper;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.io.File;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.Base64;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+import org.adempiere.report.jasper.PrintFormatJasperProcess;
+import org.adempiere.report.jasper.PrintFormatToJasperConverter;
+import org.adempiere.report.jasper.PrintFormatToJasperConverter.ConversionResult;
+import org.adempiere.util.ProcessUtil;
+import org.compiere.model.MAttachment;
+import org.compiere.model.MColumn;
+import org.compiere.model.MOrder;
+import org.compiere.model.MProcess;
+import org.compiere.model.MTable;
+import org.compiere.model.PO;
+import org.compiere.print.MPrintFormat;
+import org.compiere.print.MPrintFormatItem;
+import org.compiere.process.ProcessInfo;
+import org.compiere.process.ProcessInfoParameter;
+import org.compiere.util.Env;
+import org.compiere.util.Trx;
+import org.idempiere.test.AbstractTestCase;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
+
+/**
+ * Integration tests for {@link PrintFormatToJasperConverter} and {@link PrintFormatJasperProcess}.
+ */
+@Isolated
+public class PrintFormatToJasperTest extends AbstractTestCase {
+
+	private static final int PF_ORDER_HEADER_TEMPLATE = 118;
+	private static final int ORDER_ID_GARDENWORLD = 108;
+	private static final int PF_INVOICE_HEADER_GW = 120;
+	private static final int INVOICE_ID_GARDENWORLD = 103;
+
+	// Minimal valid 1x1 transparent PNG
+	private static final byte[] MINIMAL_PNG = Base64.getDecoder().decode(
+			"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=");
+
+	private MProcess setupJasperProcess(Properties ctx, String trxName, String jasperReport) {
+		MProcess process = new MProcess(ctx, 0, trxName);
+		process.set_ValueNoCheck("AD_Client_ID", 0);
+		process.setAD_Org_ID(0);
+		process.setJasperReport(jasperReport);
+		process.setName("Test PF Jasper " + System.nanoTime());
+		process.setValue("Test_PF_Jasper_" + System.nanoTime());
+		process.saveCrossTenantSafeEx();
+		commit();
+		return process;
+	}
+
+	private void deleteJasperProcess(Properties ctx, MProcess process) {
+		if (process == null)
+			return;
+		int oldRole = Env.getAD_Role_ID(ctx);
+		try {
+			PO.setCrossTenantSafe();
+			Env.setContext(ctx, Env.AD_ROLE_ID, 0);
+			process.deleteEx(true);
+		} finally {
+			Env.setContext(ctx, Env.AD_ROLE_ID, oldRole);
+			PO.clearCrossTenantSafe();
+		}
+		commit();
+	}
+
+	private String toFileUrl(File file) {
+		String path = file.getAbsolutePath().replace("\\", "/");
+		if (!path.startsWith("/")) {
+			path = "/" + path;
+		}
+		return "file://" + path;
+	}
+
+	private File writeToTempDir(ConversionResult result, String prefix) throws Exception {
+		File dir = Files.createTempDirectory(prefix).toFile();
+		Files.write(new File(dir, result.getMainFileName()).toPath(),
+				result.getMainJrxml().getBytes(StandardCharsets.UTF_8));
+		for (Map.Entry<String, String> entry : result.getSubreportJrxmls().entrySet()) {
+			Files.write(new File(dir, entry.getKey()).toPath(),
+					entry.getValue().getBytes(StandardCharsets.UTF_8));
+		}
+		for (Map.Entry<String, byte[]> entry : result.getResources().entrySet()) {
+			Files.write(new File(dir, entry.getKey()).toPath(), entry.getValue());
+		}
+		return dir;
+	}
+
+	@Test
+	public void testConvertFormPrintFormatWithSubreportAndRun() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MProcess process = null;
+		try {
+			MPrintFormat orderHeader = new MPrintFormat(ctx, PF_ORDER_HEADER_TEMPLATE, trxName);
+			assertTrue(orderHeader.get_ID() > 0, "Order_Header template print format not found");
+			assertTrue(orderHeader.isForm(), "Order_Header should be a Form print format");
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, orderHeader, trxName);
+
+			assertNotNull(result.getMainJrxml());
+			assertTrue(result.hasAdditionalFiles(), "Expected child subreport(s) to be generated");
+			assertFalse(result.getSubreportJrxmls().isEmpty(), "Expected Order_LineTax subreport");
+
+			String jrxml = result.getMainJrxml();
+			String subJrxml = result.getSubreportJrxmls().values().iterator().next();
+			assertTrue(jrxml.contains("name=\"COLUMN_LOOKUP\""), "Missing COLUMN_LOOKUP parameter");
+			assertTrue(jrxml.contains("$P{COLUMN_LOOKUP}"), "Missing $P{COLUMN_LOOKUP} usage");
+			assertTrue(jrxml.contains("str(") || subJrxml.contains("str("), "Missing str() resource bundle usage");
+			assertTrue(subJrxml.contains("str(\"Sum\")"), "Missing Sum label in subreport summary");
+			assertTrue(jrxml.contains("<subreport"), "Missing <subreport element");
+			assertTrue(jrxml.contains("REPORT_RESOURCE_BUNDLE"), "Missing REPORT_RESOURCE_BUNDLE subreport param");
+
+			File zipDir = Files.createTempDirectory("pf_zip_").toFile();
+			File zipFile = result.writeOutputFile(zipDir);
+			assertTrue(zipFile.getName().endsWith(".zip"), "Expected zip archive output");
+			assertTrue(zipFile.length() > 0);
+			Set<String> entryNames = new HashSet<String>();
+			try (ZipFile zf = new ZipFile(zipFile)) {
+				zf.stream().map(ZipEntry::getName).forEach(entryNames::add);
+			}
+			assertTrue(entryNames.contains(result.getMainFileName()));
+			for (String subName : result.getSubreportJrxmls().keySet()) {
+				assertTrue(entryNames.contains(subName));
+			}
+
+			// Compile and execute end-to-end via ReportStarter against GardenWorld order
+			File runDir = writeToTempDir(result, "pf_form_run_");
+			File mainFile = new File(runDir, result.getMainFileName());
+			process = setupJasperProcess(ctx, trxName, toFileUrl(mainFile));
+
+			ProcessInfo pi = new ProcessInfo(process.getName(), process.getAD_Process_ID());
+			pi.setClassName(ProcessUtil.JASPER_STARTER_CLASS);
+			pi.setAD_User_ID(getAD_User_ID());
+			pi.setAD_Client_ID(getAD_Client_ID());
+			pi.setPrintPreview(false);
+			pi.setIsBatch(true);
+			pi.setRecord_ID(ORDER_ID_GARDENWORLD);
+
+			ProcessUtil.startJavaProcess(ctx, pi, Trx.get(trxName, false), false);
+			assertFalse(pi.isError(), "ReportStarter failed: " + pi.getSummary());
+			assertNotNull(pi.getPDFReport(), "Expected PDF output from ReportStarter");
+			assertTrue(pi.getPDFReport().length() > 0, "Generated PDF is empty");
+
+			assertTrue(jrxml.contains("name=\"COPY_INFO\""), "Missing COPY_INFO parameter");
+			assertTrue(jrxml.contains("REPORT_COUNT"), "Expected page break condition on REPORT_COUNT");
+		} finally {
+			rollback();
+			deleteJasperProcess(ctx, process);
+		}
+	}
+
+	@Test
+	public void testInvoiceHeaderAddressAndDocumentNote() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MProcess process = null;
+		try {
+			MPrintFormat pf = MPrintFormat.get(ctx, PF_INVOICE_HEADER_GW, false);
+			assertNotNull(pf, "GardenWorld Invoice Header (120) must exist");
+			assertTrue(pf.isForm(), "Invoice Header should be a Form print format");
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			// DocumentTypeNote follows a full-width block field (PaymentTermNote) with IsNextLine=N;
+			// after auto-wrap its width must be recalculated to full column width (540), not stale MIN_COL_WIDTH (30).
+			assertTrue(jrxml.contains("width=\"540\" height=\"14\" isRemoveLineWhenBlank=\"true\""),
+					"Expected full-width collapsible DocumentTypeNote/PaymentTermNote field in JRXML:\n" + jrxml);
+			assertFalse(jrxml.contains("width=\"30\" height=\"14\""),
+					"DocumentTypeNote must not collapse to 30pt stale width after auto-wrap");
+
+			// Address stack (BPGreeting + Name / Name2 / BPContactGreeting + Title + ContactName / C_Location_ID)
+			// must be coalesced into one block at x=20, y=100 so null greeting/contact lines leave no indent or blank gap.
+			assertTrue(jrxml.contains("$F{BPGreeting}") && jrxml.contains("$F{Name}") && jrxml.contains("$F{Name2}")
+					&& jrxml.contains("$F{C_Location_ID}") && jrxml.contains("\\n"),
+					"Expected coalesced multi-line address block expression in JRXML");
+			assertTrue(jrxml.contains("x=\"20\" y=\"100\"") && jrxml.contains("isRemoveLineWhenBlank=\"true\""),
+					"Expected coalesced address block starting at x=20, y=100");
+			assertFalse(jrxml.contains("x=\"55\" y=\"100\""),
+					"Name must not be indented at static x=55 when BPGreeting is coalesced");
+
+			File runDir = writeToTempDir(result, "pf_inv_run_");
+			File mainFile = new File(runDir, result.getMainFileName());
+			process = setupJasperProcess(ctx, trxName, toFileUrl(mainFile));
+
+			ProcessInfo pi = new ProcessInfo(process.getName(), process.getAD_Process_ID());
+			pi.setClassName(ProcessUtil.JASPER_STARTER_CLASS);
+			pi.setAD_User_ID(getAD_User_ID());
+			pi.setAD_Client_ID(getAD_Client_ID());
+			pi.setPrintPreview(false);
+			pi.setIsBatch(true);
+			pi.setRecord_ID(INVOICE_ID_GARDENWORLD);
+
+			ProcessUtil.startJavaProcess(ctx, pi, Trx.get(trxName, false), false);
+			assertFalse(pi.isError(), "ReportStarter failed for Invoice Header: " + pi.getSummary());
+			assertNotNull(pi.getPDFReport(), "Expected PDF output from ReportStarter");
+			assertTrue(pi.getPDFReport().length() > 0, "Generated Invoice PDF is empty");
+		} finally {
+			rollback();
+			deleteJasperProcess(ctx, process);
+		}
+	}
+
+	@Test
+	public void testConvertTabularPrintFormatWithGroupsAggregatesAndRun() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MProcess process = null;
+		MPrintFormat pf = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test Tabular Order Report " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(false);
+			pf.setIsTableBased(true);
+			pf.setIsStandardHeaderFooter(true);
+			pf.saveEx();
+
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_C_BPartner_ID, 10, true, true, false, false, false, false, false, false, null);
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_C_DocType_ID, 20, false, false, false, false, false, false, false, false, null);
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_DocumentNo, 30, false, false, false, true, false, false, false, false, null);
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_DateOrdered, 40, false, false, false, false, false, false, false, false, null);
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_IsSOTrx, 50, false, false, false, false, false, false, false, false, null);
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_TotalLines, 60, false, false, true, false, true, false, false, false, "#,##0.000");
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_GrandTotal, 70, false, false, true, false, false, true, true, true, null);
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+
+			String jrxml = result.getMainJrxml();
+			assertFalse(result.hasAdditionalFiles(), "Tabular format without subreports should be single jrxml");
+			assertTrue(jrxml.contains("<group name=\"Group_C_BPartner_ID\""), "Missing group definition in:\n" + jrxml);
+			assertTrue(jrxml.contains("isStartNewPage=\"true\""), "Missing page break on group");
+			assertTrue(jrxml.contains("calculation=\"Sum\""), "Missing Sum variable");
+			assertTrue(jrxml.contains("calculation=\"Average\""), "Missing Average variable");
+			assertTrue(jrxml.contains("calculation=\"Count\""), "Missing Count variable");
+			assertTrue(jrxml.contains("calculation=\"Lowest\""), "Missing Min/Lowest variable");
+			assertTrue(jrxml.contains("calculation=\"Highest\""), "Missing Max/Highest variable");
+			assertTrue(jrxml.contains("str(\"C_BPartner_ID\")"), "Missing str() label expression");
+			assertTrue(jrxml.contains("$P{COLUMN_LOOKUP}.apply(\"C_Order.C_DocType_ID\""), "Missing COLUMN_LOOKUP on lookup");
+			assertTrue(jrxml.contains("$P{COLUMN_LOOKUP}.apply(\"C_Order.IsSOTrx\""), "Missing COLUMN_LOOKUP on YesNo");
+			assertTrue(jrxml.contains("pattern=\"#,##0.000\""), "Missing custom FormatPattern on TotalLines");
+			assertTrue(jrxml.contains("pattern=\"#,##0.00\""), "Missing default numeric pattern on GrandTotal");
+			assertTrue(jrxml.contains("pattern=\"yyyy-MM-dd\""), "Missing default date pattern on DateOrdered");
+			assertFalse(jrxml.contains("$P{COLUMN_LOOKUP}.apply(\"C_Order.GrandTotal\""), "GrandTotal should use raw $F with pattern");
+			assertFalse(jrxml.contains("$P{COLUMN_LOOKUP}.apply(\"C_Order.DateOrdered\""), "DateOrdered should use raw $F with pattern");
+
+			// Write single jrxml and run via ReportStarter
+			File runDir = writeToTempDir(result, "pf_tabular_run_");
+			File mainFile = new File(runDir, result.getMainFileName());
+			process = setupJasperProcess(ctx, trxName, toFileUrl(mainFile));
+
+			ProcessInfo pi = new ProcessInfo(process.getName(), process.getAD_Process_ID());
+			pi.setClassName(ProcessUtil.JASPER_STARTER_CLASS);
+			pi.setAD_User_ID(getAD_User_ID());
+			pi.setAD_Client_ID(getAD_Client_ID());
+			pi.setPrintPreview(false);
+			pi.setIsBatch(true);
+
+			ProcessUtil.startJavaProcess(ctx, pi, Trx.get(trxName, false), false);
+			assertFalse(pi.isError(), "ReportStarter failed: " + pi.getSummary());
+			assertNotNull(pi.getPDFReport(), "Expected PDF output from ReportStarter");
+			assertTrue(pi.getPDFReport().length() > 0, "Generated PDF is empty");
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+			deleteJasperProcess(ctx, process);
+		}
+	}
+
+	@Test
+	public void testSpecializedItemsBarcodesShapesImagesDisplayLogicAndScripts() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		MProcess process = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test Specialized Form " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(true);
+			pf.setIsTableBased(false);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			// 1. Code128 Barcode
+			MPrintFormatItem bc128 = newItem(pf, "DocNo Barcode", 10);
+			bc128.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			bc128.setAD_Column_ID(orderTable.getColumn(MOrder.COLUMNNAME_DocumentNo).getAD_Column_ID());
+			bc128.setBarcodeType(MPrintFormatItem.BARCODETYPE_Code128DynamicallySwitching);
+			bc128.setIsPrintBarcodeText(true);
+			bc128.setMaxWidth(150);
+			bc128.setMaxHeight(40);
+			bc128.saveEx();
+
+			// 2. QRCode Barcode
+			MPrintFormatItem qr = newItem(pf, "DocNo QR", 20);
+			qr.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			qr.setAD_Column_ID(orderTable.getColumn(MOrder.COLUMNNAME_DocumentNo).getAD_Column_ID());
+			qr.setBarcodeType(MPrintFormatItem.BARCODETYPE_QRCode);
+			qr.setMaxWidth(60);
+			qr.setMaxHeight(60);
+			qr.saveEx();
+
+			// 3. Shapes (Line, NormalRect, RoundRect, Oval)
+			MPrintFormatItem line = newItem(pf, "HLine", 30);
+			line.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Line);
+			line.setMaxWidth(200);
+			line.setMaxHeight(1);
+			line.saveEx();
+
+			MPrintFormatItem rrect = newItem(pf, "RoundBox", 40);
+			rrect.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Rectangle);
+			rrect.setShapeType(MPrintFormatItem.SHAPETYPE_RoundRectangle);
+			rrect.setArcDiameter(10);
+			rrect.setIsFilledRectangle(true);
+			rrect.setMaxWidth(100);
+			rrect.setMaxHeight(20);
+			rrect.saveEx();
+
+			MPrintFormatItem oval = newItem(pf, "Oval", 50);
+			oval.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Rectangle);
+			oval.setShapeType(MPrintFormatItem.SHAPETYPE_Oval);
+			oval.setMaxWidth(40);
+			oval.setMaxHeight(20);
+			oval.saveEx();
+
+			// 4. Attached image
+			MPrintFormatItem attImg = newItem(pf, "LogoAtt", 60);
+			attImg.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Image);
+			attImg.setImageIsAttached(true);
+			attImg.setMaxWidth(40);
+			attImg.setMaxHeight(40);
+			attImg.saveEx();
+			try (MAttachment att = new MAttachment(ctx, MPrintFormatItem.Table_ID, attImg.get_ID(), attImg.get_UUID(), trxName)) {
+				att.addEntry("logo.png", MINIMAL_PNG);
+				att.saveEx();
+			}
+			// 5. Text with custom PrintName and DisplayLogic
+			MPrintFormatItem txt = newItem(pf, "CustomText", 70);
+			txt.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			txt.setIsCentrallyMaintained(false);
+			txt.setPrintName("Sales Only Label");
+			txt.setDisplayLogic("@IsSOTrx@='Y'");
+			txt.setMaxWidth(120);
+			txt.saveEx();
+
+			// 6. @SQL= script item
+			MPrintFormatItem sqlScript = newItem(pf, "SqlCalc", 80);
+			sqlScript.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Script);
+			sqlScript.setScript("@SQL=1+1");
+			sqlScript.setMaxWidth(80);
+			sqlScript.saveEx();
+
+			// 7. Non-SQL BeanShell script (should be skipped without error)
+			MPrintFormatItem bshScript = newItem(pf, "BshCalc", 85);
+			bshScript.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Script);
+			bshScript.setScript("result = \"ignore\";");
+			bshScript.setMaxWidth(80);
+			bshScript.saveEx();
+
+			// 8. Circular subreport reference (must not infinite-loop)
+			MPrintFormatItem selfSub = newItem(pf, "SelfSub", 90);
+			selfSub.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_PrintFormat);
+			selfSub.setAD_Column_ID(orderTable.getColumn(MOrder.COLUMNNAME_C_Order_ID).getAD_Column_ID());
+			selfSub.setAD_PrintFormatChild_ID(pf.getAD_PrintFormat_ID());
+			selfSub.saveEx();
+
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			assertTrue(jrxml.contains("jr:barbecue"), "Missing Barbecue component");
+			assertTrue(jrxml.contains("jr:QRCode"), "Missing QRCode component");
+			assertTrue(jrxml.contains("<line>"), "Missing line element");
+			assertTrue(jrxml.contains("radius=\"5\""), "Missing rounded rectangle radius");
+			assertTrue(jrxml.contains("<ellipse>"), "Missing ellipse element");
+			assertTrue(jrxml.contains("<image "), "Missing image element");
+			assertTrue(result.hasAdditionalFiles(), "Expected attached PNG in resources");
+			assertEquals(1, result.getResources().size(), "Expected 1 bundled image resource");
+			assertTrue(jrxml.contains("<printWhenExpression>"), "Missing DisplayLogic printWhenExpression");
+			assertTrue(jrxml.contains("(1+1) AS script_"), "Missing @SQL= script column");
+			assertTrue(jrxml.contains("Sales Only Label"), "Missing custom PrintName literal");
+
+			// Compile & fill end-to-end via ReportStarter returning JasperPrint
+			// (avoids JRPdfExporter's Batik SVG sniffer dependency missing in Tycho surefire)
+			File runDir = writeToTempDir(result, "pf_spec_run_");
+			File mainFile = new File(runDir, result.getMainFileName());
+			process = setupJasperProcess(ctx, trxName, toFileUrl(mainFile));
+
+			ProcessInfo pi = new ProcessInfo(process.getName(), process.getAD_Process_ID());
+			pi.setClassName(ProcessUtil.JASPER_STARTER_CLASS);
+			pi.setAD_User_ID(getAD_User_ID());
+			pi.setAD_Client_ID(getAD_Client_ID());
+			pi.setPrintPreview(false);
+			pi.setExport(true);
+			pi.setExportFileExtension("JasperPrint");
+			pi.setRecord_ID(ORDER_ID_GARDENWORLD);
+
+			ProcessUtil.startJavaProcess(ctx, pi, Trx.get(trxName, false), false);
+			assertFalse(pi.isError(), "ReportStarter failed to compile/fill specialized form: " + pi.getSummary());
+			assertNotNull(pi.getInternalReportObject(), "Expected filled JasperPrint object");
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+			deleteJasperProcess(ctx, process);
+		}
+	}
+
+	@Test
+	public void testProcessExecutionByRecordIdAndParameter() {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		Trx trx = Trx.get(trxName, false);
+
+		// 1. Toolbar flow: via Record_ID
+		ProcessInfo piToolbar = new ProcessInfo("Create Jasper", 0);
+		piToolbar.setClassName(PrintFormatJasperProcess.class.getName());
+		piToolbar.setRecord_ID(PF_ORDER_HEADER_TEMPLATE);
+		ProcessUtil.startJavaProcess(ctx, piToolbar, trx, false);
+		assertFalse(piToolbar.isError(), piToolbar.getSummary());
+		assertNotNull(piToolbar.getExportFile());
+		assertTrue(piToolbar.getExportFile().length() > 0);
+		assertTrue(piToolbar.getExportFile().getName().endsWith(".zip"));
+
+		// 2. Menu flow: via AD_PrintFormat_ID parameter
+		ProcessInfo piMenu = new ProcessInfo("Create Jasper", 0);
+		piMenu.setClassName(PrintFormatJasperProcess.class.getName());
+		piMenu.setParameter(new ProcessInfoParameter[] {
+				new ProcessInfoParameter(MPrintFormat.COLUMNNAME_AD_PrintFormat_ID,
+						Integer.valueOf(PF_ORDER_HEADER_TEMPLATE), null, null, null)
+		});
+		ProcessUtil.startJavaProcess(ctx, piMenu, trx, false);
+		assertFalse(piMenu.isError(), piMenu.getSummary());
+		assertNotNull(piMenu.getExportFile());
+		assertTrue(piMenu.getExportFile().length() > 0);
+	}
+
+	private void deletePrintFormat(MPrintFormat pf) {
+		if (pf == null || pf.get_ID() <= 0)
+			return;
+		try {
+			MPrintFormat reload = new MPrintFormat(Env.getCtx(), pf.get_ID(), null);
+			if (reload.get_ID() > 0) {
+				reload.deleteEx(true);
+			}
+		} catch (Exception e) {
+			// ignore if already rolled back
+		}
+	}
+
+	private int getDefaultPrintColorId(Properties ctx, String trxName) {
+		MPrintFormat template = new MPrintFormat(ctx, PF_ORDER_HEADER_TEMPLATE, trxName);
+		return template.getAD_PrintColor_ID();
+	}
+
+	private int getDefaultPrintFontId(Properties ctx, String trxName) {
+		MPrintFormat template = new MPrintFormat(ctx, PF_ORDER_HEADER_TEMPLATE, trxName);
+		return template.getAD_PrintFont_ID();
+	}
+
+	private MPrintFormatItem newItem(MPrintFormat pf, String name, int seqNo) {
+		MPrintFormatItem item = new MPrintFormatItem(pf.getCtx(), 0, pf.get_TrxName());
+		item.setAD_PrintFormat_ID(pf.getAD_PrintFormat_ID());
+		item.setName(name);
+		item.setSeqNo(seqNo);
+		item.setIsPrinted(true);
+		item.setIsNextLine(true);
+		item.setIsRelativePosition(true);
+		item.setPrintAreaType(MPrintFormatItem.PRINTAREATYPE_Content);
+		return item;
+	}
+
+	private MPrintFormatItem addColumnItem(MPrintFormat pf, MTable table, String columnName, int seqNo,
+			boolean groupBy, boolean pageBreak, boolean summarized, boolean counted, boolean averaged,
+			boolean minCalc, boolean maxCalc, boolean runningTotal, String formatPattern) {
+		MColumn col = table.getColumn(columnName);
+		assertNotNull(col, "Column not found: " + columnName);
+		MPrintFormatItem item = new MPrintFormatItem(pf.getCtx(), 0, pf.get_TrxName());
+		item.setAD_PrintFormat_ID(pf.getAD_PrintFormat_ID());
+		item.setAD_Column_ID(col.getAD_Column_ID());
+		item.setName(col.getName());
+		item.setPrintName(col.getName());
+		item.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+		item.setPrintAreaType(MPrintFormatItem.PRINTAREATYPE_Content);
+		item.setIsCentrallyMaintained(true);
+		item.setIsPrinted(true);
+		item.setSeqNo(seqNo);
+		item.setIsOrderBy(groupBy);
+		item.setIsGroupBy(groupBy);
+		item.setIsPageBreak(pageBreak);
+		item.setIsSummarized(summarized);
+		item.setIsCounted(counted);
+		item.setIsAveraged(averaged);
+		item.setIsMinCalc(minCalc);
+		item.setIsMaxCalc(maxCalc);
+		item.setIsRunningTotal(runningTotal);
+		if (formatPattern != null) {
+			item.setFormatPattern(formatPattern);
+		}
+		item.saveEx();
+		return item;
+	}
+}
