@@ -26,6 +26,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.logging.Level;
 
+import org.adempiere.base.Core;
+import org.adempiere.base.LocatorLookupRequest;
 import org.adempiere.exceptions.AdempiereException;
 import org.compiere.model.MClient;
 import org.compiere.model.MInOut;
@@ -357,6 +359,7 @@ public class InOutGenerate extends SvrProcess
 					MStorageOnHand[] storages = getStorages(line.getM_Warehouse_ID(),
 							 line.getM_Product_ID(), line.getM_AttributeSetInstance_ID(),
 							 minGuaranteeDate, MClient.MMPOLICY_FiFo.equals(MMPolicy));
+					storages = lookupStorages(storages, line, toDeliver);
 					
 					for (int j = 0; j < storages.length; j++)
 					{
@@ -448,6 +451,7 @@ public class InOutGenerate extends SvrProcess
 							storages = getStorages(line.getM_Warehouse_ID(), 
 								line.getM_Product_ID(), line.getM_AttributeSetInstance_ID(),
 								minGuaranteeDate, MClient.MMPOLICY_FiFo.equals(MMPolicy));
+							storages = lookupStorages(storages, line, toDeliver);
 						}
 						//	
 						createLine (order, line, toDeliver, storages, false);
@@ -644,6 +648,21 @@ public class InOutGenerate extends SvrProcess
 		}
 		return m_lastStorages;
 	}	//	getStorages
+
+	/**
+	 * Ask the registered locator lookups which storages to issue from.<br/>
+	 * Not part of the storage cache, as the result can be different for each order line.
+	 * @param storages cached storages
+	 * @param line order line
+	 * @param qty quantity to deliver
+	 * @return storages for the order line
+	 */
+	private MStorageOnHand[] lookupStorages(MStorageOnHand[] storages, MOrderLine line, BigDecimal qty)
+	{
+		return Core.getLocatorLookup().getStorages(storages, new LocatorLookupRequest(
+				LocatorLookupRequest.PURPOSE_SHIPMENT, line, line.getM_Warehouse_ID(),
+				line.getM_Product_ID(), line.getM_AttributeSetInstance_ID(), qty, get_TrxName()));
+	}
 
 	/**
 	 * Reset in memory map, array and parameters 
