@@ -70,8 +70,8 @@ public final class DocCostHelper
 			return false;
 		Timestamp date = TimeUtil.getDay(dateAcct);
 		String effectiveVersionFilter = "AND TRUNC(b.ValidFrom) <= ? "
-				+ "AND NOT EXISTS (SELECT 1 FROM M_PriceList_Version b2 "
-				+ "WHERE b2.M_PriceList_ID=b.M_PriceList_ID AND b2.IsActive='Y' "
+				+ "AND NOT EXISTS (SELECT 1 FROM M_PriceList_Version b2 JOIN M_ProductPrice c2 ON b2.M_PriceList_Version_ID = c2.M_PriceList_Version_ID "
+				+ "WHERE b2.M_PriceList_ID=b.M_PriceList_ID AND b2.IsActive='Y' AND c2.M_Product_ID = ? "
 				+ "AND TRUNC(b2.ValidFrom) <= ? "
 				+ "AND (TRUNC(b2.ValidFrom) > TRUNC(b.ValidFrom) "
 				+ "OR (TRUNC(b2.ValidFrom) = TRUNC(b.ValidFrom) AND b2.M_PriceList_Version_ID > b.M_PriceList_Version_ID))) ";
@@ -82,7 +82,7 @@ public final class DocCostHelper
 				+ "AND c.PriceStd=0 AND c.PriceList=0 AND a.IsActive='Y' AND b.IsActive='Y' AND c.IsActive='Y' "
 				+ effectiveVersionFilter
 				+ ") THEN 1 ELSE 0 END FROM DUAL";
-		if (DB.getSQLValueEx(trxName, zeroSql, AD_Client_ID, M_Product_ID, date, date) == 1)
+		if (DB.getSQLValueEx(trxName, zeroSql, AD_Client_ID, M_Product_ID, date, M_Product_ID, date) == 1)
 		{
 			String positiveSql = "SELECT CASE WHEN EXISTS (SELECT 1 FROM M_PriceList a "
 					+ "JOIN M_PriceList_Version b ON a.M_PriceList_ID=b.M_PriceList_ID "
@@ -91,7 +91,7 @@ public final class DocCostHelper
 					+ "AND (c.PriceStd > 0 OR c.PriceList > 0) AND a.IsActive='Y' AND b.IsActive='Y' AND c.IsActive='Y' "
 					+ effectiveVersionFilter
 					+ ") THEN 1 ELSE 0 END FROM DUAL";
-			return DB.getSQLValueEx(trxName, positiveSql, AD_Client_ID, M_Product_ID, date, date) == 0;
+			return DB.getSQLValueEx(trxName, positiveSql, AD_Client_ID, M_Product_ID, date, M_Product_ID, date) == 0;
 		}
 		return false;
 	}
