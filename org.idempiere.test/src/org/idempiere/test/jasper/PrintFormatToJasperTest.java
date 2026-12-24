@@ -828,6 +828,66 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		}
 	}
 
+	@Test
+	public void testUnquotedAndBangOperatorDisplayLogic() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test Unquoted Bang DisplayLogic " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(true);
+			pf.setIsTableBased(false);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			MPrintFormatItem unquotedEq = newItem(pf, "UnquotedEq", 10);
+			unquotedEq.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			unquotedEq.setIsCentrallyMaintained(false);
+			unquotedEq.setPrintName("Sales Only");
+			unquotedEq.setDisplayLogic("@IsSOTrx@=Y");
+			unquotedEq.setMaxWidth(100);
+			unquotedEq.saveEx();
+
+			MPrintFormatItem bangNotEq = newItem(pf, "BangNotEq", 20);
+			bangNotEq.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			bangNotEq.setIsCentrallyMaintained(false);
+			bangNotEq.setPrintName("Not Processed");
+			bangNotEq.setDisplayLogic("@Processed@!Y");
+			bangNotEq.setMaxWidth(100);
+			bangNotEq.saveEx();
+
+			MPrintFormatItem numBang = newItem(pf, "NumBang", 30);
+			numBang.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			numBang.setIsCentrallyMaintained(false);
+			numBang.setPrintName("NonZero Total");
+			numBang.setDisplayLogic("@GrandTotal@!0");
+			numBang.setMaxWidth(100);
+			numBang.saveEx();
+
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			assertTrue(jrxml.contains("Boolean.valueOf(\"Y\".equals(($F{IsSOTrx} != null ? String.valueOf($F{IsSOTrx}) : \"\")))"),
+					"Unquoted @IsSOTrx@=Y must produce printWhenExpression:\n" + jrxml);
+			assertTrue(jrxml.contains("Boolean.valueOf(!\"Y\".equals(($F{Processed} != null ? String.valueOf($F{Processed}) : \"\")))"),
+					"Bare ! operator @Processed@!Y must produce negated printWhenExpression:\n" + jrxml);
+			assertTrue(jrxml.contains("!= 0"),
+					"Numeric @GrandTotal@!0 must map ! to !=:\n" + jrxml);
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
 	private void deletePrintFormat(MPrintFormat pf) {
 		if (pf == null || pf.get_ID() <= 0)
 			return;

@@ -46,8 +46,9 @@ class PrintFormatExpressionBuilder {
 	private static final CLogger log = CLogger.getCLogger(PrintFormatExpressionBuilder.class);
 	private static final Pattern TOKEN_PATTERN = Pattern.compile("@(\\*?[A-Za-z0-9_]+)@");
 	private static final Pattern PAGE_COUNT_TOKEN_PATTERN = Pattern.compile("@\\*PageCount@", Pattern.CASE_INSENSITIVE);
+	private static final Pattern NUMERIC_LITERAL = Pattern.compile("^-?\\d+(?:\\.\\d+)?$");
 	private static final Pattern SIMPLE_LOGIC_TERM = Pattern.compile(
-			"^\\s*@(\\*?[A-Za-z0-9_]+)@\\s*(=|!=|<>|>=|<=|>|<)\\s*('[^']*'|\"[^\"]*\"|-?\\d+(?:\\.\\d+)?|@\\*?[A-Za-z0-9_]+@)\\s*$");
+			"^\\s*@(\\*?[A-Za-z0-9_]+)@\\s*(!=|<>|>=|<=|=|!|\\^|>|<)\\s*('[^']*'|\"[^\"]*\"|@\\*?[A-Za-z0-9_]+@|[^'\"@\\s,&|()=!^<>~]+)\\s*$");
 
 	/**
 	 * Result of building a label expression that may require report-time evaluation
@@ -613,9 +614,11 @@ class PrintFormatExpressionBuilder {
 				|| (rightToken.startsWith("\"") && rightToken.endsWith("\""))) {
 			String literal = rightToken.substring(1, rightToken.length() - 1);
 			rightExpr = "\"" + escapeJavaString(literal) + "\"";
-		} else {
+		} else if (NUMERIC_LITERAL.matcher(rightToken).matches()) {
 			rightExpr = rightToken;
 			numericComparison = true;
+		} else {
+			rightExpr = "\"" + escapeJavaString(rightToken) + "\"";
 		}
 
 		if (numericComparison && !"*Page".equalsIgnoreCase(leftToken) && !"*PageCount".equalsIgnoreCase(leftToken)) {
@@ -639,7 +642,7 @@ class PrintFormatExpressionBuilder {
 		if ("=".equals(op)) {
 			return rightStr + ".equals(" + leftStr + ")";
 		}
-		if ("!=".equals(op) || "<>".equals(op)) {
+		if ("!=".equals(op) || "<>".equals(op) || "!".equals(op) || "^".equals(op)) {
 			return "!" + rightStr + ".equals(" + leftStr + ")";
 		}
 		return null;
@@ -659,7 +662,7 @@ class PrintFormatExpressionBuilder {
 	private String mapNumericOperator(String op) {
 		if ("=".equals(op))
 			return "==";
-		if ("<>".equals(op))
+		if ("<>".equals(op) || "!".equals(op) || "^".equals(op))
 			return "!=";
 		return op;
 	}
