@@ -20,6 +20,8 @@ import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.util.logging.Level;
 
+import org.adempiere.base.Core;
+import org.adempiere.base.LocatorLookupRequest;
 import org.compiere.model.MInOut;
 import org.compiere.model.MInOutLine;
 import org.compiere.model.MProcessPara;
@@ -242,6 +244,9 @@ public class ProjectIssue extends SvrProcess
 			M_Locator_ID = MStorageOnHand.getM_Locator_ID(expense.getM_Warehouse_ID(), 
 					expenseLines[i].getM_Product_ID(), 0, 	//	no ASI
 					expenseLines[i].getQty(), null);
+			M_Locator_ID = Core.getLocatorLookup().getLocator(M_Locator_ID, new LocatorLookupRequest(
+					LocatorLookupRequest.PURPOSE_PROJECT_ISSUE, expenseLines[i], expense.getM_Warehouse_ID(),
+					expenseLines[i].getM_Product_ID(), 0, expenseLines[i].getQty(), get_TrxName()));
 			if (M_Locator_ID == 0)	//	Service/Expense - get default (and fallback)
 				M_Locator_ID = expense.getM_Locator_ID();
 

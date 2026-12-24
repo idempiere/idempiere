@@ -26,6 +26,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.logging.Level;
 
+import org.adempiere.base.Core;
+import org.adempiere.base.LocatorLookupRequest;
 import org.adempiere.exceptions.AdempiereException;
 import org.compiere.model.MClient;
 import org.compiere.model.MInOut;
@@ -357,16 +359,16 @@ public class InOutGenerate extends SvrProcess
 					MStorageOnHand[] storages = getStorages(line.getM_Warehouse_ID(),
 							 line.getM_Product_ID(), line.getM_AttributeSetInstance_ID(),
 							 minGuaranteeDate, MClient.MMPOLICY_FiFo.equals(MMPolicy));
+					storages = lookupStorages(storages, line, toDeliver);
 					
 					for (int j = 0; j < storages.length; j++)
 					{
 						MStorageOnHand storage = storages[j];
 						onHand = onHand.add(storage.getQtyOnHand());
-						if (completeOrder && j == 0) {
-							// CompleteOrder is created at the end, so we need to subtract here to keep track of what is "consumed"
-							storage.setQtyOnHand(storage.getQtyOnHand().subtract(toDeliver));
-						}
 					}
+					// CompleteOrder is created at the end, so we need to subtract here to keep track of what is "consumed"
+					if (completeOrder)
+						consumeStorages(storages, toDeliver);
 					boolean autoProduce = product.isBOM() && product.isVerified() && product.isAutoProduce();
 					boolean fullLine = onHand.compareTo(toDeliver) >= 0
 						|| toDeliver.signum() < 0 || autoProduce;
@@ -448,6 +450,7 @@ public class InOutGenerate extends SvrProcess
 							storages = getStorages(line.getM_Warehouse_ID(), 
 								line.getM_Product_ID(), line.getM_AttributeSetInstance_ID(),
 								minGuaranteeDate, MClient.MMPOLICY_FiFo.equals(MMPolicy));
+							storages = lookupStorages(storages, line, toDeliver);
 						}
 						//	
 						createLine (order, line, toDeliver, storages, false);
@@ -644,6 +647,40 @@ public class InOutGenerate extends SvrProcess
 		}
 		return m_lastStorages;
 	}	//	getStorages
+
+	/**
+	 * Ask the registered locator lookups which storages to issue from.<br/>
+	 * Not part of the storage cache, as the result can be different for each order line.
+	 * @param storages cached storages
+	 * @param line order line
+	 * @param qty quantity to deliver
+	 * @return storages for the order line
+	 */
+	private MStorageOnHand[] lookupStorages(MStorageOnHand[] storages, MOrderLine line, BigDecimal qty)
+	{
+		return Core.getLocatorLookup().getStorages(storages, new LocatorLookupRequest(
+				LocatorLookupRequest.PURPOSE_SHIPMENT, line, line.getM_Warehouse_ID(),
+				line.getM_Product_ID(), line.getM_AttributeSetInstance_ID(), qty, get_TrxName()));
+	}
+
+	/**
+	 * Subtract the quantity from the storages in memory, split over the storages as createLine does.<br/>
+	 * What the storages do not cover is subtracted from the first one.
+	 * @param storages storages of the order line
+	 * @param qty quantity to deliver
+	 */
+	private void consumeStorages(MStorageOnHand[] storages, BigDecimal qty)
+	{
+		BigDecimal remaining = qty;
+		for (int i = 0; i < storages.length && remaining.signum() > 0; i++)
+		{
+			BigDecimal consumed = storages[i].getQtyOnHand().max(Env.ZERO).min(remaining);
+			storages[i].setQtyOnHand(storages[i].getQtyOnHand().subtract(consumed));
+			remaining = remaining.subtract(consumed);
+		}
+		if (remaining.signum() != 0 && storages.length > 0)
+			storages[0].setQtyOnHand(storages[0].getQtyOnHand().subtract(remaining));
+	}
 
 	/**
 	 * Reset in memory map, array and parameters 

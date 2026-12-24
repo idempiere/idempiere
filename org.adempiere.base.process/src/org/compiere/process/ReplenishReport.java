@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.logging.Level;
 
 import org.adempiere.base.Core;
+import org.adempiere.base.LocatorLookupRequest;
 import org.compiere.model.MBPartner;
 import org.compiere.model.MClient;
 import org.compiere.model.MDocType;
@@ -556,6 +557,9 @@ public class ReplenishReport extends SvrProcess
 			MStorageOnHand[] storages = MStorageOnHand.getWarehouse(getCtx(),
 				whSource.getM_Warehouse_ID(), replenish.getM_Product_ID(), 0, null, 
 				MClient.MMPOLICY_FiFo.equals(MMPolicy), false, 0, get_TrxName());
+			storages = Core.getLocatorLookup().getStorages(storages, new LocatorLookupRequest(
+					LocatorLookupRequest.PURPOSE_REPLENISHMENT, replenish, whSource.getM_Warehouse_ID(),
+					replenish.getM_Product_ID(), 0, replenish.getQtyToOrder(), get_TrxName()));
 			//
 			BigDecimal target = replenish.getQtyToOrder();
 			for (int j = 0; j < storages.length; j++)
