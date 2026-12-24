@@ -3868,9 +3868,24 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 	}
 
 	/**
-	 * @return qualified key select clause (e.g. {@code alias.C_BPartner_ID})
+	 * @return qualified key select clause (e.g. {@code alias.C_BPartner_ID}) matching the keys returned by {@link #getReportSelectedKeys()}
 	 */
 	public String getKeySelectClause() {
+		if (keyColumnOfView != null) {
+			String selectClause = keyColumnOfView.getSelectClause();
+			if (!Util.isEmpty(selectClause, true))
+				return selectClause.trim();
+			if (!Util.isEmpty(keyColumnOfView.getColumnName(), true)) {
+				if (tableInfos != null && tableInfos.length > 0) {
+					String keyTableAlias = !Util.isEmpty(tableInfos[0].getSynonym(), true)
+						? tableInfos[0].getSynonym()
+						: tableInfos[0].getTableName();
+					return keyTableAlias + "." + keyColumnOfView.getColumnName();
+				}
+				return keyColumnOfView.getColumnName();
+			}
+			return null;
+		}
 		if (tableInfos == null || tableInfos.length == 0 || Util.isEmpty(p_keyColumn, true))
 			return null;
 		String keyTableAlias = !Util.isEmpty(tableInfos[0].getSynonym(), true)
