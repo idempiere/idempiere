@@ -572,19 +572,20 @@ class PrintFormatExpressionBuilder {
 		}
 		tokens.add(current.toString());
 
-		StringBuilder expr = new StringBuilder();
+		String accumulated = null;
 		for (int i = 0; i < tokens.size(); i++) {
 			String javaTerm = translateLogicTerm(tokens.get(i), queryResult);
 			if (javaTerm == null) {
 				log.warning("Skipping unsupported DisplayLogic expression: " + displayLogic);
 				return null;
 			}
-			if (i > 0) {
-				expr.append(operators.get(i - 1));
+			if (i == 0) {
+				accumulated = javaTerm;
+			} else {
+				accumulated = "(" + accumulated + operators.get(i - 1) + javaTerm + ")";
 			}
-			expr.append(javaTerm);
 		}
-		return "Boolean.valueOf(" + expr.toString() + ")";
+		return "Boolean.valueOf(" + accumulated + ")";
 	}
 
 	private static final class LogicOperand {

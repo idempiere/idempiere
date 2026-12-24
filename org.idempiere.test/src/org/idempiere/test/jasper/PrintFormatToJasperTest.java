@@ -1091,6 +1091,50 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		}
 	}
 
+	@Test
+	public void testMixedAndOrDisplayLogicLeftToRightOrder() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test Mixed DisplayLogic " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(true);
+			pf.setIsTableBased(false);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			MPrintFormatItem item = newItem(pf, "MixedLogic", 10);
+			item.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			item.setIsCentrallyMaintained(false);
+			item.setPrintName("Mixed");
+			item.setDisplayLogic("@IsSOTrx@=Y|@Processed@=Y&@GrandTotal@>0");
+			item.setMaxWidth(100);
+			item.saveEx();
+
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			String termA = "\"Y\".equals(($F{IsSOTrx} != null ? String.valueOf($F{IsSOTrx}) : \"\"))";
+			String termB = "\"Y\".equals(($F{Processed} != null ? String.valueOf($F{Processed}) : \"\"))";
+			String termC = "(($F{GrandTotal} != null ? $F{GrandTotal}.doubleValue() : 0d) > 0)";
+			String expected = "Boolean.valueOf(((" + termA + " || " + termB + ") && " + termC + "))";
+			assertTrue(jrxml.contains(expected),
+					"Mixed | and & DisplayLogic must group left-to-right as ((A || B) && C):\n" + jrxml);
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
 	private void deletePrintFormat(MPrintFormat pf) {
 		if (pf == null || pf.get_ID() <= 0)
 			return;
