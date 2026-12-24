@@ -1118,6 +1118,7 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 		if (configErr != null)
 			throw new AdempiereException(configErr);
 
+		boolean isNew = AD_PrintFormat_ID <= 0;
 		boolean includeRelated = infoRelatedIds != null && infoRelatedIds.length > 0;
 		MPrintFormat pf = new MPrintFormat(ctx, AD_PrintFormat_ID, trxName);
 		pf.setIsUseInfoWindow(true);
@@ -1179,7 +1180,8 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 		pf.saveEx();
 		try
 		{
-			MPrintFormatItem[] baseItems = createItemsFromInfoWindow(ctx, pf, iw, allColumns);
+			MPrintFormatItem[] createdBaseItems = createItemsFromInfoWindow(ctx, pf, iw, allColumns);
+			MPrintFormatItem[] baseItems = isNew ? createdBaseItems : pf.getAllItems();
 			if (includeRelated)
 		{
 			// Arrange header fields into a clean 2-column grid (250 + 15 + 250 = 515pt fits Letter & A4 portrait)
@@ -1257,7 +1259,8 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 		}
 		catch (RuntimeException ex)
 		{
-			pf.deleteEx(true, trxName);
+			if (isNew)
+				pf.deleteEx(true, trxName);
 			throw ex;
 		}
 		return pf;

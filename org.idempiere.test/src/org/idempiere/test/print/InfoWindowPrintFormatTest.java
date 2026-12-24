@@ -139,6 +139,15 @@ public class InfoWindowPrintFormatTest extends AbstractTestCase {
 		assertNotNull(sampleItem);
 		sampleItem.deleteEx(true, getTrxName());
 		assertEquals(1, util.addMissingColumns(pf), "Deleted info column should be re-added");
+
+		// Calling createFromInfoWindow with an existing AD_PrintFormat_ID and no missing columns
+		// must retain all existing items in the returned format's cache (not replace with empty array).
+		int expectedCount = pf.getAllItems().length;
+		MPrintFormat refreshed = MPrintFormat.createFromInfoWindow(
+			Env.getCtx(), iw.getAD_InfoWindow_ID(), pf.getAD_PrintFormat_ID(), "Test BP Info PF", false, getTrxName());
+		assertNotNull(refreshed);
+		assertEquals(expectedCount, refreshed.getItemCount(),
+			"Existing items must stay in cache when createFromInfoWindow runs on an existing PrintFormat");
 	}
 
 	@Test
