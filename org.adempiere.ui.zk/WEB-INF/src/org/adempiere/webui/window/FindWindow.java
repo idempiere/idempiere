@@ -2623,7 +2623,9 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 							exists.append("SELECT 1 FROM ").append(m_gridTab.getTableName()).append(" ").append(relatedAlias)
 							.append(" WHERE ").append(relatedAlias).append(".").append(m_gridTab.getLinkColumnName())
 							.append(" = ").append(m_tableName).append(".");
-							if (refTable.isUUIDKeyTable())
+							if (m_gridTab.getVO().Parent_Column_ID > 0)
+								exists.append(MColumn.getColumnName(Env.getCtx(), m_gridTab.getVO().Parent_Column_ID));
+							else if (refTable.isUUIDKeyTable())
 								exists.append(PO.getUUIDColumnName(m_tableName));
 							else
 								exists.append(m_tableName).append("_ID ");
