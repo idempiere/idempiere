@@ -43,6 +43,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 
@@ -64,6 +65,7 @@ import org.compiere.print.MPrintFormatItem;
 import org.compiere.print.PrintData;
 import org.compiere.print.PrintDataColumn;
 import org.compiere.print.PrintDataElement;
+import org.compiere.print.layout.LayoutEngine;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.Language;
@@ -523,5 +525,82 @@ public class PrintDataExcelExporterTest extends AbstractTestCase
 				formatName + ": DateTime column should use Excel-compatible date-time format");
 		assertEquals(expectedDateTimeFormat, dataRow.getCell(3).getCellStyle().getDataFormatString(),
 				formatName + ": TimestampWithTimeZone column should use Excel-compatible date-time format");
+	}
+
+	@Test
+	public void testHiddenRelatedChildNotExported() throws Exception
+	{
+		Language lang = Env.getLanguage(Env.getCtx());
+		PrintData pd = new PrintData(Env.getCtx(), "Parent");
+		pd.setColumnInfo(new PrintDataColumn[] {
+			new PrintDataColumn(1001, 1001, "ShowChild", DisplayType.String, 10, "ShowChild", false)
+		});
+		ArrayList<Serializable> row0 = new ArrayList<>();
+		row0.add(new PrintDataElement(1001, "ShowChild", "N", DisplayType.String, null));
+		pd.addRow(false, 0, row0);
+
+		ArrayList<Serializable> row1 = new ArrayList<>();
+		row1.add(new PrintDataElement(1001, "ShowChild", "Y", DisplayType.String, null));
+		pd.addRow(false, 0, row1);
+
+		MPrintFormatItem showItem = createMockItem(1001, "ShowChild");
+
+		MPrintFormatItem childItem = spy(new MPrintFormatItem(Env.getCtx(), 0, null));
+		doReturn(1002).when(childItem).getAD_PrintFormatItem_ID();
+		doReturn(true).when(childItem).isPrinted();
+		doReturn(false).when(childItem).isTypeField();
+		doReturn(true).when(childItem).isTypePrintFormat();
+		doReturn(false).when(childItem).isImageField();
+		doReturn(false).when(childItem).isPrintInstanceAttributes();
+		doReturn(false).when(childItem).isTypeScript();
+		doReturn("Child").when(childItem).getPrintName(lang);
+		doReturn("@ShowChild@='Y'").when(childItem).getDisplayLogic();
+		doReturn(false).when(childItem).isSuppressNull();
+		doReturn(118).when(childItem).getAD_PrintFormatChild_ID();
+		doReturn(123).when(childItem).getAD_InfoRelated_ID();
+
+		MPrintFormat pf = spy(new MPrintFormat(Env.getCtx(), DictionaryIDs.AD_PrintFormat.TEST_REPORT.id, getTrxName()));
+		doReturn(lang).when(pf).getLanguage();
+		doReturn(false).when(pf).isForm();
+		doReturn(false).when(pf).isStandardHeaderFooter();
+		doReturn(2).when(pf).getItemCount();
+		doReturn(showItem).when(pf).getItem(0);
+		doReturn(childItem).when(pf).getItem(1);
+
+		File xlsxFile = Files.createTempFile("PrintDataExcelExporterTest_hidden_child_", ".xlsx").toFile();
+		File xlsFile = Files.createTempFile("PrintDataExcelExporterTest_hidden_child_", ".xls").toFile();
+		try (MockedStatic<LayoutEngine> leMock = mockStatic(LayoutEngine.class))
+		{
+			List<Integer> xlsxLoadedRows = new ArrayList<>();
+			leMock.when(() -> LayoutEngine.loadChildPrintData(
+					Mockito.any(), Mockito.eq(pf), Mockito.eq(childItem), Mockito.eq(pd), Mockito.anyInt(), Mockito.isNull()))
+				.thenAnswer(inv -> {
+					xlsxLoadedRows.add(pd.getRowIndex());
+					return null;
+				});
+
+			PrintDataXLSXExporter xlsxExporter = new PrintDataXLSXExporter(pd, pf);
+			xlsxExporter.export(xlsxFile, lang, false);
+			assertEquals(List.of(1), xlsxLoadedRows,
+					"XLSX exporter must only load related child for rows where DisplayLogic evaluates to true");
+
+			List<Integer> xlsLoadedRows = new ArrayList<>();
+			leMock.when(() -> LayoutEngine.loadChildPrintData(
+					Mockito.any(), Mockito.eq(pf), Mockito.eq(childItem), Mockito.eq(pd), Mockito.anyInt(), Mockito.isNull()))
+				.thenAnswer(inv -> {
+					xlsLoadedRows.add(pd.getRowIndex());
+					return null;
+				});
+
+			PrintDataExcelExporter xlsExporter = new PrintDataExcelExporter(pd, pf);
+			xlsExporter.export(xlsFile, lang, false);
+			assertEquals(List.of(1), xlsLoadedRows,
+					"XLS exporter must only load related child for rows where DisplayLogic evaluates to true");
+		}
+		finally
+		{
+			Files.deleteIfExists(xlsxFile.toPath());
+			Files.deleteIfExists(xlsFile.toPath());
+		}
 	}
 }

@@ -208,7 +208,7 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 		Object colObj = columns.get(col);
 		if (colObj instanceof MPrintFormatItem)
 			item = (MPrintFormatItem) colObj;
-		if(item != null && item.getAD_PrintFormatChild_ID()!=0)
+		if(item != null && item.getAD_PrintFormatChild_ID()!=0 && isVisible(row, col))
 		{
 			MPrintFormat childFormat = null;
 			PrintData childData = null;
