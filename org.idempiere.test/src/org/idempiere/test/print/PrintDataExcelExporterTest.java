@@ -603,4 +603,95 @@ public class PrintDataExcelExporterTest extends AbstractTestCase
 			Files.deleteIfExists(xlsFile.toPath());
 		}
 	}
+
+	@Test
+	public void testFormAbsolutePositionYZeroCreatesMissingRows() throws Exception
+	{
+		Language lang = Env.getLanguage(Env.getCtx());
+		PrintData pd = new PrintData(Env.getCtx(), "AbsForm");
+		pd.setColumnInfo(new PrintDataColumn[] {
+			new PrintDataColumn(1001, 1001, "FieldA", DisplayType.String, 20, "FieldA", false)
+		});
+		ArrayList<Serializable> row0 = new ArrayList<>();
+		row0.add(new PrintDataElement(1001, "FieldA", "ValueA", DisplayType.String, null));
+		pd.addRow(false, 0, row0);
+
+		for (String areaType : new String[] {
+			MPrintFormatItem.PRINTAREATYPE_Header,
+			MPrintFormatItem.PRINTAREATYPE_Content
+		})
+		{
+			MPrintFormatItem item = createMockItem(1001, "FieldA");
+			doReturn(false).when(item).isRelativePosition();
+			doReturn(0).when(item).getYPosition();
+			doReturn(0).when(item).getXPosition();
+			doReturn(areaType).when(item).getPrintAreaType();
+
+			MPrintFormat pf = spy(new MPrintFormat(Env.getCtx(), DictionaryIDs.AD_PrintFormat.TEST_REPORT.id, getTrxName()));
+			doReturn(lang).when(pf).getLanguage();
+			doReturn(true).when(pf).isForm();
+			doReturn(false).when(pf).isStandardHeaderFooter();
+			doReturn(1).when(pf).getItemCount();
+			doReturn(item).when(pf).getItem(0);
+
+			File xlsxFile = Files.createTempFile("PrintDataExcelExporterTest_absform_" + areaType + "_", ".xlsx").toFile();
+			try
+			{
+				PrintDataXLSXExporter xlsxExporter = new PrintDataXLSXExporter(pd, pf);
+				xlsxExporter.export(xlsxFile, lang, false);
+				try (FileInputStream fis = new FileInputStream(xlsxFile);
+						Workbook wb = new XSSFWorkbook(fis))
+				{
+					Row r0 = wb.getSheetAt(0).getRow(0);
+					assertTrue(r0 != null, "Expected row 0 to be created for areaType=" + areaType);
+					assertEquals("FieldA", r0.getCell(0).getStringCellValue());
+					assertEquals("ValueA", r0.getCell(1).getStringCellValue());
+				}
+			}
+			finally
+			{
+				Files.deleteIfExists(xlsxFile.toPath());
+			}
+		}
+
+		// Also cover Footer YPosition > 0 followed by Footer YPosition == 0
+		MPrintFormatItem footerOffsetItem = createMockItem(1001, "FooterOffset");
+		doReturn(false).when(footerOffsetItem).isRelativePosition();
+		doReturn(30).when(footerOffsetItem).getYPosition();
+		doReturn(0).when(footerOffsetItem).getXPosition();
+		doReturn(MPrintFormatItem.PRINTAREATYPE_Footer).when(footerOffsetItem).getPrintAreaType();
+
+		MPrintFormatItem footerZeroItem = createMockItem(1001, "FooterZero");
+		doReturn(false).when(footerZeroItem).isRelativePosition();
+		doReturn(0).when(footerZeroItem).getYPosition();
+		doReturn(0).when(footerZeroItem).getXPosition();
+		doReturn(MPrintFormatItem.PRINTAREATYPE_Footer).when(footerZeroItem).getPrintAreaType();
+
+		MPrintFormat footerPf = spy(new MPrintFormat(Env.getCtx(), DictionaryIDs.AD_PrintFormat.TEST_REPORT.id, getTrxName()));
+		doReturn(lang).when(footerPf).getLanguage();
+		doReturn(true).when(footerPf).isForm();
+		doReturn(false).when(footerPf).isStandardHeaderFooter();
+		doReturn(2).when(footerPf).getItemCount();
+		doReturn(footerOffsetItem).when(footerPf).getItem(0);
+		doReturn(footerZeroItem).when(footerPf).getItem(1);
+
+		File footerXlsx = Files.createTempFile("PrintDataExcelExporterTest_absform_footer_", ".xlsx").toFile();
+		try
+		{
+			PrintDataXLSXExporter xlsxExporter = new PrintDataXLSXExporter(pd, footerPf);
+			xlsxExporter.export(footerXlsx, lang, false);
+			try (FileInputStream fis = new FileInputStream(footerXlsx);
+					Workbook wb = new XSSFWorkbook(fis))
+			{
+				Row r0 = wb.getSheetAt(0).getRow(0);
+				assertTrue(r0 != null, "Expected footer YPosition=0 row to be created");
+				assertEquals("FooterZero", r0.getCell(0).getStringCellValue());
+				assertEquals("ValueA", r0.getCell(1).getStringCellValue());
+			}
+		}
+		finally
+		{
+			Files.deleteIfExists(footerXlsx.toPath());
+		}
+	}
 }

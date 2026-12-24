@@ -587,6 +587,8 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 				if (item.getYPosition() == 0) {
 					if (item.getPrintAreaType().equals(MPrintFormatItem.PRINTAREATYPE_Header)) {
 						row = sheet.getRow(m_firstHeaderRow);
+						if (row == null)
+							row = sheet.createRow(m_firstHeaderRow);
 						if (row.getRowNum() > m_lastHeaderRow) {
 							m_lastHeaderRow = row.getRowNum();
 						}
@@ -597,10 +599,14 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 								row = sheet.createRow(m_lastHeaderRow+1);
 						} else {
 							row = sheet.getRow(m_firstHeaderRow);
+							if (row == null)
+								row = sheet.createRow(m_firstHeaderRow);
 						}
 					} else if (item.getPrintAreaType().equals(MPrintFormatItem.PRINTAREATYPE_Footer)) {
 						if (m_firstFooterRow >= 0) {
 							row = sheet.getRow(m_firstFooterRow);
+							if (row == null)
+								row = sheet.createRow(m_firstFooterRow);
 						} else {
 							row = sheet.getRow(sheet.getLastRowNum()+1);
 							if (row == null)
