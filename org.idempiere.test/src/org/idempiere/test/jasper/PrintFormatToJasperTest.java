@@ -551,6 +551,94 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		}
 	}
 
+	@Test
+	public void testFormCoalescingRequiresMatchingDisplayLogic() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test Form Coalesce DisplayLogic " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(true);
+			pf.setIsTableBased(false);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			// Conditional anchor followed by unconditional follower: must NOT coalesce
+			MPrintFormatItem condAnchor = newItem(pf, "DocNoCond", 10);
+			condAnchor.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			condAnchor.setAD_Column_ID(orderTable.getColumn(MOrder.COLUMNNAME_DocumentNo).getAD_Column_ID());
+			condAnchor.setIsCentrallyMaintained(false);
+			condAnchor.setPrintName(null);
+			condAnchor.setDisplayLogic("@IsSOTrx@='Y'");
+			condAnchor.setIsNextLine(true);
+			condAnchor.setXPosition(20);
+			condAnchor.setYPosition(20);
+			condAnchor.saveEx();
+
+			MPrintFormatItem uncondFollower = newItem(pf, "PORefUncond", 20);
+			uncondFollower.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			uncondFollower.setAD_Column_ID(orderTable.getColumn(MOrder.COLUMNNAME_POReference).getAD_Column_ID());
+			uncondFollower.setIsCentrallyMaintained(false);
+			uncondFollower.setPrintName(null);
+			uncondFollower.setIsNextLine(false);
+			uncondFollower.saveEx();
+
+			// Two fields with identical DisplayLogic: SHOULD coalesce
+			MPrintFormatItem sameAnchor = newItem(pf, "DescCond1", 30);
+			sameAnchor.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			sameAnchor.setAD_Column_ID(orderTable.getColumn(MOrder.COLUMNNAME_Description).getAD_Column_ID());
+			sameAnchor.setIsCentrallyMaintained(false);
+			sameAnchor.setPrintName(null);
+			sameAnchor.setDisplayLogic("@IsSOTrx@='Y'");
+			sameAnchor.setIsNextLine(true);
+			sameAnchor.saveEx();
+
+			MPrintFormatItem sameFollower = newItem(pf, "DocStatusCond2", 40);
+			sameFollower.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			sameFollower.setAD_Column_ID(orderTable.getColumn(MOrder.COLUMNNAME_DocStatus).getAD_Column_ID());
+			sameFollower.setIsCentrallyMaintained(false);
+			sameFollower.setPrintName(null);
+			sameFollower.setDisplayLogic("@IsSOTrx@='Y'");
+			sameFollower.setIsNextLine(false);
+			sameFollower.saveEx();
+
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			// POReference must be in its own textField without DocumentNo and without printWhenExpression
+			int poIdx = jrxml.indexOf("$F{POReference}");
+			assertTrue(poIdx > 0, "Missing POReference field in JRXML");
+			int poTfStart = jrxml.lastIndexOf("<textField", poIdx);
+			int poTfEnd = jrxml.indexOf("</textField>", poIdx);
+			String poBlock = jrxml.substring(poTfStart, poTfEnd);
+			assertFalse(poBlock.contains("$F{DocumentNo}"),
+					"Unconditional follower must not coalesce into conditional anchor:\n" + poBlock);
+			assertFalse(poBlock.contains("<printWhenExpression>"),
+					"Unconditional follower must not inherit anchor DisplayLogic:\n" + poBlock);
+
+			// Description + DocStatus share identical DisplayLogic and should coalesce into one textField
+			int descIdx = jrxml.indexOf("$F{Description}");
+			assertTrue(descIdx > 0, "Missing Description field in JRXML");
+			int descTfStart = jrxml.lastIndexOf("<textField", descIdx);
+			int descTfEnd = jrxml.indexOf("</textField>", descIdx);
+			String descBlock = jrxml.substring(descTfStart, descTfEnd);
+			assertTrue(descBlock.contains("$F{DocStatus}") && descBlock.contains("<printWhenExpression>"),
+					"Fields with identical DisplayLogic should coalesce and retain printWhenExpression:\n" + descBlock);
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
 	private void deletePrintFormat(MPrintFormat pf) {
 		if (pf == null || pf.get_ID() <= 0)
 			return;

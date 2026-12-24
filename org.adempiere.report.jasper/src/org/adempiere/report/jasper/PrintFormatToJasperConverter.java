@@ -1585,9 +1585,9 @@ public class PrintFormatToJasperConverter {
 		if ((aAlign == null ? "" : aAlign).equals(nAlign == null ? "" : nAlign) == false) {
 			return false;
 		}
-		String aLogic = anchor.getDisplayLogic();
-		String nLogic = next.getDisplayLogic();
-		if (!Util.isEmpty(nLogic, true) && !(aLogic != null && aLogic.equals(nLogic))) {
+		String aLogic = anchor.getDisplayLogic() != null ? anchor.getDisplayLogic().trim() : "";
+		String nLogic = next.getDisplayLogic() != null ? next.getDisplayLogic().trim() : "";
+		if (!aLogic.equals(nLogic)) {
 			return false;
 		}
 		return true;
