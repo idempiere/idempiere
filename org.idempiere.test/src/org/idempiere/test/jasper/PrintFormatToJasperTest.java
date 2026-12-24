@@ -776,13 +776,15 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			ConversionResult result = converter.convert(ctx, pf, trxName);
 			String jrxml = result.getMainJrxml();
 
-			assertTrue(jrxml.contains("SUM(t.GrandTotal) AS GrandTotal"),
-					"Group FunctionColumn @ placeholder must expand to t.GrandTotal:\n" + jrxml);
-			assertTrue(jrxml.contains("UPPER(t.DocumentNo) AS DocumentNo"),
-					"Non-group FunctionColumn override must expand @ to t.DocumentNo:\n" + jrxml);
+			assertTrue(jrxml.contains("FROM C_Order\n"),
+					"FROM clause must retain C_Order without hiding it behind an alias:\n" + jrxml);
+			assertTrue(jrxml.contains("SUM(C_Order.GrandTotal) AS GrandTotal"),
+					"Group FunctionColumn @ placeholder must expand to C_Order.GrandTotal:\n" + jrxml);
+			assertTrue(jrxml.contains("UPPER(C_Order.DocumentNo) AS DocumentNo"),
+					"Non-group FunctionColumn override must expand @ to C_Order.DocumentNo:\n" + jrxml);
 			assertFalse(jrxml.contains("SUM(@)") || jrxml.contains("UPPER(@)"),
 					"Unexpanded @ placeholder must not appear in SQL:\n" + jrxml);
-			assertTrue(jrxml.contains("GROUP BY UPPER(t.DocumentNo)"),
+			assertTrue(jrxml.contains("GROUP BY UPPER(C_Order.DocumentNo)"),
 					"Non-group FunctionColumn expression must appear in GROUP BY:\n" + jrxml);
 		} finally {
 			rollback();
@@ -969,16 +971,16 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			ConversionResult result = converter.convert(ctx, orderHeader, trxName);
 
 			String mainJrxml = result.getMainJrxml();
-			assertTrue(mainJrxml.contains("FROM C_Order_Header_vt t"),
+			assertTrue(mainJrxml.contains("FROM C_Order_Header_vt\n"),
 					"Parent query must switch to C_Order_Header_vt:\n" + mainJrxml);
-			assertTrue(mainJrxml.contains("t.AD_Language = $P{CURRENT_LANG}"),
+			assertTrue(mainJrxml.contains("C_Order_Header_vt.AD_Language = $P{CURRENT_LANG}"),
 					"Parent query must filter by AD_Language = $P{CURRENT_LANG}:\n" + mainJrxml);
 
 			assertFalse(result.getSubreportJrxmls().isEmpty(), "Expected Order_LineTax child subreport");
 			String subJrxml = result.getSubreportJrxmls().values().iterator().next();
-			assertTrue(subJrxml.contains("FROM C_Order_LineTax_vt t"),
+			assertTrue(subJrxml.contains("FROM C_Order_LineTax_vt\n"),
 					"Child subreport query must switch to C_Order_LineTax_vt:\n" + subJrxml);
-			assertTrue(subJrxml.contains("t.AD_Language = $P{CURRENT_LANG}"),
+			assertTrue(subJrxml.contains("C_Order_LineTax_vt.AD_Language = $P{CURRENT_LANG}"),
 					"Child subreport query must filter by AD_Language = $P{CURRENT_LANG}:\n" + subJrxml);
 		} finally {
 			rollback();

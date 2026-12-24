@@ -53,7 +53,6 @@ import org.compiere.util.Util;
 class PrintFormatQueryBuilder {
 
 	private static final CLogger log = CLogger.getCLogger(PrintFormatQueryBuilder.class);
-	private static final String TABLE_ALIAS = "t";
 	private static final Pattern LOGIC_TOKEN_PATTERN = Pattern.compile("@([A-Za-z0-9_]+)@");
 	private static final String SQL_SCRIPT_PREFIX = "@SQL=";
 
@@ -227,6 +226,10 @@ class PrintFormatQueryBuilder {
 					if (item.isPrinted() || item.isGroupBy() || item.getSortNo() != 0) {
 						String sqlExpr = script.trim().substring(SQL_SCRIPT_PREFIX.length()).trim();
 						if (!Util.isEmpty(sqlExpr, true)) {
+							sqlExpr = replaceContextParams(sqlExpr);
+							if (translateTablePattern != null) {
+								sqlExpr = translateTablePattern.matcher(sqlExpr).replaceAll(queryTableName);
+							}
 							String fieldName = sanitizeIdentifier("script_" + item.getAD_PrintFormatItem_ID());
 							FieldInfo fi = new FieldInfo(fieldName, String.class, null, DisplayType.String,
 									"(" + sqlExpr + ") AS " + fieldName, false, true);
@@ -331,24 +334,27 @@ class PrintFormatQueryBuilder {
 			}
 			sql.append(fields.get(i).getSelectExpression());
 		}
-		sql.append("\nFROM ").append(queryTableName).append(" ").append(TABLE_ALIAS);
+		sql.append("\nFROM ").append(queryTableName);
 
 		// WHERE clause
 		List<String> whereParts = new ArrayList<String>();
 		if (isSubreport && !Util.isEmpty(filterColName, true)) {
-			whereParts.add(TABLE_ALIAS + "." + filterColName + " = $P{" + filterColName + "}");
+			whereParts.add(queryTableName + "." + filterColName + " = $P{" + filterColName + "}");
 		} else if (format.isForm() && !Util.isEmpty(filterColName, true)) {
-			whereParts.add(TABLE_ALIAS + "." + filterColName + " = $P{RECORD_ID}");
+			whereParts.add(queryTableName + "." + filterColName + " = $P{RECORD_ID}");
 		} else if (!format.isForm() && table.getColumn("AD_Client_ID") != null) {
-			whereParts.add(TABLE_ALIAS + ".AD_Client_ID = $P{AD_CLIENT_ID}");
+			whereParts.add(queryTableName + ".AD_Client_ID = $P{AD_CLIENT_ID}");
 		}
 
 		if (useTranslationView) {
-			whereParts.add(TABLE_ALIAS + ".AD_Language = $P{CURRENT_LANG}");
+			whereParts.add(queryTableName + ".AD_Language = $P{CURRENT_LANG}");
 		}
 
 		if (reportView != null && !Util.isEmpty(reportView.getWhereClause(), true)) {
 			String wc = replaceContextParams(reportView.getWhereClause().trim());
+			if (translateTablePattern != null) {
+				wc = translateTablePattern.matcher(wc).replaceAll(queryTableName);
+			}
 			whereParts.add("(" + wc + ")");
 		}
 
@@ -413,7 +419,7 @@ class PrintFormatQueryBuilder {
 			}
 			baseExpr = "(" + cleaned + ")";
 		} else {
-			baseExpr = TABLE_ALIAS + "." + colName;
+			baseExpr = queryTableName + "." + colName;
 		}
 
 		String selectExpr;
