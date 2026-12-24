@@ -50,6 +50,7 @@ class PrintFormatExpressionBuilder {
 	private static final CLogger log = CLogger.getCLogger(PrintFormatExpressionBuilder.class);
 	private static final Pattern TOKEN_PATTERN = Pattern.compile("@(\\*?[A-Za-z0-9_]+)@");
 	private static final Pattern PAGE_COUNT_TOKEN_PATTERN = Pattern.compile("@\\*PageCount@", Pattern.CASE_INSENSITIVE);
+	private static final Pattern MULTI_PAGE_INFO_TOKEN_PATTERN = Pattern.compile("@\\*MultiPageInfo@", Pattern.CASE_INSENSITIVE);
 	private static final Pattern NUMERIC_LITERAL = Pattern.compile("^-?\\d+(?:\\.\\d+)?$");
 
 	/**
@@ -126,6 +127,10 @@ class PrintFormatExpressionBuilder {
 	LabelExpression buildLabelExpressionParts(MPrintFormatItem item, MColumn column, Language lang,
 			QueryResult queryResult, String reportTitle) {
 		String printName = normalizeLabelTemplate(item, lang);
+		if (MULTI_PAGE_INFO_TOKEN_PATTERN.matcher(printName).find()) {
+			printName = MULTI_PAGE_INFO_TOKEN_PATTERN.matcher(printName)
+					.replaceAll("@*MsgPage@ @*Page@ @*MsgOf@ @*PageCount@");
+		}
 		Matcher pcMatcher = PAGE_COUNT_TOKEN_PATTERN.matcher(printName);
 		List<int[]> pcRanges = new ArrayList<int[]>();
 		while (pcMatcher.find()) {
@@ -302,12 +307,20 @@ class PrintFormatExpressionBuilder {
 				parts.add("\"" + escapeJavaString(reportTitle != null ? reportTitle : "") + "\"");
 			} else if ("*CurrentDateTime".equalsIgnoreCase(token)) {
 				parts.add("String.valueOf(new java.util.Date())");
+			} else if ("*MsgPage".equalsIgnoreCase(token)) {
+				parts.add(buildStrExpression("Page", "Page"));
+			} else if ("*MsgOf".equalsIgnoreCase(token)) {
+				parts.add(buildStrExpression("of", "of"));
 			} else if ("*Header".equalsIgnoreCase(token)) {
-				parts.add("($P{AD_CLIENT_NAME} != null ? $P{AD_CLIENT_NAME} : \"\")");
+				parts.add("($P{HEADER_INFO} != null && $P{HEADER_INFO}.length() > 0 ? $P{HEADER_INFO} : "
+						+ "(($P{AD_USER_NAME} != null ? $P{AD_USER_NAME} : \"\") + \"@\" "
+						+ "+ ($P{AD_CLIENT_NAME} != null ? $P{AD_CLIENT_NAME} : \"\") + \".\" "
+						+ "+ ($P{AD_ORG_NAME} != null ? $P{AD_ORG_NAME} : \"\")))");
 			} else if ("*CopyInfo".equalsIgnoreCase(token)) {
 				parts.add("($P{COPY_INFO} != null ? $P{COPY_INFO} : \"\")");
 			} else if ("*MultiPageInfo".equalsIgnoreCase(token)) {
-				parts.add("($P{MULTI_PAGE_INFO} != null ? $P{MULTI_PAGE_INFO} : \"\")");
+				parts.add("($P{MULTI_PAGE_INFO} != null && $P{MULTI_PAGE_INFO}.length() > 0 ? $P{MULTI_PAGE_INFO} : "
+						+ buildStrExpression("Page", "Page") + " + \" \" + String.valueOf($V{PAGE_NUMBER}))");
 			} else {
 				FieldInfo fi = queryResult != null ? queryResult.getFieldByColumnName(token) : null;
 				if (fi != null) {

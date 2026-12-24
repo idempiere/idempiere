@@ -22,8 +22,15 @@
 package org.adempiere.report.jasper;
 
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.attribute.FileTime;
+import java.util.Comparator;
 import java.util.logging.Level;
+import java.util.stream.Stream;
 
 import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.report.jasper.PrintFormatToJasperConverter.ConversionResult;
@@ -31,14 +38,29 @@ import org.compiere.model.MProcessPara;
 import org.compiere.print.MPrintFormat;
 import org.compiere.process.ProcessInfoParameter;
 import org.compiere.process.SvrProcess;
+import org.compiere.util.CLogger;
 import org.compiere.util.Msg;
 
 /**
  * Process to generate JasperReports JRXML design file(s) from an {@link MPrintFormat}.
  * Can be invoked from the Print Format window toolbar (using {@code Record_ID})
  * or as a standalone menu process (using {@code AD_PrintFormat_ID} parameter).
+ * <p>
+ * Generated files are written under a {@code pf_jasper_*} directory in {@code java.io.tmpdir}
+ * so async downloads and {@link org.compiere.process.ProcessInfo#getExportFile()} consumers
+ * can read them after {@link #doIt()} returns. Stale {@code pf_jasper_*} directories older
+ * than {@link #TEMP_RETENTION_MILLIS} are pruned automatically on each execution, and newly
+ * created files/directories are also marked {@link File#deleteOnExit()}.
  */
 public class PrintFormatJasperProcess extends SvrProcess {
+
+	/** Prefix for temporary export directories created under {@code java.io.tmpdir}. */
+	public static final String TEMP_DIR_PREFIX = "pf_jasper_";
+
+	/** Retention period (1 hour) before stale {@code pf_jasper_*} temp directories are pruned. */
+	public static final long TEMP_RETENTION_MILLIS = 60L * 60L * 1000L;
+
+	private static final CLogger s_log = CLogger.getCLogger(PrintFormatJasperProcess.class);
 
 	private int p_AD_PrintFormat_ID = 0;
 
@@ -75,11 +97,24 @@ public class PrintFormatJasperProcess extends SvrProcess {
 			log.info("Generating JasperReports design for Print Format: " + printFormat.getName());
 		}
 
+		String tmpRoot = System.getProperty("java.io.tmpdir");
+		if (tmpRoot != null && !tmpRoot.isEmpty()) {
+			cleanupStaleTempDirs(Paths.get(tmpRoot), TEMP_RETENTION_MILLIS);
+		}
+
 		PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
 		ConversionResult result = converter.convert(getCtx(), printFormat, get_TrxName());
 
-		File tempDir = Files.createTempDirectory("pf_jasper_" + printFormat.get_ID() + "_").toFile();
-		File outputFile = result.writeOutputFile(tempDir);
+		File tempDir = Files.createTempDirectory(TEMP_DIR_PREFIX + printFormat.get_ID() + "_").toFile();
+		File outputFile;
+		try {
+			outputFile = result.writeOutputFile(tempDir);
+		} catch (Exception e) {
+			deleteRecursively(tempDir.toPath());
+			throw e;
+		}
+		tempDir.deleteOnExit();
+		outputFile.deleteOnExit();
 
 		getProcessInfo().setExportFile(outputFile);
 		if (processUI != null) {
@@ -91,6 +126,51 @@ public class PrintFormatJasperProcess extends SvrProcess {
 			return "Jasper report design created: " + outputFile.getName();
 		}
 		return msg;
+	}
+
+	/**
+	 * Best-effort cleanup of stale {@code pf_jasper_*} directories under {@code rootDir}
+	 * whose last-modified timestamp is older than {@code retentionMillis}.
+	 */
+	public static void cleanupStaleTempDirs(Path rootDir, long retentionMillis) {
+		if (rootDir == null || !Files.isDirectory(rootDir)) {
+			return;
+		}
+		long cutoffMillis = System.currentTimeMillis() - Math.max(0L, retentionMillis);
+		try (DirectoryStream<Path> stream = Files.newDirectoryStream(rootDir, TEMP_DIR_PREFIX + "*")) {
+			for (Path entry : stream) {
+				if (!Files.isDirectory(entry)) {
+					continue;
+				}
+				try {
+					FileTime lastModified = Files.getLastModifiedTime(entry);
+					if (lastModified.toMillis() < cutoffMillis) {
+						deleteRecursively(entry);
+					}
+				} catch (IOException e) {
+					s_log.log(Level.FINE, "Failed to clean up stale temp directory: " + entry, e);
+				}
+			}
+		} catch (IOException e) {
+			s_log.log(Level.FINE, "Failed to scan temp directory for stale pf_jasper_ folders: " + rootDir, e);
+		}
+	}
+
+	private static void deleteRecursively(Path dir) {
+		if (dir == null || !Files.exists(dir)) {
+			return;
+		}
+		try (Stream<Path> walk = Files.walk(dir)) {
+			walk.sorted(Comparator.reverseOrder()).forEach(path -> {
+				try {
+					Files.deleteIfExists(path);
+				} catch (IOException e) {
+					s_log.log(Level.FINE, "Failed to delete temp path: " + path, e);
+				}
+			});
+		} catch (IOException e) {
+			s_log.log(Level.FINE, "Failed to walk temp directory for deletion: " + dir, e);
+		}
 	}
 
 	private String getMessageOrDefault(String key, String fallback) {

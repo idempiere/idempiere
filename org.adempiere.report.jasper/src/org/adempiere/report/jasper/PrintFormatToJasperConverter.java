@@ -500,6 +500,7 @@ public class PrintFormatToJasperConverter {
 		addParameter(design, "AD_ORG_NAME", String.class, false, null);
 		addParameter(design, "AD_USER_NAME", String.class, false, null);
 		addParameter(design, "AD_ROLE_NAME", String.class, false, null);
+		addParameter(design, "HEADER_INFO", String.class, false, "\"\"");
 		addParameter(design, "COPY_INFO", String.class, false, "\"\"");
 		addParameter(design, "MULTI_PAGE_INFO", String.class, false, "\"\"");
 
@@ -1971,6 +1972,7 @@ public class PrintFormatToJasperConverter {
 			addSubreportParam(sub, "AD_ORG_NAME", "$P{AD_ORG_NAME}");
 			addSubreportParam(sub, "AD_USER_NAME", "$P{AD_USER_NAME}");
 			addSubreportParam(sub, "AD_ROLE_NAME", "$P{AD_ROLE_NAME}");
+			addSubreportParam(sub, "HEADER_INFO", "$P{HEADER_INFO}");
 			addSubreportParam(sub, "COPY_INFO", "$P{COPY_INFO}");
 			addSubreportParam(sub, "MULTI_PAGE_INFO", "$P{MULTI_PAGE_INFO}");
 		} catch (JRException e) {

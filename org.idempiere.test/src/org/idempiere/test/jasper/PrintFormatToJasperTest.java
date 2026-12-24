@@ -28,13 +28,20 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
+import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -59,6 +66,7 @@ import org.compiere.util.Env;
 import org.compiere.util.Language;
 import org.compiere.util.Trx;
 import org.idempiere.test.AbstractTestCase;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
@@ -112,8 +120,41 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		return "file://" + path;
 	}
 
-	private File writeToTempDir(ConversionResult result, String prefix) throws Exception {
+	private final List<File> tempDirs = new ArrayList<File>();
+
+	@AfterEach
+	public void cleanupTempDirs() {
+		for (File dir : tempDirs) {
+			deleteDirectoryQuietly(dir);
+		}
+		tempDirs.clear();
+	}
+
+	private File createTrackedTempDir(String prefix) throws IOException {
 		File dir = Files.createTempDirectory(prefix).toFile();
+		tempDirs.add(dir);
+		return dir;
+	}
+
+	private void deleteDirectoryQuietly(File dir) {
+		if (dir == null || !dir.exists()) {
+			return;
+		}
+		try (Stream<Path> walk = Files.walk(dir.toPath())) {
+			walk.sorted(Comparator.reverseOrder()).forEach(path -> {
+				try {
+					Files.deleteIfExists(path);
+				} catch (IOException e) {
+					// ignore cleanup failure in test teardown
+				}
+			});
+		} catch (IOException e) {
+			// ignore cleanup failure in test teardown
+		}
+	}
+
+	private File writeToTempDir(ConversionResult result, String prefix) throws Exception {
+		File dir = createTrackedTempDir(prefix);
 		Files.write(new File(dir, result.getMainFileName()).toPath(),
 				result.getMainJrxml().getBytes(StandardCharsets.UTF_8));
 		for (Map.Entry<String, String> entry : result.getSubreportJrxmls().entrySet()) {
@@ -164,7 +205,7 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			assertTrue(subJrxml.contains("<parameter name=\"AD_ROLE_ID\" class=\"java.lang.Integer\""),
 					"Missing AD_ROLE_ID parameter declaration in subreport");
 
-			File zipDir = Files.createTempDirectory("pf_zip_").toFile();
+			File zipDir = createTrackedTempDir("pf_zip_");
 			File zipFile = result.writeOutputFile(zipDir);
 			assertTrue(zipFile.getName().endsWith(".zip"), "Expected zip archive output");
 			assertTrue(zipFile.length() > 0);
@@ -486,6 +527,7 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		ProcessUtil.startJavaProcess(ctx, piToolbar, trx, false);
 		assertFalse(piToolbar.isError(), piToolbar.getSummary());
 		assertNotNull(piToolbar.getExportFile());
+		tempDirs.add(piToolbar.getExportFile().getParentFile());
 		assertTrue(piToolbar.getExportFile().length() > 0);
 		assertTrue(piToolbar.getExportFile().getName().endsWith(".zip"));
 
@@ -499,6 +541,7 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		ProcessUtil.startJavaProcess(ctx, piMenu, trx, false);
 		assertFalse(piMenu.isError(), piMenu.getSummary());
 		assertNotNull(piMenu.getExportFile());
+		tempDirs.add(piMenu.getExportFile().getParentFile());
 		assertTrue(piMenu.getExportFile().length() > 0);
 	}
 
@@ -1515,6 +1558,119 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 					() -> converter.convert(ctx, targetPf, trxName),
 					"Unresolved context variable in ReportView WHERE clause must fail conversion");
 			assertTrue(ex.getMessage().contains("@IsSOTrx@"), ex.getMessage());
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
+	@Test
+	public void testStaleTempDirCleanup() throws Exception {
+		File sandboxRoot = createTrackedTempDir("pf_cleanup_test_");
+		Path staleDir = Files.createDirectory(sandboxRoot.toPath().resolve(PrintFormatJasperProcess.TEMP_DIR_PREFIX + "stale_1"));
+		Files.write(staleDir.resolve("old.jrxml"), "<jasperReport/>".getBytes(StandardCharsets.UTF_8));
+		Files.setLastModifiedTime(staleDir, FileTime.fromMillis(System.currentTimeMillis() - (2L * 60L * 60L * 1000L)));
+
+		Path freshDir = Files.createDirectory(sandboxRoot.toPath().resolve(PrintFormatJasperProcess.TEMP_DIR_PREFIX + "fresh_2"));
+		Files.write(freshDir.resolve("new.jrxml"), "<jasperReport/>".getBytes(StandardCharsets.UTF_8));
+
+		Path unrelatedDir = Files.createDirectory(sandboxRoot.toPath().resolve("other_dir"));
+		Files.setLastModifiedTime(unrelatedDir, FileTime.fromMillis(System.currentTimeMillis() - (2L * 60L * 60L * 1000L)));
+
+		PrintFormatJasperProcess.cleanupStaleTempDirs(sandboxRoot.toPath(), PrintFormatJasperProcess.TEMP_RETENTION_MILLIS);
+
+		assertFalse(Files.exists(staleDir), "Stale pf_jasper_* directory must be deleted");
+		assertTrue(Files.exists(freshDir), "Fresh pf_jasper_* directory must be retained for active downloads");
+		assertTrue(Files.exists(unrelatedDir), "Unrelated directories must never be touched");
+	}
+
+	@Test
+	public void testSpecialLabelTokensAndSubreportContextForwarding() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		try {
+			// 1. Verify subreport context parameter forwarding on Order_Header -> Order_LineTax
+			MPrintFormat orderHeader = new MPrintFormat(ctx, PF_ORDER_HEADER_TEMPLATE, trxName);
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult orderResult = converter.convert(ctx, orderHeader, trxName);
+			String orderJrxml = orderResult.getMainJrxml();
+			assertTrue(orderJrxml.contains("<parameter name=\"HEADER_INFO\" class=\"java.lang.String\""),
+					"Main report must declare HEADER_INFO parameter");
+			assertTrue(orderJrxml.contains("<subreportParameter name=\"AD_CLIENT_NAME\">"),
+					"Parent must forward AD_CLIENT_NAME to subreport");
+			assertTrue(orderJrxml.contains("<subreportParameter name=\"AD_ORG_NAME\">"),
+					"Parent must forward AD_ORG_NAME to subreport");
+			assertTrue(orderJrxml.contains("<subreportParameter name=\"AD_USER_NAME\">"),
+					"Parent must forward AD_USER_NAME to subreport");
+			assertTrue(orderJrxml.contains("<subreportParameter name=\"HEADER_INFO\">"),
+					"Parent must forward HEADER_INFO to subreport");
+
+			// 2. Verify @*MultiPageInfo@, @*Header@, and @*CopyInfo@ expressions
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test Special Tokens " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(true);
+			pf.setIsTableBased(false);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			MPrintFormatItem multiPage = newItem(pf, "MultiPage", 10);
+			multiPage.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			multiPage.setIsCentrallyMaintained(false);
+			multiPage.setPrintName("@*MultiPageInfo@");
+			multiPage.setMaxWidth(150);
+			multiPage.setIsNextLine(true);
+			multiPage.saveEx();
+
+			MPrintFormatItem header = newItem(pf, "Header", 20);
+			header.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			header.setIsCentrallyMaintained(false);
+			header.setPrintName("@*Header@");
+			header.setMaxWidth(250);
+			header.setIsNextLine(true);
+			header.saveEx();
+
+			MPrintFormatItem copy = newItem(pf, "Copy", 30);
+			copy.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			copy.setIsCentrallyMaintained(false);
+			copy.setPrintName("@*CopyInfo@");
+			copy.setMaxWidth(120);
+			copy.setIsNextLine(true);
+			copy.saveEx();
+
+			pf.reloadItems();
+
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			// @*MultiPageInfo@ must split into NOW ("Page <PAGE_NUMBER> of ") + Report ("<PAGE_NUMBER>")
+			int pageKeyIdx = jrxml.indexOf("str(\"Page\")");
+			assertTrue(pageKeyIdx > 0, "@*MultiPageInfo@ must expand to localized Page/of page counter:\n" + jrxml);
+			String mpNowBlock = extractTextFieldBlock(jrxml, pageKeyIdx);
+			assertFalse(mpNowBlock.contains("evaluationTime=\"Report\""),
+					"Current-page half of @*MultiPageInfo@ must evaluate at NOW time:\n" + mpNowBlock);
+			assertTrue(mpNowBlock.contains("str(\"of\")") && mpNowBlock.contains("$V{PAGE_NUMBER}"),
+					"Current-page half of @*MultiPageInfo@ must include Page, PAGE_NUMBER, and of:\n" + mpNowBlock);
+			int mpNowEnd = jrxml.indexOf("</textField>", pageKeyIdx);
+			int mpRepStart = jrxml.indexOf("<textField", mpNowEnd);
+			int mpRepEnd = jrxml.indexOf("</textField>", mpRepStart);
+			String mpRepBlock = jrxml.substring(mpRepStart, mpRepEnd);
+			assertTrue(mpRepBlock.contains("evaluationTime=\"Report\"") && mpRepBlock.contains("$V{PAGE_NUMBER}"),
+					"Total-page half of @*MultiPageInfo@ must evaluate at Report time:\n" + mpRepBlock);
+
+			// @*Header@ must reference HEADER_INFO with fallback to AD_USER_NAME@AD_CLIENT_NAME.AD_ORG_NAME
+			assertTrue(jrxml.contains("$P{HEADER_INFO}") && jrxml.contains("$P{AD_USER_NAME}")
+					&& jrxml.contains("$P{AD_CLIENT_NAME}") && jrxml.contains("$P{AD_ORG_NAME}"),
+					"@*Header@ must use HEADER_INFO and include user/client/org fallback:\n" + jrxml);
+
+			// @*CopyInfo@ must reference COPY_INFO
+			assertTrue(jrxml.contains("$P{COPY_INFO}"),
+					"@*CopyInfo@ must reference COPY_INFO parameter:\n" + jrxml);
 		} finally {
 			rollback();
 			deletePrintFormat(pf);

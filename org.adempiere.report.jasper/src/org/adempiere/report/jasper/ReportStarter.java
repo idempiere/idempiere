@@ -363,6 +363,8 @@ public class ReportStarter implements ProcessCall, ClientProcess
         	params.put("AD_ROLE_NAME", Env.getContext(Env.getCtx(), Env.AD_ROLE_NAME));
         	params.put("AD_USER_NAME", Env.getContext(Env.getCtx(), Env.AD_USER_NAME));
         	params.put("AD_ORG_NAME", Env.getContext(Env.getCtx(), Env.AD_ORG_NAME));
+        	if (!params.containsKey("HEADER_INFO"))
+        		params.put("HEADER_INFO", Env.getHeader(Env.getCtx(), 0));
         	params.put("BASE_DIR", REPORT_HOME.getAbsolutePath());
         	
         	Language currLang = Env.getLanguage(Env.getCtx());
@@ -401,6 +403,12 @@ public class ReportStarter implements ProcessCall, ClientProcess
         		if (printerName==null) {
         			printerName = printFormat.getPrinterName();
         		}
+        	}
+        	if (!params.containsKey("COPY_INFO")) {
+        		String copyInfo = (printInfo != null && printInfo.isDocumentCopy())
+        				? "(" + Msg.getMsg(currLang != null ? currLang : Env.getLanguage(Env.getCtx()), "DocumentCopy") + ")"
+        				: "";
+        		params.put("COPY_INFO", copyInfo);
         	}
 			if (pi.getAD_Process_ID()>0) {
 				MProcess process = new MProcess(Env.getCtx(), processInfo.getAD_Process_ID(), processInfo.getTransactionName());
