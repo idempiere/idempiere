@@ -1367,4 +1367,88 @@ public class InfoWindowPrintFormatTest extends AbstractTestCase {
 		assertEquals(0, copiedAgain.length,
 			"Copying items again must exclude the already-present related sub-report");
 	}
+
+	private static MPrintFormatItem mockHtmlItem(int id, String printName, boolean typePrintFormat, int infoRelatedId,
+			boolean nextLine, int belowColumn) {
+		MPrintFormatItem item = Mockito.mock(MPrintFormatItem.class);
+		Mockito.when(item.getAD_PrintFormatItem_ID()).thenReturn(id);
+		Mockito.when(item.isPrinted()).thenReturn(true);
+		Mockito.when(item.isTypePrintFormat()).thenReturn(typePrintFormat);
+		Mockito.when(item.isTypeField()).thenReturn(!typePrintFormat);
+		Mockito.when(item.getAD_InfoRelated_ID()).thenReturn(infoRelatedId);
+		Mockito.when(item.isNextLine()).thenReturn(nextLine);
+		Mockito.when(item.getBelowColumn()).thenReturn(belowColumn);
+		Mockito.when(item.getPrintName(Mockito.any())).thenReturn(printName);
+		Mockito.when(item.getName()).thenReturn(printName);
+		Mockito.when(item.getColumnName()).thenReturn(printName);
+		return item;
+	}
+
+	private static String renderHtmlOnlyTable(MPrintFormatItem... items) {
+		MPrintFormat pf = Mockito.mock(MPrintFormat.class);
+		Mockito.when(pf.getItemCount()).thenReturn(items.length);
+		for (int i = 0; i < items.length; i++) {
+			Mockito.when(pf.getItem(i)).thenReturn(items[i]);
+		}
+		Mockito.when(pf.isForm()).thenReturn(false);
+
+		PrintData pd = Mockito.mock(PrintData.class);
+		Mockito.when(pd.getRowCount()).thenReturn(1);
+		Mockito.when(pd.isFunctionRow()).thenReturn(false);
+		Mockito.when(pd.isFunctionRow(Mockito.anyInt())).thenReturn(false);
+		for (MPrintFormatItem item : items) {
+			if (!item.isTypePrintFormat()) {
+				String val = "val_" + item.getName();
+				PrintDataElement pde = new PrintDataElement(item.getAD_PrintFormatItem_ID(), item.getName(), val, DisplayType.String, false, false, null);
+				Mockito.when(pd.getNodeByPrintFormatItemId(item.getAD_PrintFormatItem_ID())).thenReturn(pde);
+			}
+		}
+
+		ReportEngine re = Mockito.mock(ReportEngine.class);
+		Mockito.when(re.getPrintFormat()).thenReturn(pf);
+		Mockito.when(re.getPrintData()).thenReturn(pd);
+		Mockito.when(re.getQuery()).thenReturn(null);
+		Mockito.when(re.getLayout()).thenReturn(null);
+
+		StringWriter out = new StringWriter();
+		HTMLReportRendererConfiguration cfg = new HTMLReportRendererConfiguration()
+			.setLanguage(Env.getLoginLanguage(Env.getCtx()))
+			.setOutputWriter(out)
+			.setOnlyTable(true)
+			.setExport(true);
+		new HTMLReportRenderer().renderReport(re, cfg);
+		return out.toString();
+	}
+
+	@Test
+	public void testHtmlBelowColumnRemappedAfterRemovingRelatedInfo() {
+		// Case 1: [A, relatedInfo, B, C] where C has NextLine + BelowColumn=3 (original 1-based position of B)
+		MPrintFormatItem itemA = mockHtmlItem(1001, "ColA", false, 0, false, 0);
+		MPrintFormatItem related = mockHtmlItem(1002, "RelInfo", true, 500, false, 0);
+		MPrintFormatItem itemB = mockHtmlItem(1003, "ColB", false, 0, false, 0);
+		MPrintFormatItem itemC = mockHtmlItem(1004, "ColC", false, 0, true, 3);
+
+		String html = renderHtmlOnlyTable(itemA, related, itemB, itemC);
+		assertTrue(html.contains("ColA") && html.contains("ColB"), "Header should contain ColA and ColB");
+		assertFalse(html.contains("RelInfo"), "Related info item should be omitted from flat HTML table");
+		assertFalse(html.matches("(?s).*<th[^>]*>\\s*ColC\\s*</th>.*"),
+			"ColC should not appear as a separate header column when placed below ColB");
+		assertTrue(html.contains("val_ColB") && html.contains("val_ColC"),
+			"ColC value must not disappear after removing related-info item");
+		assertTrue(html.indexOf("val_ColC") > html.indexOf("val_ColB") && html.matches("(?s).*<td[^>]*>\\s*val_ColB\\s*<div[^>]*>\\s*val_ColC\\s*</div>\\s*</td>.*"),
+			"ColC value should render inside a div below ColB: " + html);
+
+		// Case 2: [A, relatedInfo, B, C] where C points to the removed relatedInfo itself (BelowColumn=2)
+		MPrintFormatItem itemCPointToRemoved = mockHtmlItem(1005, "ColC", false, 0, true, 2);
+		String htmlRemovedTarget = renderHtmlOnlyTable(itemA, related, itemB, itemCPointToRemoved);
+		assertTrue(htmlRemovedTarget.matches("(?s).*<th[^>]*>\\s*ColC\\s*</th>.*") && htmlRemovedTarget.matches("(?s).*<td[^>]*>\\s*val_ColC\\s*</td>.*"),
+			"ColC should fall back to a regular column when its BelowColumn target was removed: " + htmlRemovedTarget);
+
+		// Case 3: No related-info removed: [A, B, C] with BelowColumn=2 (original behavior preserved)
+		MPrintFormatItem itemCNoRel = mockHtmlItem(1006, "ColC", false, 0, true, 2);
+		String htmlNoRel = renderHtmlOnlyTable(itemA, itemB, itemCNoRel);
+		assertFalse(htmlNoRel.matches("(?s).*<th[^>]*>\\s*ColC\\s*</th>.*"), "ColC should stay below ColB when no items are removed");
+		assertTrue(htmlNoRel.matches("(?s).*<td[^>]*>\\s*val_ColB\\s*<div[^>]*>\\s*val_ColC\\s*</div>\\s*</td>.*"),
+			"ColC value should render in a div below ColB when no items are removed: " + htmlNoRel);
+	}
 }
