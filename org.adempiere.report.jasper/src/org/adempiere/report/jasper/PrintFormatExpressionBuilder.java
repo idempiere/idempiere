@@ -1001,6 +1001,9 @@ class PrintFormatExpressionBuilder {
 		if ("AD_Client_ID".equalsIgnoreCase(name)) {
 			mappedName = "AD_CLIENT_ID";
 			mappedClass = Integer.class;
+		} else if ("AD_Org_ID".equalsIgnoreCase(name)) {
+			mappedName = "AD_ORG_ID";
+			mappedClass = Integer.class;
 		} else if ("AD_User_ID".equalsIgnoreCase(name)) {
 			mappedName = "AD_USER_ID";
 			mappedClass = Integer.class;

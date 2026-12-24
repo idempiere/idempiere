@@ -493,6 +493,7 @@ public class PrintFormatToJasperConverter {
 		addParameter(design, "SUBREPORT_DIR", String.class, false, "\"./\"");
 		addParameter(design, "RESOURCE_DIR", String.class, false, "\"./\"");
 		addParameter(design, "AD_CLIENT_ID", Integer.class, false, null);
+		addParameter(design, "AD_ORG_ID", Integer.class, false, null);
 		addParameter(design, "AD_USER_ID", Integer.class, false, null);
 		addParameter(design, "AD_ROLE_ID", Integer.class, false, null);
 		addParameter(design, "AD_CLIENT_NAME", String.class, false, null);
@@ -1963,6 +1964,7 @@ public class PrintFormatToJasperConverter {
 			addSubreportParam(sub, "SUBREPORT_DIR", "$P{SUBREPORT_DIR}");
 			addSubreportParam(sub, "RESOURCE_DIR", "$P{RESOURCE_DIR}");
 			addSubreportParam(sub, "AD_CLIENT_ID", "$P{AD_CLIENT_ID}");
+			addSubreportParam(sub, "AD_ORG_ID", "$P{AD_ORG_ID}");
 			addSubreportParam(sub, "AD_USER_ID", "$P{AD_USER_ID}");
 			addSubreportParam(sub, "AD_ROLE_ID", "$P{AD_ROLE_ID}");
 			addSubreportParam(sub, "AD_CLIENT_NAME", "$P{AD_CLIENT_NAME}");

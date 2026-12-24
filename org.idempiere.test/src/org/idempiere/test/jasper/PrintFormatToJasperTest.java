@@ -1463,6 +1463,64 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		}
 	}
 
+	@Test
+	public void testContextVariablesInReportViewWhereAndUnresolvedTokenFailure() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			MReportView rv = new MReportView(ctx, 0, trxName);
+			rv.setName("Test RV Context Vars " + System.nanoTime());
+			rv.setAD_Table_ID(orderTable.getAD_Table_ID());
+			rv.setWhereClause("C_Order.AD_Org_ID=@#AD_Org_ID@ AND C_Order.Description='@#AD_Language@'");
+			rv.saveEx();
+
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test RV Context Vars PF " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_ReportView_ID(rv.getAD_ReportView_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(false);
+			pf.setIsTableBased(true);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			MPrintFormatItem docNo = newItem(pf, "DocumentNo", 10);
+			docNo.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			docNo.setAD_Column_ID(orderTable.getColumn("DocumentNo").getAD_Column_ID());
+			docNo.setIsCentrallyMaintained(false);
+			docNo.setPrintName("DocumentNo");
+			docNo.saveEx();
+			pf.reloadItems();
+
+			// 1. Standard context variables (@#AD_Org_ID@, '@#AD_Language@') map to declared Jasper parameters
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+			assertTrue(jrxml.contains("<parameter name=\"AD_ORG_ID\" class=\"java.lang.Integer\""),
+					"Missing AD_ORG_ID Integer parameter declaration:\n" + jrxml);
+			assertTrue(jrxml.contains("C_Order.AD_Org_ID=$P{AD_ORG_ID}"),
+					"Expected @#AD_Org_ID@ to map to $P{AD_ORG_ID}:\n" + jrxml);
+			assertTrue(jrxml.contains("C_Order.Description=$P{CURRENT_LANG}"),
+					"Expected '@#AD_Language@' to map to $P{CURRENT_LANG}:\n" + jrxml);
+
+			// 2. Unresolved context variable (e.g. @IsSOTrx@) must fail conversion with a clear error
+			rv.setWhereClause("C_Order.IsSOTrx='@IsSOTrx@'");
+			rv.saveEx();
+			final MPrintFormat targetPf = pf;
+			IllegalStateException ex = assertThrows(IllegalStateException.class,
+					() -> converter.convert(ctx, targetPf, trxName),
+					"Unresolved context variable in ReportView WHERE clause must fail conversion");
+			assertTrue(ex.getMessage().contains("@IsSOTrx@"), ex.getMessage());
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
 	private void deletePrintFormat(MPrintFormat pf) {
 		if (pf == null || pf.get_ID() <= 0)
 			return;

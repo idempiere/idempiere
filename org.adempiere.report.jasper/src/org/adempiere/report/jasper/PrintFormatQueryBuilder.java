@@ -54,6 +54,7 @@ class PrintFormatQueryBuilder {
 
 	private static final CLogger log = CLogger.getCLogger(PrintFormatQueryBuilder.class);
 	private static final Pattern LOGIC_TOKEN_PATTERN = Pattern.compile("@([A-Za-z0-9_]+)@");
+	private static final Pattern CONTEXT_TOKEN_PATTERN = Pattern.compile("'?@([#$]?[A-Za-z0-9_]+(?::[^'@\s]*)?)@'?");
 	private static final String SQL_SCRIPT_PREFIX = "@SQL=";
 
 	static final class FieldInfo {
@@ -375,7 +376,7 @@ class PrintFormatQueryBuilder {
 		}
 
 		if (reportView != null && !Util.isEmpty(reportView.getWhereClause(), true)) {
-			String wc = replaceContextParams(reportView.getWhereClause().trim());
+			String wc = replaceContextParams(reportView.getWhereClause().trim(), "ReportView WHERE clause");
 			if (translateTablePattern != null) {
 				wc = translateTablePattern.matcher(wc).replaceAll(queryTableName);
 			}
@@ -437,7 +438,7 @@ class PrintFormatQueryBuilder {
 			if (cleaned.startsWith(MColumn.VIRTUAL_UI_COLUMN_PREFIX)) {
 				cleaned = "NULL";
 			}
-			cleaned = replaceContextParams(cleaned);
+			cleaned = replaceContextParams(cleaned, "ColumnSQL of " + colName);
 			if (translateTablePattern != null) {
 				cleaned = translateTablePattern.matcher(cleaned).replaceAll(queryTableName);
 			}
@@ -449,7 +450,7 @@ class PrintFormatQueryBuilder {
 		String selectExpr;
 		String groupExpr;
 		if (!Util.isEmpty(fnCol, true)) {
-			String fnExpr = replaceContextParams(fnCol.trim()).replace("@", baseExpr);
+			String fnExpr = replaceContextParams(fnCol.trim(), "FunctionColumn of " + colName).replace("@", baseExpr);
 			selectExpr = fnExpr + " AS " + colName;
 			groupExpr = isGroupFunc ? null : fnExpr;
 		} else if (isVirtual) {
@@ -597,17 +598,69 @@ class PrintFormatQueryBuilder {
 		return cols;
 	}
 
-	private String replaceContextParams(String sql) {
+	private String replaceContextParams(String sql, String sourceDescription) {
 		if (sql == null)
 			return "";
-		String result = sql;
-		result = result.replace("@#AD_Client_ID@", "$P{AD_CLIENT_ID}");
-		result = result.replace("@#AD_User_ID@", "$P{AD_USER_ID}");
-		result = result.replace("@#AD_Role_ID@", "$P{AD_ROLE_ID}");
-		if (result.contains("@") && log.isLoggable(Level.FINE)) {
-			log.fine("Unresolved context variable in SQL: " + result);
+		Matcher m = CONTEXT_TOKEN_PATTERN.matcher(sql);
+		StringBuffer sb = new StringBuffer();
+		List<String> unresolved = new ArrayList<String>();
+		while (m.find()) {
+			String rawMatch = m.group(0);
+			String token = m.group(1);
+			boolean quoted = rawMatch.startsWith("'") && rawMatch.endsWith("'");
+			String replacement = mapStandardSqlContextParam(token, quoted);
+			if (replacement != null) {
+				m.appendReplacement(sb, Matcher.quoteReplacement(replacement));
+			} else {
+				unresolved.add("@" + token + "@");
+				m.appendReplacement(sb, Matcher.quoteReplacement(rawMatch));
+			}
 		}
-		return result;
+		m.appendTail(sb);
+		if (!unresolved.isEmpty()) {
+			throw new IllegalStateException("Unresolved context variable(s) in " + sourceDescription
+					+ ": " + unresolved);
+		}
+		return sb.toString();
+	}
+
+	private static String mapStandardSqlContextParam(String token, boolean quoted) {
+		String normalized = token;
+		int defaultIdx = normalized.indexOf(':');
+		if (defaultIdx > 0) {
+			normalized = normalized.substring(0, defaultIdx);
+		}
+		if (normalized.startsWith("#") || normalized.startsWith("$")) {
+			normalized = normalized.substring(1);
+		}
+		if ("AD_Client_ID".equalsIgnoreCase(normalized)) {
+			return quoted ? "'$P{AD_CLIENT_ID}'" : "$P{AD_CLIENT_ID}";
+		}
+		if ("AD_Org_ID".equalsIgnoreCase(normalized)) {
+			return quoted ? "'$P{AD_ORG_ID}'" : "$P{AD_ORG_ID}";
+		}
+		if ("AD_User_ID".equalsIgnoreCase(normalized)) {
+			return quoted ? "'$P{AD_USER_ID}'" : "$P{AD_USER_ID}";
+		}
+		if ("AD_Role_ID".equalsIgnoreCase(normalized)) {
+			return quoted ? "'$P{AD_ROLE_ID}'" : "$P{AD_ROLE_ID}";
+		}
+		if ("AD_Language".equalsIgnoreCase(normalized) || "CURRENT_LANG".equalsIgnoreCase(normalized)) {
+			return "$P{CURRENT_LANG}";
+		}
+		if ("AD_Client_Name".equalsIgnoreCase(normalized)) {
+			return "$P{AD_CLIENT_NAME}";
+		}
+		if ("AD_Org_Name".equalsIgnoreCase(normalized)) {
+			return "$P{AD_ORG_NAME}";
+		}
+		if ("AD_User_Name".equalsIgnoreCase(normalized)) {
+			return "$P{AD_USER_NAME}";
+		}
+		if ("AD_Role_Name".equalsIgnoreCase(normalized)) {
+			return "$P{AD_ROLE_NAME}";
+		}
+		return null;
 	}
 
 	static Class<?> mapDisplayTypeToJavaClass(int displayType) {
