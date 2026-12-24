@@ -587,6 +587,25 @@ class PrintFormatExpressionBuilder {
 		return "Boolean.valueOf(" + expr.toString() + ")";
 	}
 
+	private static final class LogicOperand {
+		final String expr;
+		final Class<?> valueClass;
+		final boolean isToken;
+		final boolean isPage;
+		final boolean isNumericLiteral;
+		final String rawLiteral;
+
+		LogicOperand(String expr, Class<?> valueClass, boolean isToken, boolean isPage,
+				boolean isNumericLiteral, String rawLiteral) {
+			this.expr = expr;
+			this.valueClass = valueClass;
+			this.isToken = isToken;
+			this.isPage = isPage;
+			this.isNumericLiteral = isNumericLiteral;
+			this.rawLiteral = rawLiteral;
+		}
+	}
+
 	private String translateLogicTerm(String term, QueryResult queryResult) {
 		Matcher m = SIMPLE_LOGIC_TERM.matcher(term);
 		if (!m.matches()) {
@@ -596,53 +615,46 @@ class PrintFormatExpressionBuilder {
 		String op = m.group(2);
 		String rightToken = m.group(3);
 
-		String leftExpr = resolveLogicOperand(leftToken, queryResult);
-		if (leftExpr == null) {
+		LogicOperand left = resolveLogicOperand(leftToken, queryResult);
+		if (left == null) {
 			return null;
 		}
 
-		boolean rightIsToken = rightToken.startsWith("@") && rightToken.endsWith("@");
-		String rightExpr;
-		boolean numericComparison = false;
-		if (rightIsToken) {
+		LogicOperand right;
+		if (rightToken.startsWith("@") && rightToken.endsWith("@")) {
 			String rightName = rightToken.substring(1, rightToken.length() - 1);
-			rightExpr = resolveLogicOperand(rightName, queryResult);
-			if (rightExpr == null) {
+			right = resolveLogicOperand(rightName, queryResult);
+			if (right == null) {
 				return null;
-			}
-			if ("*Page".equalsIgnoreCase(leftToken) || "*Page".equalsIgnoreCase(rightName)
-					|| "*PageCount".equalsIgnoreCase(leftToken) || "*PageCount".equalsIgnoreCase(rightName)) {
-				numericComparison = true;
 			}
 		} else if ((rightToken.startsWith("'") && rightToken.endsWith("'"))
 				|| (rightToken.startsWith("\"") && rightToken.endsWith("\""))) {
 			String literal = rightToken.substring(1, rightToken.length() - 1);
-			rightExpr = "\"" + escapeJavaString(literal) + "\"";
+			right = new LogicOperand("\"" + escapeJavaString(literal) + "\"", String.class, false, false, false, literal);
 		} else if (NUMERIC_LITERAL.matcher(rightToken).matches()) {
-			rightExpr = rightToken;
-			numericComparison = true;
+			right = new LogicOperand(rightToken, Double.class, false, false, true, rightToken);
 		} else {
-			rightExpr = "\"" + escapeJavaString(rightToken) + "\"";
+			right = new LogicOperand("\"" + escapeJavaString(rightToken) + "\"", String.class, false, false, false, rightToken);
 		}
 
-		if (numericComparison && !"*Page".equalsIgnoreCase(leftToken) && !"*PageCount".equalsIgnoreCase(leftToken)) {
-			// Compare numeric field via doubleValue()
-			String leftNum = "(" + leftExpr + " instanceof Number ? ((Number) " + leftExpr + ").doubleValue() : 0d)";
-			String rightNum = rightIsToken
-					? "(" + rightExpr + " instanceof Number ? ((Number) " + rightExpr + ").doubleValue() : 0d)"
-					: rightExpr;
-			String javaOp = mapNumericOperator(op);
-			return "(" + leftNum + " " + javaOp + " " + rightNum + ")";
-		} else if (numericComparison) {
-			// Page number comparisons
-			String javaOp = mapNumericOperator(op);
-			return "(" + leftExpr + " " + javaOp + " " + rightExpr + ")";
+		boolean isOrderingOp = ">".equals(op) || "<".equals(op) || ">=".equals(op) || "<=".equals(op);
+		boolean useNumeric = isOrderingOp
+				|| left.isPage || right.isPage
+				|| (right.isNumericLiteral && left.valueClass != null && Number.class.isAssignableFrom(left.valueClass));
+
+		if (useNumeric) {
+			String leftNum = toNumericExpr(left);
+			String rightNum = toNumericExpr(right);
+			if (leftNum != null && rightNum != null) {
+				return "(" + leftNum + " " + mapNumericOperator(op) + " " + rightNum + ")";
+			}
+			if (isOrderingOp) {
+				return null;
+			}
 		}
 
-		String leftStr = "(" + leftExpr + " != null ? String.valueOf(" + leftExpr + ") : \"\")";
-		String rightStr = rightIsToken
-				? "(" + rightExpr + " != null ? String.valueOf(" + rightExpr + ") : \"\")"
-				: rightExpr;
+		String leftStr = toStringExpr(left);
+		String rightStr = toStringExpr(right);
 		if ("=".equals(op)) {
 			return rightStr + ".equals(" + leftStr + ")";
 		}
@@ -652,15 +664,52 @@ class PrintFormatExpressionBuilder {
 		return null;
 	}
 
-	private String resolveLogicOperand(String token, QueryResult queryResult) {
+	private LogicOperand resolveLogicOperand(String token, QueryResult queryResult) {
 		if ("*Page".equalsIgnoreCase(token) || "*PageCount".equalsIgnoreCase(token)) {
-			return "$V{PAGE_NUMBER}.intValue()";
+			return new LogicOperand("$V{PAGE_NUMBER}", Integer.class, true, true, false, null);
 		}
 		FieldInfo fi = queryResult != null ? queryResult.getFieldByColumnName(token) : null;
 		if (fi != null) {
-			return "$F{" + fi.getFieldName() + "}";
+			return new LogicOperand("$F{" + fi.getFieldName() + "}", fi.getValueClass(), true, false, false, null);
 		}
 		return null;
+	}
+
+	private String toNumericExpr(LogicOperand op) {
+		if (op.isPage) {
+			return "(" + op.expr + " != null ? " + op.expr + ".doubleValue() : 0d)";
+		}
+		if (op.isNumericLiteral) {
+			return op.expr;
+		}
+		if (!op.isToken) {
+			if (op.rawLiteral != null && NUMERIC_LITERAL.matcher(op.rawLiteral.trim()).matches()) {
+				return op.rawLiteral.trim();
+			}
+			return null;
+		}
+		if (op.valueClass != null && Number.class.isAssignableFrom(op.valueClass)) {
+			return "(" + op.expr + " != null ? " + op.expr + ".doubleValue() : 0d)";
+		}
+		if (op.valueClass == String.class) {
+			return "(" + op.expr + " != null && " + op.expr
+					+ ".trim().matches(\"-?\\\\d+(?:\\\\.\\\\d+)?\") ? Double.parseDouble("
+					+ op.expr + ".trim()) : 0d)";
+		}
+		if (op.valueClass == Object.class) {
+			return "(" + op.expr + " instanceof Number ? ((Number) " + op.expr + ").doubleValue() : 0d)";
+		}
+		return null;
+	}
+
+	private String toStringExpr(LogicOperand op) {
+		if (op.isToken) {
+			return "(" + op.expr + " != null ? String.valueOf(" + op.expr + ") : \"\")";
+		}
+		if (op.isNumericLiteral) {
+			return "\"" + escapeJavaString(op.expr) + "\"";
+		}
+		return op.expr;
 	}
 
 	private String mapNumericOperator(String op) {

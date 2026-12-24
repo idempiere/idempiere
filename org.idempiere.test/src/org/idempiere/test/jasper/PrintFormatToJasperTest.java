@@ -1037,6 +1037,60 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		}
 	}
 
+	@Test
+	public void testTypedDisplayLogicNumericAndStringOperands() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test Typed DisplayLogic " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(true);
+			pf.setIsTableBased(false);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			// List (String) field compared to numeric literal: must compare as String, not instanceof Number
+			MPrintFormatItem listNum = newItem(pf, "ListNumEq", 10);
+			listNum.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			listNum.setIsCentrallyMaintained(false);
+			listNum.setPrintName("Delivery 1");
+			listNum.setDisplayLogic("@DeliveryViaRule@=1");
+			listNum.setMaxWidth(100);
+			listNum.saveEx();
+
+			// Numeric field compared to right-hand page operand: must not emit .intValue() instanceof Number
+			MPrintFormatItem rightPage = newItem(pf, "RightPageCmp", 20);
+			rightPage.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			rightPage.setIsCentrallyMaintained(false);
+			rightPage.setPrintName("Total GT Page");
+			rightPage.setDisplayLogic("@GrandTotal@>@*Page@");
+			rightPage.setMaxWidth(100);
+			rightPage.saveEx();
+
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			assertFalse(jrxml.contains("instanceof Number"),
+					"Typed String/Number/Page operands must not emit invalid instanceof Number casts:\n" + jrxml);
+			assertTrue(jrxml.contains("\"1\".equals(($F{DeliveryViaRule} != null ? String.valueOf($F{DeliveryViaRule}) : \"\"))"),
+					"String list field @DeliveryViaRule@=1 must compare as String:\n" + jrxml);
+			assertTrue(jrxml.contains("(($F{GrandTotal} != null ? $F{GrandTotal}.doubleValue() : 0d) > ($V{PAGE_NUMBER} != null ? $V{PAGE_NUMBER}.doubleValue() : 0d))"),
+					"Numeric field vs right-hand @*Page@ must use null-safe doubleValue():\n" + jrxml);
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
 	private void deletePrintFormat(MPrintFormat pf) {
 		if (pf == null || pf.get_ID() <= 0)
 			return;
