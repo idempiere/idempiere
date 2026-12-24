@@ -632,9 +632,7 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			// POReference must be in its own textField without DocumentNo and without printWhenExpression
 			int poIdx = jrxml.indexOf("$F{POReference}");
 			assertTrue(poIdx > 0, "Missing POReference field in JRXML");
-			int poTfStart = jrxml.lastIndexOf("<textField", poIdx);
-			int poTfEnd = jrxml.indexOf("</textField>", poIdx);
-			String poBlock = jrxml.substring(poTfStart, poTfEnd);
+			String poBlock = extractTextFieldBlock(jrxml, poIdx);
 			assertFalse(poBlock.contains("$F{DocumentNo}"),
 					"Unconditional follower must not coalesce into conditional anchor:\n" + poBlock);
 			assertFalse(poBlock.contains("<printWhenExpression>"),
@@ -643,9 +641,7 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			// Description + DocStatus share identical DisplayLogic and should coalesce into one textField
 			int descIdx = jrxml.indexOf("$F{Description}");
 			assertTrue(descIdx > 0, "Missing Description field in JRXML");
-			int descTfStart = jrxml.lastIndexOf("<textField", descIdx);
-			int descTfEnd = jrxml.indexOf("</textField>", descIdx);
-			String descBlock = jrxml.substring(descTfStart, descTfEnd);
+			String descBlock = extractTextFieldBlock(jrxml, descIdx);
 			assertTrue(descBlock.contains("$F{DocStatus}") && descBlock.contains("<printWhenExpression>"),
 					"Fields with identical DisplayLogic should coalesce and retain printWhenExpression:\n" + descBlock);
 		} finally {
@@ -699,13 +695,12 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			// First textField: immediate evaluation for "@*Page@ of "
 			int ofIdx = jrxml.indexOf("\" of \"");
 			assertTrue(ofIdx > 0, "Missing split current-page expression in JRXML:\n" + jrxml);
-			int ofStart = jrxml.lastIndexOf("<textField", ofIdx);
-			int ofEnd = jrxml.indexOf("</textField>", ofIdx);
-			String ofBlock = jrxml.substring(ofStart, ofEnd);
+			String ofBlock = extractTextFieldBlock(jrxml, ofIdx);
 			assertFalse(ofBlock.contains("evaluationTime=\"Report\""),
 					"Current-page portion must use immediate evaluation:\n" + ofBlock);
 
 			// Companion textField right after it: Report evaluation for "@*PageCount@"
+			int ofEnd = jrxml.indexOf("</textField>", ofIdx);
 			int nextTfStart = jrxml.indexOf("<textField", ofEnd);
 			int nextTfEnd = jrxml.indexOf("</textField>", nextTfStart);
 			assertTrue(nextTfStart > 0 && nextTfEnd > nextTfStart, "Missing companion report-time textField");
@@ -716,15 +711,22 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			// Standalone "Total: @*PageCount@": single textField with Report evaluation
 			int totalIdx = jrxml.indexOf("\"Total: \"");
 			assertTrue(totalIdx > 0, "Missing standalone PageCount textField in JRXML:\n" + jrxml);
-			int totalStart = jrxml.lastIndexOf("<textField", totalIdx);
-			int totalEnd = jrxml.indexOf("</textField>", totalIdx);
-			String totalBlock = jrxml.substring(totalStart, totalEnd);
+			String totalBlock = extractTextFieldBlock(jrxml, totalIdx);
 			assertTrue(totalBlock.contains("evaluationTime=\"Report\"") && totalBlock.contains("$V{PAGE_NUMBER}"),
 					"Standalone @*PageCount@ textField must use evaluationTime=\"Report\":\n" + totalBlock);
 		} finally {
 			rollback();
 			deletePrintFormat(pf);
 		}
+	}
+
+	private String extractTextFieldBlock(String jrxml, int innerIdx) {
+		int spaceStart = jrxml.lastIndexOf("<textField ", innerIdx);
+		int closeStart = jrxml.lastIndexOf("<textField>", innerIdx);
+		int tfStart = Math.max(spaceStart, closeStart);
+		int tfEnd = jrxml.indexOf("</textField>", innerIdx);
+		assertTrue(tfStart >= 0 && tfEnd > tfStart, "Unable to locate enclosing <textField> element");
+		return jrxml.substring(tfStart, tfEnd);
 	}
 
 	@Test
