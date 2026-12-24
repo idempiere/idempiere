@@ -793,6 +793,7 @@ public class PrintFormatToJasperConverter {
 				boolean isBelowItem = idx > 0;
 				FieldInfo fi = queryResult.getFieldForItem(item.getAD_PrintFormatItem_ID());
 				int h = item.getMaxHeight() > 0 ? item.getMaxHeight() : DEFAULT_ROW_HEIGHT;
+				String printWhen = exprBuilder.translateDisplayLogic(item.getDisplayLogic(), queryResult);
 				if (item.isBarcode() && fi != null) {
 					h = item.getMaxHeight() > 0 ? item.getMaxHeight() : DEFAULT_BARCODE_HEIGHT;
 					JRDesignElement bc = createBarcodeElement(design, item, fi, col.x, y, col.width, h, queryResult);
@@ -800,6 +801,9 @@ public class PrintFormatToJasperConverter {
 						if (isBelowItem) {
 							bc.setPositionType(PositionTypeEnum.FLOAT);
 							bc.setRemoveLineWhenBlank(true);
+						}
+						if (printWhen != null) {
+							bc.setPrintWhenExpression(newExpr(printWhen));
 						}
 						detailBand.addElement(bc);
 						y += h;
@@ -812,6 +816,9 @@ public class PrintFormatToJasperConverter {
 						if (isBelowItem) {
 							img.setPositionType(PositionTypeEnum.FLOAT);
 							img.setRemoveLineWhenBlank(true);
+						}
+						if (printWhen != null) {
+							img.setPrintWhenExpression(newExpr(printWhen));
 						}
 						detailBand.addElement(img);
 						y += h;
@@ -856,7 +863,6 @@ public class PrintFormatToJasperConverter {
 					tfEl.setExpression(newExpr(isBelowItem ? "null" : "\"\""));
 				}
 
-				String printWhen = exprBuilder.translateDisplayLogic(item.getDisplayLogic(), queryResult);
 				if (printWhen != null) {
 					tfEl.setPrintWhenExpression(newExpr(printWhen));
 				}

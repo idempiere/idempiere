@@ -485,6 +485,72 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		assertTrue(piMenu.getExportFile().length() > 0);
 	}
 
+	@Test
+	public void testTabularBarcodeAndImageDisplayLogic() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test Tabular Barcode Image DisplayLogic " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(false);
+			pf.setIsTableBased(true);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_IsSOTrx, 10, false, false, false, false, false, false, false, false, null);
+
+			MPrintFormatItem bc = newItem(pf, "DocNo Barcode", 20);
+			bc.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			bc.setAD_Column_ID(orderTable.getColumn(MOrder.COLUMNNAME_DocumentNo).getAD_Column_ID());
+			bc.setBarcodeType(MPrintFormatItem.BARCODETYPE_Code128DynamicallySwitching);
+			bc.setDisplayLogic("@IsSOTrx@='Y'");
+			bc.setMaxWidth(120);
+			bc.setMaxHeight(30);
+			bc.saveEx();
+
+			MPrintFormatItem img = newItem(pf, "LogoAtt", 30);
+			img.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Image);
+			img.setImageIsAttached(true);
+			img.setDisplayLogic("@IsSOTrx@='Y'");
+			img.setMaxWidth(40);
+			img.setMaxHeight(30);
+			img.saveEx();
+			try (MAttachment att = new MAttachment(ctx, MPrintFormatItem.Table_ID, img.get_ID(), img.get_UUID(), trxName)) {
+				att.addEntry("logo.png", MINIMAL_PNG);
+				att.saveEx();
+			}
+
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			int compStart = jrxml.indexOf("<componentElement");
+			int compEnd = jrxml.indexOf("</componentElement>", compStart);
+			assertTrue(compStart > 0 && compEnd > compStart, "Missing tabular barcode componentElement");
+			String compBlock = jrxml.substring(compStart, compEnd);
+			assertTrue(compBlock.contains("<printWhenExpression>") && compBlock.contains("$F{IsSOTrx}"),
+					"Tabular barcode element must apply DisplayLogic printWhenExpression:\n" + compBlock);
+
+			int imgStart = jrxml.indexOf("<image");
+			int imgEnd = jrxml.indexOf("</image>", imgStart);
+			assertTrue(imgStart > 0 && imgEnd > imgStart, "Missing tabular image element");
+			String imgBlock = jrxml.substring(imgStart, imgEnd);
+			assertTrue(imgBlock.contains("<printWhenExpression>") && imgBlock.contains("$F{IsSOTrx}"),
+					"Tabular image element must apply DisplayLogic printWhenExpression:\n" + imgBlock);
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
 	private void deletePrintFormat(MPrintFormat pf) {
 		if (pf == null || pf.get_ID() <= 0)
 			return;
