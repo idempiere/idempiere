@@ -52,6 +52,8 @@ import org.compiere.model.MPInstancePara;
 import org.compiere.model.MProcess;
 import org.compiere.model.MProcessPara;
 import org.compiere.model.MQuery;
+import org.compiere.model.MRefTable;
+import org.compiere.model.MReference;
 import org.compiere.model.MReportView;
 import org.compiere.model.MRole;
 import org.compiere.model.MTable;
@@ -1173,6 +1175,110 @@ public class InfoWindowPrintFormatTest extends AbstractTestCase {
 			relItem.setSeqNo(99);
 			relItem.setIsPrinted(true);
 			assertFalse(relItem.save(), "Should reject AD_InfoRelated on GROUP BY Info Window lacking parent key column");
+		}
+	}
+
+	@Test
+	public void testChosenMultiSelectTableDirIdentifier() {
+		int bpTableId = MTable.getTable_ID("C_BPartner");
+		int tabTableId = MTable.getTable_ID("AD_Tab");
+		MTable tabTable = MTable.get(Env.getCtx(), tabTableId);
+		int tabIdColId = tabTable.getColumn("AD_Tab_ID").getAD_Column_ID();
+		int sampleTabId = DB.getSQLValueEx(getTrxName(),
+			"SELECT AD_Tab_ID FROM AD_Tab WHERE AD_Window_ID=123 AND IsActive='Y' ORDER BY SeqNo FETCH FIRST 1 ROWS ONLY");
+		int sampleWindowId = DB.getSQLValueEx(getTrxName(),
+			"SELECT AD_Window_ID FROM AD_Tab WHERE AD_Tab_ID=?", sampleTabId);
+		String sampleWindowName = DB.getSQLValueStringEx(getTrxName(),
+			"SELECT Name FROM AD_Window WHERE AD_Window_ID=?", sampleWindowId);
+		assertTrue(sampleTabId > 0 && sampleWindowId > 0 && sampleWindowName != null);
+
+		int origClientId = Env.getAD_Client_ID(Env.getCtx());
+		int origOrgId = Env.getAD_Org_ID(Env.getCtx());
+		int origRoleId = Env.getAD_Role_ID(Env.getCtx());
+		int origUserId = Env.getAD_User_ID(Env.getCtx());
+		MReference ref = null;
+		MRefTable rt = null;
+		MInfoWindow iw;
+		try {
+			try {
+				Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, 0);
+				Env.setContext(Env.getCtx(), Env.AD_ORG_ID, 0);
+				Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, 0);
+				Env.setContext(Env.getCtx(), Env.AD_USER_ID, 100);
+
+				ref = new MReference(Env.getCtx(), 0, null);
+				ref.setName("Test AD_Tab MultiSelect " + System.currentTimeMillis());
+				ref.setValidationType(MReference.VALIDATIONTYPE_TableValidation);
+				ref.saveEx();
+
+				rt = new MRefTable(Env.getCtx(), 0, null);
+				rt.setAD_Reference_ID(ref.getAD_Reference_ID());
+				rt.setAD_Table_ID(tabTableId);
+				rt.setAD_Key(tabIdColId);
+				rt.setAD_Display(tabIdColId); // showID = true -> uses AD_Tab identifier columns (includes AD_Window_ID TableDir)
+				rt.saveEx();
+
+				iw = new MInfoWindow(Env.getCtx(), 0, getTrxName());
+				iw.setName("Test MultiSelect TableDir ID");
+				iw.setAD_Table_ID(bpTableId);
+				iw.setFromClause("C_BPartner bp");
+				iw.setWhereClause("bp.C_BPartner_ID=" + DictionaryIDs.C_BPartner.JOE_BLOCK.id);
+				iw.setIsValid(true);
+				iw.saveEx();
+
+				MInfoColumn col = new MInfoColumn(iw);
+				col.setName("Tabs");
+				col.setColumnName("Tabs");
+				col.setSelectClause("'" + sampleTabId + "'");
+				col.setAD_Reference_ID(DisplayType.ChosenMultipleSelectionTable);
+				col.setAD_Reference_Value_ID(ref.getAD_Reference_ID());
+				col.setIsDisplayed(true);
+				col.setSeqNo(10);
+				col.saveEx();
+
+				iw.setIsValid(true);
+				iw.saveEx();
+			} finally {
+				Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, origClientId);
+				Env.setContext(Env.getCtx(), Env.AD_ORG_ID, origOrgId);
+				Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, origRoleId);
+				Env.setContext(Env.getCtx(), Env.AD_USER_ID, origUserId);
+			}
+
+			MRole realRole = MRole.getDefault(Env.getCtx(), false);
+			MRole spyRole = Mockito.spy(realRole);
+			Mockito.doReturn(Boolean.TRUE).when(spyRole).getInfoAccess(iw.getAD_InfoWindow_ID());
+
+			try (MockedStatic<MRole> roleMock = Mockito.mockStatic(MRole.class, Mockito.CALLS_REAL_METHODS)) {
+				roleMock.when(() -> MRole.getDefault(Env.getCtx(), false)).thenReturn(spyRole);
+				roleMock.when(MRole::getDefault).thenReturn(spyRole);
+
+				MPrintFormat pf = MPrintFormat.createFromInfoWindow(
+					Env.getCtx(), iw.getAD_InfoWindow_ID(), 0, "MultiSelect TableDir PF", false, getTrxName());
+				assertNotNull(pf);
+
+				PrintData pd = new DataEngine(pf.getLanguage(), getTrxName())
+					.getPrintData(Env.getCtx(), pf, new MQuery("C_BPartner"), false, null);
+				assertNotNull(pd);
+				assertEquals(1, pd.getRowCount());
+				pd.setRowIndex(0);
+				PrintDataElement pde = (PrintDataElement) pd.getNode("Tabs");
+				assertNotNull(pde);
+				String display = pde.getValueDisplay(pf.getLanguage());
+				assertTrue(display.contains(sampleWindowName),
+					"TableDir identifier AD_Window_ID should display window name '" + sampleWindowName + "', got: " + display);
+			}
+		} finally {
+			Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_ORG_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_USER_ID, 100);
+			if (rt != null && rt.get_ID() > 0) rt.deleteEx(true, null);
+			if (ref != null && ref.get_ID() > 0) ref.deleteEx(true, null);
+			Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, origClientId);
+			Env.setContext(Env.getCtx(), Env.AD_ORG_ID, origOrgId);
+			Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, origRoleId);
+			Env.setContext(Env.getCtx(), Env.AD_USER_ID, origUserId);
 		}
 	}
 }

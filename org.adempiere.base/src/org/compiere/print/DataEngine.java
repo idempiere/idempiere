@@ -2540,18 +2540,21 @@ public class DataEngine
 							partExpr = "trl." + col.getColumnName();
 							isTranslated = true;
 						}
+						else if (!col.isVirtualColumn()
+							&& (col.getAD_Reference_ID() == DisplayType.TableDir
+								|| (col.getAD_Reference_ID() == DisplayType.Search && col.getAD_Reference_Value_ID() == 0))
+							&& col.getColumnName().endsWith("_ID"))
+						{
+							String embed = MLookupFactory.getLookup_TableDirEmbed(language, col.getColumnName(), tableAlias, col.getColumnName(), true);
+							partExpr = !Util.isEmpty(embed, true)
+								? "(" + embed + ")"
+								: DB.TO_CHAR(colExpr, col.getAD_Reference_ID(), language.getAD_Language());
+						}
 						else if (DisplayType.isDate(col.getAD_Reference_ID())
 							|| DisplayType.isNumeric(col.getAD_Reference_ID())
 							|| DisplayType.isID(col.getAD_Reference_ID()))
 						{
 							partExpr = DB.TO_CHAR(colExpr, col.getAD_Reference_ID(), language.getAD_Language());
-						}
-						else if ((col.getAD_Reference_ID() == DisplayType.TableDir
-								|| (col.getAD_Reference_ID() == DisplayType.Search && col.getAD_Reference_Value_ID() == 0))
-							&& col.getColumnName().endsWith("_ID"))
-						{
-							String embed = MLookupFactory.getLookup_TableDirEmbed(language, col.getColumnName(), tableAlias, col.getColumnName(), true);
-							partExpr = !Util.isEmpty(embed, true) ? "(" + embed + ")" : colExpr;
 						}
 						else if (DisplayType.isList(col.getAD_Reference_ID()) && col.getAD_Reference_Value_ID() > 0)
 						{
