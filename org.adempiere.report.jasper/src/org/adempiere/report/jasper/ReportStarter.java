@@ -225,8 +225,9 @@ public class ReportStarter implements ProcessCall, ClientProcess
     	Object recordCounts = null;
         int AD_PInstance_ID=pi.getAD_PInstance_ID();
         int Record_ID=pi.getRecord_ID();
+        String Record_UU=pi.getRecord_UU();
 
-        if (log.isLoggable(Level.INFO)) log.info( "Name="+pi.getTitle()+"  AD_PInstance_ID="+AD_PInstance_ID+" Record_ID="+Record_ID);
+        if (log.isLoggable(Level.INFO)) log.info( "Name="+pi.getTitle()+"  AD_PInstance_ID="+AD_PInstance_ID+" Record_ID="+Record_ID+(Util.isEmpty(Record_UU, true) ? "" : " Record_UU="+Record_UU));
         String trxName = trx != null ? trx.getTrxName() : null;
         ReportInfo reportInfo = getReportInfo(pi, trxName);
         List<JasperPrint> jasperPrintList = new ArrayList<JasperPrint>();
@@ -345,6 +346,8 @@ public class ReportStarter implements ProcessCall, ClientProcess
 
             if (Record_ID > 0)
             	params.put("RECORD_ID", Integer.valueOf( Record_ID));
+            if (!Util.isEmpty(Record_UU, true))
+            	params.put("RECORD_UU", Record_UU);
 
         	// contribution from Ricardo (ralexsander)
             // in iReports you can 'SELECT' AD_Client_ID, AD_Org_ID and AD_User_ID using only AD_PINSTANCE_ID

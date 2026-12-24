@@ -505,7 +505,8 @@ public class PrintFormatToJasperConverter {
 		if (isSubreport && !Util.isEmpty(queryResult.getKeyColumnName(), true)) {
 			addParameter(design, queryResult.getKeyColumnName(), queryResult.getKeyColumnClass(), false, null);
 		} else if (!isSubreport && format.isForm()) {
-			addParameter(design, "RECORD_ID", Integer.class, true, null);
+			Class<?> keyClass = queryResult.getKeyColumnClass() != null ? queryResult.getKeyColumnClass() : Integer.class;
+			addParameter(design, queryResult.getFormParameterName(), keyClass, true, null);
 		}
 	}
 

@@ -142,6 +142,10 @@ class PrintFormatQueryBuilder {
 			return keyColumnClass;
 		}
 
+		String getFormParameterName() {
+			return isUuidKeyColumn(keyColumnName, keyColumnClass) ? "RECORD_UU" : "RECORD_ID";
+		}
+
 		List<FieldInfo> getFields() {
 			return fields;
 		}
@@ -347,7 +351,8 @@ class PrintFormatQueryBuilder {
 				throw new IllegalStateException("Cannot resolve key column for form Print Format '"
 						+ format.getName() + "' (table " + baseTableName + ")");
 			}
-			whereParts.add(queryTableName + "." + filterColName + " = $P{RECORD_ID}");
+			String formParam = isUuidKeyColumn(filterColName, filterColClass) ? "RECORD_UU" : "RECORD_ID";
+			whereParts.add(queryTableName + "." + filterColName + " = $P{" + formParam + "}");
 		}
 
 		if (table.getColumn("AD_Client_ID") != null) {
@@ -557,6 +562,11 @@ class PrintFormatQueryBuilder {
 			}
 		}
 		return null;
+	}
+
+	private static boolean isUuidKeyColumn(String columnName, Class<?> columnClass) {
+		return String.class.equals(columnClass)
+				|| (columnName != null && columnName.toUpperCase().endsWith("_UU"));
 	}
 
 	private MColumn findColumnIgnoreCase(MTable table, String columnName) {

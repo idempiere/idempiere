@@ -48,6 +48,7 @@ import org.compiere.model.MOrder;
 import org.compiere.model.MProcess;
 import org.compiere.model.MReportView;
 import org.compiere.model.MTable;
+import org.compiere.model.MTestUU;
 import org.compiere.model.PO;
 import org.compiere.model.X_AD_ReportView_Col;
 import org.compiere.print.MPrintFormat;
@@ -1387,6 +1388,77 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 					"Unsupported DisplayLogic must fail closed with Boolean.FALSE:\n" + unsupportedBlock);
 		} finally {
 			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
+	@Test
+	public void testFormPrintFormatOnUuidKeyTable() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		MProcess process = null;
+		try {
+			MTable testUuTable = MTable.get(ctx, MTestUU.Table_Name, trxName);
+			assertNotNull(testUuTable, "TestUU table must exist");
+			assertTrue(testUuTable.isUUIDKeyTable(), "TestUU must be a UUID-key table");
+
+			MTestUU record = new MTestUU(ctx, PO.UUID_NEW_RECORD, trxName);
+			record.setName("UUID Form Print Test " + System.nanoTime());
+			record.saveEx();
+
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test UUID Key Form " + System.nanoTime());
+			pf.setAD_Table_ID(testUuTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(true);
+			pf.setIsTableBased(false);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			MPrintFormatItem nameItem = newItem(pf, "Name", 10);
+			nameItem.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			nameItem.setAD_Column_ID(testUuTable.getColumn(MTestUU.COLUMNNAME_Name).getAD_Column_ID());
+			nameItem.setIsCentrallyMaintained(false);
+			nameItem.setPrintName("Name: ");
+			nameItem.setMaxWidth(200);
+			nameItem.saveEx();
+
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			assertTrue(jrxml.contains("<parameter name=\"RECORD_UU\" class=\"java.lang.String\""),
+					"UUID-key form must declare String RECORD_UU parameter:\n" + jrxml);
+			assertFalse(jrxml.contains("<parameter name=\"RECORD_ID\" class=\"java.lang.Integer\""),
+					"UUID-key form must not declare Integer RECORD_ID parameter:\n" + jrxml);
+			assertTrue(jrxml.contains("TestUU.TestUU_UU = $P{RECORD_UU}"),
+					"UUID-key form SQL must filter by TestUU_UU = $P{RECORD_UU}:\n" + jrxml);
+
+			// Compile and run end-to-end via ReportStarter with Record_UU
+			File runDir = writeToTempDir(result, "pf_uuid_form_run_");
+			File mainFile = new File(runDir, result.getMainFileName());
+			process = setupJasperProcess(ctx, trxName, toFileUrl(mainFile));
+
+			ProcessInfo pi = new ProcessInfo(process.getName(), process.getAD_Process_ID());
+			pi.setClassName(ProcessUtil.JASPER_STARTER_CLASS);
+			pi.setAD_User_ID(getAD_User_ID());
+			pi.setAD_Client_ID(getAD_Client_ID());
+			pi.setPrintPreview(false);
+			pi.setIsBatch(true);
+			pi.setRecord_UU(record.getTestUU_UU());
+
+			ProcessUtil.startJavaProcess(ctx, pi, Trx.get(trxName, false), false);
+			assertFalse(pi.isError(), "ReportStarter failed on UUID-key form: " + pi.getSummary());
+			assertNotNull(pi.getPDFReport(), "Expected PDF output from ReportStarter for UUID-key form");
+			assertTrue(pi.getPDFReport().length() > 0, "Generated PDF for UUID-key form is empty");
+		} finally {
+			rollback();
+			deleteJasperProcess(ctx, process);
 			deletePrintFormat(pf);
 		}
 	}
