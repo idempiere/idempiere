@@ -1444,7 +1444,8 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 			DB.close(rs, pstmt);
 		}
 
-		InfoColumnVO[] infoCols = InfoColumnVO.create(ctx, iw.getInfoColumns());
+		TableInfo[] tableInfos = getInfoWindowTableInfos(ctx, iw);
+		InfoColumnVO[] infoCols = InfoColumnVO.create(ctx, iw.getInfoColumns(tableInfos));
 		ArrayList<MPrintFormatItem> list = new ArrayList<MPrintFormatItem>();
 		int seqNo = 1;
 		for (InfoColumnVO vo : infoCols)

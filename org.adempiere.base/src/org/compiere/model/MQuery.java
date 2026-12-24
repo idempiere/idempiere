@@ -94,7 +94,8 @@ public class MQuery implements Serializable, Cloneable
 			if (iw != null)
 			{
 				infoColumnNames = new HashSet<String>();
-				for (MInfoColumn ic : iw.getInfoColumns())
+				AccessSqlParser.TableInfo[] tableInfos = org.compiere.print.MPrintFormat.getInfoWindowTableInfos(ctx, iw);
+				for (MInfoColumn ic : iw.getInfoColumns(tableInfos))
 				{
 					if (!Util.isEmpty(ic.getColumnName(), true))
 						infoColumnNames.add(ic.getColumnName().toUpperCase());

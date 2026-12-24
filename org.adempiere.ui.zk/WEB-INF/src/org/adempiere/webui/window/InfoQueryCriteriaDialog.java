@@ -192,25 +192,7 @@ public class InfoQueryCriteriaDialog extends Window implements EventListener<Eve
 				infoWindow.getAD_InfoWindow_ID(), 0, ic.getColumnName(), ic.getNameTrl(),
 				ic.getAD_Reference_ID(), ic.getAD_Reference_Value_ID(),
 				ic.isMandatory(), false, ic.getPlaceHolderTrl(), ic.getEntityType());
-			if (ic.getAD_Val_Rule_ID() > 0) {
-				vo.ValidationCode = ic.getValidationCode();
-				if (vo.lookupInfo != null) {
-					vo.lookupInfo.ValidationCode = vo.ValidationCode;
-					vo.lookupInfo.IsValidated = false;
-				}
-			}
-			if (ic.getDisplayLogic() != null)
-				vo.DisplayLogic = ic.getDisplayLogic();
-			if (ic.getDefaultValue() != null)
-				vo.DefaultValue = ic.getDefaultValue();
-			if (ic.getDefaultValue2() != null)
-				vo.DefaultValue2 = ic.getDefaultValue2();
-			if (ic.getPlaceholder() != null)
-				vo.Placeholder = ic.getPlaceholder();
-			if (ic.getPlaceholder2() != null)
-				vo.Placeholder2 = ic.getPlaceholder2();
-			vo.Description = ic.getDescriptionTrl() != null ? ic.getDescriptionTrl() : "";
-			vo.Help = ic.getHelpTrl() != null ? ic.getHelpTrl() : "";
+			applyCriteriaMetadata(vo, ic, false);
 
 			GridField field = new GridField(vo);
 			WEditor editor = WebEditorFactory.getEditor(field, false);
@@ -226,8 +208,7 @@ public class InfoQueryCriteriaDialog extends Window implements EventListener<Eve
 					infoWindow.getAD_InfoWindow_ID(), 0, ic.getColumnName() + "_2", ic.getNameTrl(),
 					ic.getAD_Reference_ID(), ic.getAD_Reference_Value_ID(),
 					false, false, ic.getPlaceholder2(), ic.getEntityType());
-				if (ic.getDefaultValue2() != null)
-					vo2.DefaultValue = ic.getDefaultValue2();
+				applyCriteriaMetadata(vo2, ic, true);
 				GridField field2 = new GridField(vo2);
 				editor2 = WebEditorFactory.getEditor(field2, false);
 				editor2.addValueChangeListener(this);
@@ -297,6 +278,35 @@ public class InfoQueryCriteriaDialog extends Window implements EventListener<Eve
 		south.appendChild(confirmPanel);
 
 		addEventListener(Events.ON_CANCEL, this);
+	}
+
+	private static void applyCriteriaMetadata(GridFieldVO vo, InfoColumnVO ic, boolean isSecondary) {
+		if (ic.getAD_Val_Rule_ID() > 0) {
+			vo.ValidationCode = ic.getValidationCode();
+			if (vo.lookupInfo != null) {
+				vo.lookupInfo.ValidationCode = vo.ValidationCode;
+				vo.lookupInfo.IsValidated = false;
+			}
+		}
+		if (ic.getDisplayLogic() != null)
+			vo.DisplayLogic = ic.getDisplayLogic();
+		if (isSecondary) {
+			if (ic.getDefaultValue2() != null)
+				vo.DefaultValue = ic.getDefaultValue2();
+			if (ic.getPlaceholder2() != null)
+				vo.Placeholder = ic.getPlaceholder2();
+		} else {
+			if (ic.getDefaultValue() != null)
+				vo.DefaultValue = ic.getDefaultValue();
+			if (ic.getDefaultValue2() != null)
+				vo.DefaultValue2 = ic.getDefaultValue2();
+			if (ic.getPlaceholder() != null)
+				vo.Placeholder = ic.getPlaceholder();
+			if (ic.getPlaceholder2() != null)
+				vo.Placeholder2 = ic.getPlaceholder2();
+		}
+		vo.Description = ic.getDescriptionTrl() != null ? ic.getDescriptionTrl() : "";
+		vo.Help = ic.getHelpTrl() != null ? ic.getHelpTrl() : "";
 	}
 
 	private void updateDisplayLogic() {
