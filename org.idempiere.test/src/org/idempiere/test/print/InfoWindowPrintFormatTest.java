@@ -240,7 +240,23 @@ public class InfoWindowPrintFormatTest extends AbstractTestCase {
 			.getPrintData(Env.getCtx(), pf, outerQuery, false, null);
 		assertNotNull(pdOuter);
 		assertTrue(pdOuter.getRowCount() > 0, "Expected rows matching outer MQuery LIKE %Joe%");
-		assertTrue(pdOuter.getRowCount() <= pdAll.getRowCount());
+		assertTrue(pdOuter.getRowCount() < pdAll.getRowCount(),
+			"Outer MQuery LIKE %Joe% must filter out non-matching Business Partners");
+		String expectedJoeName = DB.getSQLValueStringEx(getTrxName(),
+			"SELECT Name FROM C_BPartner WHERE C_BPartner_ID=?", DictionaryIDs.C_BPartner.JOE_BLOCK.id);
+		assertNotNull(expectedJoeName);
+		List<String> outerNames = new java.util.ArrayList<>();
+		for (int i = 0; i < pdOuter.getRowCount(); i++) {
+			pdOuter.setRowIndex(i);
+			Object nameNode = pdOuter.getNode("Name");
+			assertTrue(nameNode instanceof PrintDataElement, "Expected Name node in outer filtered row " + i);
+			String nameVal = ((PrintDataElement) nameNode).getValueDisplay(pf.getLanguage());
+			assertTrue(nameVal != null && nameVal.toLowerCase().contains("joe"),
+				"Outer filtered row " + i + " should match %Joe%: " + nameVal);
+			outerNames.add(nameVal);
+		}
+		assertTrue(outerNames.contains(expectedJoeName),
+			"Outer filtered result should contain seed partner " + expectedJoeName + ": " + outerNames);
 
 		// Load with inner infoWindowFilter using bound parameter
 		AccessSqlParser parser = new AccessSqlParser("SELECT * FROM " + iw.getFromClause());
@@ -254,6 +270,18 @@ public class InfoWindowPrintFormatTest extends AbstractTestCase {
 		assertNotNull(pdInner);
 		assertEquals(pdOuter.getRowCount(), pdInner.getRowCount(),
 			"Inner bound filter and outer MQuery should return matching row counts");
+		List<String> innerNames = new java.util.ArrayList<>();
+		for (int i = 0; i < pdInner.getRowCount(); i++) {
+			pdInner.setRowIndex(i);
+			Object nameNode = pdInner.getNode("Name");
+			assertTrue(nameNode instanceof PrintDataElement, "Expected Name node in inner filtered row " + i);
+			String nameVal = ((PrintDataElement) nameNode).getValueDisplay(pf.getLanguage());
+			assertTrue(nameVal != null && nameVal.toLowerCase().contains("joe"),
+				"Inner filtered row " + i + " should match %Joe%: " + nameVal);
+			innerNames.add(nameVal);
+		}
+		assertEquals(outerNames, innerNames,
+			"Inner bound filter and outer MQuery should return the same matching Business Partner names");
 	}
 
 	@Test
@@ -682,15 +710,18 @@ public class InfoWindowPrintFormatTest extends AbstractTestCase {
 			childQuery.addRestriction("C_BPartner_ID", MQuery.EQUAL, DictionaryIDs.C_BPartner.C_AND_W.id);
 			PrintData childPd = new DataEngine(childFormat.getLanguage(), null)
 				.getPrintData(Env.getCtx(), childFormat, childQuery, false, null);
-			if (childPd != null && childPd.getRowCount() > 0) {
-				childPd.setRowIndex(0);
-				Object bpNode = childPd.getNode("C_BPartner_ID");
-				if (bpNode instanceof PrintDataElement pde) {
-					String bpDisplay = pde.getValueDisplay(childFormat.getLanguage());
-					assertFalse(String.valueOf(DictionaryIDs.C_BPartner.C_AND_W.id).equals(bpDisplay),
-						"Order Info C_BPartner_ID should display partner name, not raw ID: " + bpDisplay);
-				}
-			}
+			assertNotNull(childPd, "Expected child PrintData for Order Info");
+			assertTrue(childPd.getRowCount() > 0, "Expected Order Info rows for C&W Construction");
+			childPd.setRowIndex(0);
+			Object bpNode = childPd.getNode("C_BPartner_ID");
+			assertTrue(bpNode instanceof PrintDataElement,
+				"Expected C_BPartner_ID PrintDataElement node in child Order Info row");
+			String bpDisplay = ((PrintDataElement) bpNode).getValueDisplay(childFormat.getLanguage());
+			String expectedBpName = DB.getSQLValueStringEx(null,
+				"SELECT Name FROM C_BPartner WHERE C_BPartner_ID=?", DictionaryIDs.C_BPartner.C_AND_W.id);
+			assertNotNull(expectedBpName);
+			assertEquals(expectedBpName, bpDisplay,
+				"Order Info C_BPartner_ID should display partner name, not raw ID");
 
 			// Verify single-record Form + related info XLSX layout (no overwritten values or diagonal drift)
 			MQuery singleBpQuery = new MQuery("C_BPartner");
