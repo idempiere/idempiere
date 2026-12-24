@@ -1512,6 +1512,8 @@ DataStatusListener, IADTabpanel, IdSpace, IFieldEditorContainer
     		Events.sendEvent(this, new Event(ON_TOGGLE_EVENT, this));
     	}
     	else if (treePanel != null && event.getTarget() == treePanel.getTree()) {
+    		if (!event.isPropagatable())
+    			return;
     		Treeitem item =  treePanel.getTree().getSelectedItem();
     		if (item != null && item.getValue() != null)
     			navigateTo((DefaultTreeNode<MTreeNode>)item.getValue());

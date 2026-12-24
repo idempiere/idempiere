@@ -32,6 +32,7 @@ import org.adempiere.webui.component.ToolBarButton;
 import org.adempiere.webui.panel.ADForm;
 import org.adempiere.webui.panel.CustomForm;
 import org.adempiere.webui.panel.IFormController;
+import org.adempiere.webui.panel.TreeSearchPanel;
 import org.adempiere.webui.session.SessionManager;
 import org.adempiere.webui.theme.ThemeManager;
 import org.adempiere.webui.util.Icon;
@@ -56,7 +57,9 @@ import org.adempiere.webui.component.FlexHlayout;
 import org.zkoss.zul.Hlayout;
 import org.zkoss.zul.ListModel;
 import org.zkoss.zul.North;
+import org.zkoss.zul.Panelchildren;
 import org.zkoss.zul.Space;
+import org.zkoss.zul.Toolbar;
 import org.zkoss.zul.Tree;
 import org.zkoss.zul.TreeModel;
 import org.zkoss.zul.TreeNode;
@@ -89,6 +92,10 @@ public class WTreeMaintenance extends TreeMaintenance implements IFormController
 	
 	/** Center of {@link #mainLayout}. Tree of selected AD_Tree record from {@link #treeField}. */
 	private Tree			centerTree;
+	/** Search and move toolbar for {@link #centerTree}. */
+	private TreeSearchPanel	treeSearchPanel;
+	/** Expand/collapse toggle for {@link #centerTree}. */
+	private ToolBarButton	expandToggle;
 	/** East of {@link #mainLayout}. List of all tree node records. */
 	private Listbox			centerList	= new Listbox();
 
@@ -121,7 +128,6 @@ public class WTreeMaintenance extends TreeMaintenance implements IFormController
 		treeField.setSelectedIndex(0);
 		//
 		centerTree = new Tree();
-		centerTree.addEventListener(Events.ON_SELECT, this);
 		centerTree.addEventListener(Events.ON_DOUBLE_CLICK, this);
 	}	//	preInit
 	
@@ -222,10 +228,33 @@ public class WTreeMaintenance extends TreeMaintenance implements IFormController
 		//
 		Center center = new Center();
 		mainLayout.appendChild(center);	
-		center.appendChild(centerTree);
-		ZKUpdateUtil.setVflex(centerTree, "1");
-		ZKUpdateUtil.setHflex(centerTree, "1");
-		center.setAutoscroll(true);
+		org.zkoss.zul.Panel treePanel = new org.zkoss.zul.Panel();
+		ZKUpdateUtil.setWidth(treePanel, "100%");
+		ZKUpdateUtil.setHeight(treePanel, "100%");
+		center.appendChild(treePanel);
+
+		treeSearchPanel = new TreeSearchPanel(centerTree, Events.ON_SELECT, m_WindowNo, 0);
+		centerTree.addEventListener(Events.ON_SELECT, this);
+		Toolbar topToolbar = new Toolbar();
+		topToolbar.setMold("panel");
+		topToolbar.appendChild(treeSearchPanel);
+		treePanel.appendChild(topToolbar);
+
+		Panelchildren pc = new Panelchildren();
+		treePanel.appendChild(pc);
+		centerTree.setStyle("border: none");
+		ZKUpdateUtil.setWidth(centerTree, "100%");
+		ZKUpdateUtil.setVflex(centerTree, true);
+		pc.appendChild(centerTree);
+
+		Toolbar bottomToolbar = new Toolbar();
+		bottomToolbar.setMold("panel");
+		expandToggle = new ToolBarButton();
+		expandToggle.setMode("toggle");
+		expandToggle.setLabel(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "ExpandTree")));
+		expandToggle.addEventListener(Events.ON_CHECK, this);
+		bottomToolbar.appendChild(expandToggle);
+		treePanel.appendChild(bottomToolbar);
 		
 		East east = new East();
 		mainLayout.appendChild(east);
@@ -290,6 +319,12 @@ public class WTreeMaintenance extends TreeMaintenance implements IFormController
 		}
 		else if (e.getTarget() == searchBox.getButton() || e.getTarget() == searchBox.getTextbox())
 			searchElement();
+		else if (e.getTarget() == expandToggle && Events.ON_CHECK.equals(e.getName())) {
+			if (expandToggle.isChecked())
+				TreeUtils.expandAll(centerTree);
+			else
+				TreeUtils.collapseAll(centerTree);
+		}
 	}
 
 	/**
@@ -375,6 +410,10 @@ public class WTreeMaintenance extends TreeMaintenance implements IFormController
 		centerList.setModel(model);
 		
 		//	Tree
+		if (treeSearchPanel != null)
+			treeSearchPanel.cancelMove();
+		if (expandToggle != null)
+			expandToggle.setChecked(false);
 		try {
 			centerTree.setModel(null);
 		} catch (Exception e) {
@@ -389,6 +428,8 @@ public class WTreeMaintenance extends TreeMaintenance implements IFormController
 		SimpleTreeModel.initADTree(centerTree, m_tree.getAD_Tree_ID(), m_WindowNo);
 		if (m_tree.isLoadAllNodesImmediately())
 			TreeUtils.collapseTree(centerTree, true);
+		if (treeSearchPanel != null)
+			treeSearchPanel.initialise();
 	}	//	action_fillTree
 	
 	/**
@@ -427,7 +468,11 @@ public class WTreeMaintenance extends TreeMaintenance implements IFormController
 	 */
 	private void onTreeSelection (Event e)
 	{
+		if (!e.isPropagatable())
+			return;
 		Treeitem ti = centerTree.getSelectedItem();
+		if (ti == null)
+			return;
 		DefaultTreeNode<?> stn = (DefaultTreeNode<?>) ti.getValue();
 		MTreeNode tn = (MTreeNode)stn.getData();
 		if (tn == null)

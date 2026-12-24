@@ -228,10 +228,9 @@ public class SimpleTreeModel extends org.zkoss.zul.DefaultTreeModel<Object> impl
 			tr = new Treerow();			
 			tr.setParent(ti);
 			if (isItemDraggable()) {
+				tr.setAttribute(TreeSearchPanel.TREE_ROW_MOVABLE, Boolean.TRUE);
 				//use different approach on mobile, dnd not working well
-				if (ClientInfo.isMobile()) {
-					tr.setAttribute(TreeSearchPanel.TREE_ROW_MOVABLE, Boolean.TRUE);
-				} else {
+				if (!ClientInfo.isMobile()) {
 					tr.setDraggable("true");
 				}
 			}
