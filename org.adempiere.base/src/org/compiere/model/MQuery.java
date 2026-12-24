@@ -1205,6 +1205,17 @@ public class MQuery implements Serializable, Cloneable
 	 * @return WhereClause record with where clause and parameters
 	 */
 	public SQLFragment getSQLFilter(boolean fullyQualified) {
+		return getSQLFilter(fullyQualified, null);
+	} // getWhereClause
+
+	/**
+	 * Create the resulting Query WHERE Clause, optionally omitting restrictions at the given indices.
+	 * 
+	 * @param fullyQualified fully qualified Table.ColumnName
+	 * @param excludeIndices optional set of restriction indices to omit (for example, already pushed down)
+	 * @return WhereClause record with where clause and parameters
+	 */
+	public SQLFragment getSQLFilter(boolean fullyQualified, Set<Integer> excludeIndices) {
 		List<Object> parameters = new ArrayList<>();
 		int currentDepth = 0;
 		boolean qualified = fullyQualified;
@@ -1215,11 +1226,17 @@ public class MQuery implements Serializable, Cloneable
 		if (!isActive())
 			return new SQLFragment(sb.toString(), parameters);
 
-		sb.append('(');
+		boolean firstEmitted = true;
 		for (int i = 0; i < m_list.size(); i++) {
+			if (excludeIndices != null && excludeIndices.contains(i))
+				continue;
 			Restriction r = (Restriction) m_list.get(i);
-			if (i != 0)
+			if (firstEmitted) {
+				sb.append('(');
+				firstEmitted = false;
+			} else {
 				sb.append(" ").append(r.andOrCondition).append(" ");
+			}
 
 			// NOT
 			sb.append(r.notCondition ? " NOT " : "");
@@ -1238,13 +1255,51 @@ public class MQuery implements Serializable, Cloneable
 			}
 		}
 
+		if (firstEmitted)
+			return new SQLFragment("", parameters);
+
 		// close brackets
 		for (; currentDepth > 0; currentDepth--) {
 			sb.append(')');
 		}
 		sb.append(')');
 		return new SQLFragment(sb.toString(), parameters);
-	} // getWhereClause
+	} // getSQLFilter
+
+	/**
+	 * Return the SQL filter for restriction {@code index} if it is a standalone top-level AND conjunct
+	 * (paren depth 0, not connected via OR or nested brackets to adjacent restrictions), or {@code null} otherwise.
+	 * 
+	 * @param index restriction index
+	 * @param fullyQualified fully qualified Table.ColumnName
+	 * @return standalone SQL filter (including leading NOT / EXISTS if set), or null if not safely separable
+	 */
+	public SQLFragment getStandaloneAndSQLFilter(int index, boolean fullyQualified) {
+		if (index < 0 || index >= m_list.size())
+			return null;
+		Restriction r = (Restriction) m_list.get(index);
+		if (r.joinDepth != 0)
+			return null;
+		if (index > 0 && (r.andOrCondition == null || !"AND".equalsIgnoreCase(r.andOrCondition.trim())))
+			return null;
+		if (index + 1 < m_list.size()) {
+			Restriction next = (Restriction) m_list.get(index + 1);
+			if (next.andOrCondition == null || !"AND".equalsIgnoreCase(next.andOrCondition.trim()))
+				return null;
+		}
+		boolean qualified = fullyQualified && m_TableName != null && !m_TableName.isEmpty();
+		SQLFragment rFilter = r.getSQLFilter(qualified ? m_TableName : null);
+		if (rFilter == null || Util.isEmpty(rFilter.sqlClause(), true))
+			return null;
+		String sql = rFilter.sqlClause();
+		if (r.existsCondition)
+			sql = "EXISTS " + sql;
+		if (r.notCondition)
+			sql = "NOT " + (r.existsCondition ? sql : "(" + sql + ")");
+		if (sql.equals(rFilter.sqlClause()))
+			return rFilter;
+		return new SQLFragment(sql, rFilter.parameters());
+	} // getStandaloneAndSQLFilter
 	
 	/**
 	 * 	Get printable Query Info

@@ -863,4 +863,62 @@ public class InfoWindowPrintFormatTest extends AbstractTestCase {
 				"Expected mapped ORDER BY clause in SQL: " + sql);
 		}
 	}
+
+	@Test
+	public void testDirectSqlRestrictionPushDownAndFallback() {
+		MInfoWindow iw = MInfoWindow.get("M_Product", getTrxName());
+		assertNotNull(iw, "Expected accessible M_Product Info Window in GardenWorld");
+
+		MPrintFormat pf = MPrintFormat.createFromInfoWindow(
+			Env.getCtx(), iw.getAD_InfoWindow_ID(), 0, "Product DirectSQL PF Test", false, getTrxName());
+		assertNotNull(pf);
+
+		// Keep only Name printed so Value is NOT in the default printed items
+		MPrintFormatItem[] items = pf.getAllItems();
+		for (MPrintFormatItem item : items) {
+			if (!"Name".equalsIgnoreCase(item.getColumnName())) {
+				item.setIsPrinted(false);
+				item.setSeqNo(0);
+				item.saveEx();
+			}
+		}
+		pf.reloadItems();
+
+		// Look up two active product Values/Names from GardenWorld seed data
+		String azaleaValue = DB.getSQLValueStringEx(getTrxName(),
+			"SELECT Value FROM M_Product WHERE M_Product_ID=?", DictionaryIDs.M_Product.AZALEA_BUSH.id);
+		String oakName = DB.getSQLValueStringEx(getTrxName(),
+			"SELECT Name FROM M_Product WHERE M_Product_ID=?", DictionaryIDs.M_Product.OAK.id);
+		assertNotNull(azaleaValue, "Expected active AZALEA_BUSH product Value");
+		assertNotNull(oakName, "Expected active OAK product Name");
+
+		// 1. Standalone top-level AND direct SQLFragment referencing unprinted M_Product.Value:
+		//    must push down into inner WHERE (no outer SQL error, parameter preserved)
+		MQuery pushDownQuery = new MQuery("M_Product");
+		pushDownQuery.addRestriction(new SQLFragment("M_Product.Value = ?", List.of(azaleaValue)));
+		PrintData pdPushDown = new DataEngine(pf.getLanguage(), getTrxName())
+			.getPrintData(Env.getCtx(), pf, pushDownQuery, false, null);
+		assertNotNull(pdPushDown, "Direct SQLFragment restriction should succeed when Value is unprinted");
+		assertEquals(1, pdPushDown.getRowCount(), "Expected single matching product row");
+		String pushDownSql = pdPushDown.getSQLClause().sqlClause();
+		assertFalse(pushDownSql.contains(") M_Product WHERE"),
+			"Standalone AND direct base-table restriction should be pushed into inner WHERE: " + pushDownSql);
+		assertTrue(pdPushDown.getSQLClause().parameters().contains(azaleaValue),
+			"Bound parameter must be preserved after push-down");
+
+		// 2. OR-coupled direct SQLFragment referencing unprinted M_Product.Value:
+		//    must fall back to projecting Value into derived table and keep OR in outer WHERE
+		MQuery orQuery = new MQuery("M_Product");
+		orQuery.addRestriction(new SQLFragment("M_Product.Value = ?", List.of(azaleaValue)), true, 0);
+		orQuery.addRestriction(new SQLFragment("M_Product.Name = ?", List.of(oakName)), false, 0);
+		PrintData pdOr = new DataEngine(pf.getLanguage(), getTrxName())
+			.getPrintData(Env.getCtx(), pf, orQuery, false, null);
+		assertNotNull(pdOr, "OR-coupled direct SQLFragment restrictions should project unprinted columns");
+		assertEquals(2, pdOr.getRowCount(), "Expected two matching rows for OR query");
+		String orSql = pdOr.getSQLClause().sqlClause();
+		assertTrue(orSql.contains(" OR "), "OR grouping must stay intact in outer WHERE: " + orSql);
+		assertTrue(pdOr.getSQLClause().parameters().contains(azaleaValue)
+			&& pdOr.getSQLClause().parameters().contains(oakName),
+			"All bound parameters must be preserved in fallback outer WHERE");
+	}
 }

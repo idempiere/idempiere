@@ -29,11 +29,14 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.Set;
 import java.util.logging.Level;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -1184,8 +1187,19 @@ public class DataEngine
 		String[] baseKeyCols = baseTable != null ? baseTable.getKeyColumns() : null;
 		String parentKeyCol = (baseKeyCols != null && baseKeyCols.length == 1) ? baseKeyCols[0] : null;
 		String parentKeyAlias = null;
+		String keyTableAlias = (tableInfos.length > 0 && !Util.isEmpty(tableInfos[0].getSynonym(), true))
+			? tableInfos[0].getSynonym()
+			: tableName;
+		String pushDownAlias = (tableInfos.length > 0 && tableName.equalsIgnoreCase(tableInfos[0].getTableName()))
+			? keyTableAlias
+			: null;
 
-		// Ensure columns referenced by outer MQuery restrictions are projected from inner view
+		// Ensure columns referenced by outer MQuery restrictions are projected from inner view;
+		// standalone top-level AND direct/EXISTS restrictions on base-table columns are pushed
+		// into the inner WHERE clause so DISTINCT/GROUP BY semantics and query plans stay intact.
+		Set<Integer> pushedDownIndices = new LinkedHashSet<>();
+		List<SQLFragment> pushedDownFilters = new ArrayList<>();
+		Set<String> extraBaseCols = new LinkedHashSet<>();
 		if (query != null && query.isActive())
 		{
 			for (int i = 0; i < query.getRestrictionCount(); i++)
@@ -1198,6 +1212,37 @@ public class DataEngine
 						innerCols.put(vo.getAD_InfoColumn_ID(), vo);
 					else if (parentKeyCol != null && parentKeyCol.equalsIgnoreCase(qCol))
 						needParentTableKey = true;
+				}
+				else
+				{
+					SQLFragment standalone = query.getStandaloneAndSQLFilter(i, true);
+					SQLFragment rf = standalone != null ? standalone : query.getSQLFilter(i, true);
+					if (rf == null || Util.isEmpty(rf.sqlClause(), true))
+						continue;
+					DirectRestrictionAnalysis analysis = analyzeDirectRestriction(
+						rf.sqlClause(), tableName, pushDownAlias, baseTable, firstVoByColName);
+					if (standalone != null && analysis.canPushDown())
+					{
+						pushedDownIndices.add(i);
+						pushedDownFilters.add(new SQLFragment(analysis.rewrittenSql(), rf.parameters()));
+					}
+					else
+					{
+						for (String colName : analysis.referencedColumns())
+						{
+							InfoColumnVO vo = firstVoByColName.get(colName.toUpperCase());
+							if (vo != null)
+								innerCols.put(vo.getAD_InfoColumn_ID(), vo);
+							else if (parentKeyCol != null && parentKeyCol.equalsIgnoreCase(colName))
+								needParentTableKey = true;
+							else if (pushDownAlias != null && baseTable != null)
+							{
+								MColumn baseCol = baseTable.getColumn(colName);
+								if (baseCol != null && !baseCol.isVirtualColumn())
+									extraBaseCols.add(baseCol.getColumnName());
+							}
+						}
+					}
 				}
 			}
 		}
@@ -1222,12 +1267,27 @@ public class DataEngine
 			}
 		}
 
+		if (!extraBaseCols.isEmpty())
+		{
+			Set<String> projectedAliases = new HashSet<>();
+			for (InfoColumnVO vo : innerCols.values())
+			{
+				String a = aliasById.get(vo.getAD_InfoColumn_ID());
+				if (!Util.isEmpty(a, true))
+					projectedAliases.add(a.toUpperCase());
+			}
+			if (parentKeyAlias != null)
+				projectedAliases.add(parentKeyAlias.toUpperCase());
+			extraBaseCols.removeIf(col -> projectedAliases.contains(col.toUpperCase()));
+		}
+
 		// Build inner inline view SELECT ... FROM ... WHERE ... [AccessSQL] [OtherClause]
 		List<Object> innerParams = new ArrayList<Object>();
 		StringBuilder innerSQL = new StringBuilder("SELECT ");
 		if (iw.isDistinct())
 			innerSQL.append("DISTINCT ");
-		if (innerCols.isEmpty() && !appendParentKey)
+		boolean hasInnerCol = !innerCols.isEmpty();
+		if (innerCols.isEmpty() && !appendParentKey && extraBaseCols.isEmpty())
 		{
 			innerSQL.append("1 AS dummy_col");
 		}
@@ -1276,12 +1336,17 @@ public class DataEngine
 
 		if (appendParentKey)
 		{
-			String keyTableAlias = (tableInfos.length > 0 && !Util.isEmpty(tableInfos[0].getSynonym(), true))
-				? tableInfos[0].getSynonym()
-				: tableName;
-			if (!innerCols.isEmpty())
+			if (hasInnerCol)
 				innerSQL.append(", ");
 			innerSQL.append(keyTableAlias).append(".").append(parentKeyCol).append(" AS ").append(parentKeyAlias);
+			hasInnerCol = true;
+		}
+		for (String extraCol : extraBaseCols)
+		{
+			if (hasInnerCol)
+				innerSQL.append(", ");
+			innerSQL.append(keyTableAlias).append(".").append(extraCol).append(" AS ").append(extraCol);
+			hasInnerCol = true;
 		}
 
 		String parsedFrom = fromClause;
@@ -1305,6 +1370,12 @@ public class DataEngine
 			innerWhereParts.add("(" + infoWindowFilter.sqlClause() + ")");
 			if (infoWindowFilter.parameters() != null && !infoWindowFilter.parameters().isEmpty())
 				innerParams.addAll(infoWindowFilter.parameters());
+		}
+		for (SQLFragment pushed : pushedDownFilters)
+		{
+			innerWhereParts.add("(" + pushed.sqlClause() + ")");
+			if (pushed.parameters() != null && !pushed.parameters().isEmpty())
+				innerParams.addAll(pushed.parameters());
 		}
 		if (!innerWhereParts.isEmpty())
 		{
@@ -1604,7 +1675,9 @@ public class DataEngine
 		{
 			if (!tableName.equals(query.getTableName()))
 				query.setTableName(tableName);
-			SQLFragment outerFilter = query.getSQLFilter(true);
+			SQLFragment outerFilter = pushedDownIndices.isEmpty()
+				? query.getSQLFilter(true)
+				: query.getSQLFilter(true, pushedDownIndices);
 			if (outerFilter != null && !Util.isEmpty(outerFilter.sqlClause(), true))
 			{
 				finalSQL.append(" WHERE ").append(outerFilter.sqlClause());
@@ -1769,6 +1842,230 @@ public class DataEngine
 			return (s.substring(0, lastTopLevelEnd) + tail.substring(0, m.start())).trim();
 		return s;
 	}	//	stripTrailingAlias
+
+	private static final Set<String> SQL_KEYWORDS = Set.of(
+		"AND", "OR", "NOT", "IS", "NULL", "IN", "LIKE", "ILIKE", "BETWEEN", "EXISTS",
+		"SELECT", "DISTINCT", "FROM", "WHERE", "JOIN", "INNER", "LEFT", "RIGHT", "OUTER", "ON",
+		"GROUP", "BY", "HAVING", "ORDER", "UNION", "ALL", "CASE", "WHEN", "THEN", "ELSE", "END",
+		"TRUE", "FALSE", "ASC", "DESC", "ESCAPE", "CAST", "AS", "FETCH", "FIRST", "ONLY", "ROW", "ROWS"
+	);
+
+	private record DirectRestrictionAnalysis(String rewrittenSql, boolean canPushDown, Set<String> referencedColumns) {}
+
+	private static boolean isSqlIdentStart(char ch)
+	{
+		return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
+	}
+
+	private static boolean isSqlIdentPart(char ch)
+	{
+		return isSqlIdentStart(ch) || (ch >= '0' && ch <= '9') || ch == '$';
+	}
+
+	private static boolean isPushableBaseColumn(String colName, String baseTableAlias,
+		MTable baseTable, Map<String, InfoColumnVO> firstVoByColName)
+	{
+		if (baseTable == null || Util.isEmpty(colName, true))
+			return false;
+		MColumn col = baseTable.getColumn(colName);
+		if (col == null || col.isVirtualColumn())
+			return false;
+		InfoColumnVO vo = firstVoByColName.get(colName.toUpperCase());
+		if (vo == null)
+			return true;
+		String expr = stripTrailingAlias(vo.getSelectClause());
+		if (Util.isEmpty(expr, true))
+			return false;
+		String trimmed = expr.trim();
+		return trimmed.equalsIgnoreCase(colName)
+			|| trimmed.equalsIgnoreCase(baseTableAlias + "." + colName);
+	}
+
+	/**
+	 * 	Scan a direct/EXISTS MQuery SQL restriction (skipping literals and comments) to collect
+	 * 	referenced base-table or Info Column identifiers and rewrite pushable references to
+	 * 	{@code baseTableAlias.colName} for inner WHERE push-down.
+	 */
+	private static DirectRestrictionAnalysis analyzeDirectRestriction(
+		String sql, String tableName, String baseTableAlias,
+		MTable baseTable, Map<String, InfoColumnVO> firstVoByColName)
+	{
+		if (Util.isEmpty(sql, true))
+			return new DirectRestrictionAnalysis(sql, false, Set.of());
+
+		StringBuilder rewritten = new StringBuilder(sql.length() + 16);
+		Set<String> refCols = new LinkedHashSet<>();
+		boolean canPushDown = baseTableAlias != null && baseTable != null;
+		int len = sql.length();
+		int i = 0;
+		int depth = 0;
+		int[] selectAtDepth = new int[32];
+		int selectDepth = 0;
+
+		while (i < len)
+		{
+			char ch = sql.charAt(i);
+			if (ch == '\'')
+			{
+				int start = i++;
+				while (i < len)
+				{
+					if (sql.charAt(i) == '\'')
+					{
+						if (i + 1 < len && sql.charAt(i + 1) == '\'')
+						{
+							i += 2;
+							continue;
+						}
+						i++;
+						break;
+					}
+					i++;
+				}
+				rewritten.append(sql, start, i);
+				continue;
+			}
+			if (ch == '"')
+			{
+				int start = i++;
+				while (i < len)
+				{
+					if (sql.charAt(i) == '"')
+					{
+						if (i + 1 < len && sql.charAt(i + 1) == '"')
+						{
+							i += 2;
+							continue;
+						}
+						i++;
+						break;
+					}
+					i++;
+				}
+				rewritten.append(sql, start, i);
+				continue;
+			}
+			if (ch == '-' && i + 1 < len && sql.charAt(i + 1) == '-')
+			{
+				int start = i;
+				i += 2;
+				while (i < len && sql.charAt(i) != '\n')
+					i++;
+				rewritten.append(sql, start, i);
+				continue;
+			}
+			if (ch == '/' && i + 1 < len && sql.charAt(i + 1) == '*')
+			{
+				int start = i;
+				i += 2;
+				while (i + 1 < len && !(sql.charAt(i) == '*' && sql.charAt(i + 1) == '/'))
+					i++;
+				i = (i + 1 < len) ? i + 2 : len;
+				rewritten.append(sql, start, i);
+				continue;
+			}
+			if (ch == '(')
+			{
+				depth++;
+				if (depth < selectAtDepth.length)
+					selectAtDepth[depth] = 0;
+				else
+					canPushDown = false;
+				rewritten.append(ch);
+				i++;
+				continue;
+			}
+			if (ch == ')')
+			{
+				if (depth > 0 && depth < selectAtDepth.length && selectAtDepth[depth] > 0)
+				{
+					selectDepth -= selectAtDepth[depth];
+					selectAtDepth[depth] = 0;
+				}
+				if (depth > 0)
+					depth--;
+				rewritten.append(ch);
+				i++;
+				continue;
+			}
+			if (isSqlIdentStart(ch))
+			{
+				int start = i++;
+				while (i < len && isSqlIdentPart(sql.charAt(i)))
+					i++;
+				String ident = sql.substring(start, i);
+				if (i < len && sql.charAt(i) == '.')
+				{
+					int dotIdx = i;
+					int j = i + 1;
+					if (j < len && isSqlIdentStart(sql.charAt(j)))
+					{
+						while (j < len && isSqlIdentPart(sql.charAt(j)))
+							j++;
+						String col = sql.substring(dotIdx + 1, j);
+						if (ident.equalsIgnoreCase(tableName))
+						{
+							refCols.add(col);
+							if (canPushDown && isPushableBaseColumn(col, baseTableAlias, baseTable, firstVoByColName))
+								rewritten.append(baseTableAlias).append('.').append(col);
+							else
+							{
+								canPushDown = false;
+								rewritten.append(ident).append('.').append(col);
+							}
+						}
+						else
+						{
+							rewritten.append(ident).append('.').append(col);
+						}
+						i = j;
+						continue;
+					}
+				}
+				String upper = ident.toUpperCase();
+				if ("SELECT".equals(upper))
+				{
+					if (depth < selectAtDepth.length)
+					{
+						selectAtDepth[depth]++;
+						selectDepth++;
+					}
+					else
+					{
+						canPushDown = false;
+					}
+					rewritten.append(ident);
+					continue;
+				}
+				int peek = i;
+				while (peek < len && Character.isWhitespace(sql.charAt(peek)))
+					peek++;
+				boolean isFuncCall = peek < len && sql.charAt(peek) == '(';
+				if (selectDepth == 0 && !isFuncCall && !SQL_KEYWORDS.contains(upper))
+				{
+					boolean inInfoCols = firstVoByColName.containsKey(upper);
+					boolean inBaseTable = baseTable != null && baseTable.getColumn(ident) != null;
+					if (inInfoCols || inBaseTable)
+					{
+						refCols.add(ident);
+						if (canPushDown && isPushableBaseColumn(ident, baseTableAlias, baseTable, firstVoByColName))
+							rewritten.append(baseTableAlias).append('.').append(ident);
+						else
+						{
+							canPushDown = false;
+							rewritten.append(ident);
+						}
+						continue;
+					}
+				}
+				rewritten.append(ident);
+				continue;
+			}
+			rewritten.append(ch);
+			i++;
+		}
+		return new DirectRestrictionAnalysis(rewritten.toString(), canPushDown, refCols);
+	}	//	analyzeDirectRestriction
 
 	/**
 	 * 	Extract base column name from a restriction column expression (strips TRUNC(...) and table prefix).
