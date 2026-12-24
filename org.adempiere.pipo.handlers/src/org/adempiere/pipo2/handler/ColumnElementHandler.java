@@ -256,8 +256,9 @@ public class ColumnElementHandler extends AbstractElementHandler {
 				columnName = columnName.toLowerCase();
 			}
 
-			rst = md.getTables(catalog, schema, tableName,
-					new String[] { "TABLE" });
+			// PostgreSQL JDBC reports partitioned tables with their own type
+			String[] types = DB.isPostgreSQL() ? new String[] {"TABLE", "PARTITIONED TABLE"} : new String[] {"TABLE"};
+			rst = md.getTables(catalog, schema, tableName, types);
 			if (!rst.next()) {
 				// table doesn't exist
 				sql = table.getSQLCreate();
