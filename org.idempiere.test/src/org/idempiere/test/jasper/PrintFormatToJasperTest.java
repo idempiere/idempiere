@@ -777,6 +777,57 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		}
 	}
 
+	@Test
+	public void testFieldToFieldDisplayLogicComparison() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test FieldToField DisplayLogic " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(true);
+			pf.setIsTableBased(false);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			MPrintFormatItem eqItem = newItem(pf, "SameBPartner", 10);
+			eqItem.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			eqItem.setIsCentrallyMaintained(false);
+			eqItem.setPrintName("Same BP");
+			eqItem.setDisplayLogic("@C_BPartner_ID@=@Bill_BPartner_ID@");
+			eqItem.setMaxWidth(100);
+			eqItem.saveEx();
+
+			MPrintFormatItem neqItem = newItem(pf, "DiffBPartner", 20);
+			neqItem.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			neqItem.setIsCentrallyMaintained(false);
+			neqItem.setPrintName("Different BP");
+			neqItem.setDisplayLogic("@C_BPartner_ID@!=@Bill_BPartner_ID@");
+			neqItem.setMaxWidth(100);
+			neqItem.saveEx();
+
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			String expectedEq = "($F{Bill_BPartner_ID} != null ? String.valueOf($F{Bill_BPartner_ID}) : \"\").equals(($F{C_BPartner_ID} != null ? String.valueOf($F{C_BPartner_ID}) : \"\"))";
+			assertTrue(jrxml.contains("Boolean.valueOf(" + expectedEq + ")"),
+					"Field-to-field = comparison must normalize both operands null-safely:\n" + jrxml);
+			assertTrue(jrxml.contains("Boolean.valueOf(!" + expectedEq + ")"),
+					"Field-to-field != comparison must normalize both operands null-safely:\n" + jrxml);
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
 	private void deletePrintFormat(MPrintFormat pf) {
 		if (pf == null || pf.get_ID() <= 0)
 			return;

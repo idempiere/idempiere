@@ -632,12 +632,15 @@ class PrintFormatExpressionBuilder {
 			return "(" + leftExpr + " " + javaOp + " " + rightExpr + ")";
 		}
 
-		String leftStr = "String.valueOf(" + leftExpr + ")";
+		String leftStr = "(" + leftExpr + " != null ? String.valueOf(" + leftExpr + ") : \"\")";
+		String rightStr = rightIsToken
+				? "(" + rightExpr + " != null ? String.valueOf(" + rightExpr + ") : \"\")"
+				: rightExpr;
 		if ("=".equals(op)) {
-			return rightExpr + ".equals(" + leftStr + ")";
+			return rightStr + ".equals(" + leftStr + ")";
 		}
 		if ("!=".equals(op) || "<>".equals(op)) {
-			return "!" + rightExpr + ".equals(" + leftStr + ")";
+			return "!" + rightStr + ".equals(" + leftStr + ")";
 		}
 		return null;
 	}
