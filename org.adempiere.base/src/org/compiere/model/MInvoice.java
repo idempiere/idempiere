@@ -22,6 +22,7 @@ import java.math.RoundingMode;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -54,6 +55,7 @@ import org.compiere.util.Env;
 import org.compiere.util.KeyNamePair;
 import org.compiere.util.Msg;
 import org.compiere.util.TimeUtil;
+import org.compiere.util.Trx;
 import org.compiere.util.Util;
 import org.idempiere.print.ReportContentRequest;
 import org.eevolution.model.MPPProductBOM;
@@ -256,6 +258,38 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 		int C_DocTypeTarget_ID, boolean isSOTrx, boolean counter,
 		String trxName, boolean setOrder, String documentNo)
 	{
+		return copyFrom(from, dateDoc, dateAcct, C_DocTypeTarget_ID, isSOTrx,
+				counter, trxName, setOrder, documentNo, false);
+	}
+
+	private static MInvoice copyFrom (MInvoice from, Timestamp dateDoc, Timestamp dateAcct,
+		int C_DocTypeTarget_ID, boolean isSOTrx, boolean counter,
+		String trxName, boolean setOrder, String documentNo, boolean reversal)
+	{
+		CopyState copyState = counter ? new CopyState(from) : null;
+		String copyTrxName = trxName;
+		if (copyTrxName == null || copyTrxName.isEmpty())
+			copyTrxName = from.get_TrxName();
+		Trx trx = getCopyTrx(copyTrxName);
+		Savepoint savepoint = setCopySavepoint(trx);
+		try
+		{
+			MInvoice invoice = copyFromInternal(from, dateDoc, dateAcct, C_DocTypeTarget_ID, isSOTrx,
+					counter, copyTrxName, setOrder, documentNo, reversal);
+			releaseCopySavepoint(trx, savepoint);
+			return invoice;
+		}
+		catch (RuntimeException e)
+		{
+			rollbackCopy(trx, savepoint, e, copyState);
+			throw e;
+		}
+	}
+
+	private static MInvoice copyFromInternal (MInvoice from, Timestamp dateDoc, Timestamp dateAcct,
+		int C_DocTypeTarget_ID, boolean isSOTrx, boolean counter,
+		String trxName, boolean setOrder, String documentNo, boolean reversal)
+	{
 		MInvoice to = new MInvoice (from.getCtx(), 0, trxName);
 		PO.copyValues (from, to, from.getAD_Client_ID(), from.getAD_Org_ID());
 		to.set_ValueNoCheck ("C_Invoice_ID", I_ZERO);
@@ -288,6 +322,7 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 		to.setProcessed (false);
 		//[ 1633721 ] Reverse Documents- Processing=Y
 		to.setProcessing(false);
+		to.setReversal(reversal);
 		//	delete references
 		to.setIsSelfService(false);
 		if (!setOrder)
@@ -324,10 +359,96 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 			from.setRef_Invoice_ID(to.getC_Invoice_ID());
 
 		//	Lines
-		if (to.copyLinesFrom(from, counter, setOrder) == 0)
-			throw new IllegalStateException("Could not create Invoice Lines");
+		int expectedLineCount = from.getLines(false).length;
+		int copiedLineCount = to.copyLinesFrom(from, counter, setOrder);
+		if (expectedLineCount == 0 || copiedLineCount != expectedLineCount)
+			throw new AdempiereException(Msg.parseTranslation(from.getCtx(), "@Error@: @C_InvoiceLine_ID@"));
 
 		return to;
+	}
+
+	private static Trx getCopyTrx(String trxName)
+	{
+		return trxName == null || trxName.isEmpty() ? null : Trx.get(trxName, true);
+	}
+
+	private static Savepoint setCopySavepoint(Trx trx)
+	{
+		if (trx == null)
+			return null;
+		try
+		{
+			Savepoint savepoint = trx.setSavepoint(null);
+			if (savepoint == null)
+				throw new AdempiereException(Msg.parseTranslation(Env.getCtx(), "@Error@: @C_Invoice_ID@"));
+			return savepoint;
+		}
+		catch (SQLException e)
+		{
+			throw new AdempiereException(Msg.parseTranslation(Env.getCtx(), "@Error@: @C_Invoice_ID@"), e);
+		}
+	}
+
+	private static void releaseCopySavepoint(Trx trx, Savepoint savepoint)
+	{
+		if (trx == null || savepoint == null)
+			return;
+		try
+		{
+			trx.releaseSavepoint(savepoint);
+		}
+		catch (SQLException e)
+		{
+			s_log.log(Level.WARNING, "Could not release invoice copy savepoint", e);
+		}
+	}
+
+	private static class CopyState
+	{
+		private final MInvoice source;
+		private final int refInvoiceID;
+		private final MInvoiceLine[] lines;
+		private final int[] refInvoiceLineIDs;
+
+		private CopyState(MInvoice source)
+		{
+			this.source = source;
+			refInvoiceID = source.getRef_Invoice_ID();
+			lines = source.getLines(false);
+			refInvoiceLineIDs = new int[lines.length];
+			for (int i = 0; i < lines.length; i++)
+				refInvoiceLineIDs[i] = lines[i].getRef_InvoiceLine_ID();
+		}
+
+		private void restore()
+		{
+			source.setRef_Invoice_ID(refInvoiceID);
+			for (int i = 0; i < lines.length; i++)
+				lines[i].setRef_InvoiceLine_ID(refInvoiceLineIDs[i]);
+		}
+	}
+
+	private static void rollbackCopy(Trx trx, Savepoint savepoint, RuntimeException exception, CopyState copyState)
+	{
+		if (trx == null || savepoint == null)
+			return;
+		try
+		{
+			if (!trx.rollback(savepoint))
+			{
+				AdempiereException rollbackError = new AdempiereException(
+						Msg.parseTranslation(Env.getCtx(), "@Error@: @C_Invoice_ID@"));
+				exception.addSuppressed(rollbackError);
+				s_log.log(Level.SEVERE, rollbackError.getMessage(), rollbackError);
+			}
+			else if (copyState != null)
+				copyState.restore();
+		}
+		catch (SQLException e)
+		{
+			exception.addSuppressed(e);
+			s_log.log(Level.SEVERE, "Could not roll back failed invoice copy", e);
+		}
 	}
 	
 	/** 
@@ -998,6 +1119,14 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 			line.setProcessed(false);
 			if (line.save(get_TrxName()))
 				count++;
+			else
+			{
+				String reason = CLogger.retrieveErrorString("");
+				String message = Msg.parseTranslation(getCtx(), "@Line@ " + fromLine.getLine());
+				if (reason != null && !reason.isEmpty())
+					message += ": " + reason;
+				throw new AdempiereException(message);
+			}
 			//	Cross Link
 			if (counter)
 			{
@@ -1010,7 +1139,7 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 			line.allocateLandedCosts();
 		}
 		if (fromLines.length != count)
-			log.log(Level.SEVERE, "Line difference - From=" + fromLines.length + " <> Saved=" + count);
+			throw new AdempiereException(Msg.parseTranslation(getCtx(), "@Error@: @C_InvoiceLine_ID@"));
 		return count;
 	}	//	copyLinesFrom
 
@@ -2721,16 +2850,15 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
 
 		//	Deep Copy
 		MInvoice reversal = null;
-		if (MSysConfig.getBooleanValue(MSysConfig.Invoice_ReverseUseNewNumber, true, getAD_Client_ID()))
-			reversal = copyFrom (this, reversalDateInvoiced, reversalDate, getC_DocType_ID(), isSOTrx(), false, get_TrxName(), true);
-		else 
-			reversal = copyFrom (this, reversalDateInvoiced, reversalDate, getC_DocType_ID(), isSOTrx(), false, get_TrxName(), true, getDocumentNo()+"^");
+		String documentNo = MSysConfig.getBooleanValue(MSysConfig.Invoice_ReverseUseNewNumber, true, getAD_Client_ID())
+				? null : getDocumentNo() + "^";
+		reversal = copyFrom (this, reversalDateInvoiced, reversalDate, getC_DocType_ID(),
+				isSOTrx(), false, get_TrxName(), true, documentNo, true);
 		if (reversal == null)
 		{
 			m_processMsg = "Could not create Invoice Reversal";
 			return null;
 		}
-		reversal.setReversal(true);
 
 		//	Reverse Line Qty
 		MInvoiceLine[] oLines = getLines(false);

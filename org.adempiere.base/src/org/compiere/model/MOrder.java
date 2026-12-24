@@ -22,6 +22,7 @@ import java.math.RoundingMode;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Hashtable;
@@ -51,6 +52,7 @@ import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
 import org.compiere.util.TimeUtil;
+import org.compiere.util.Trx;
 import org.compiere.util.Util;
 import org.eevolution.model.MPPProductBOM;
 import org.eevolution.model.MPPProductBOMLine;
@@ -79,6 +81,7 @@ public class MOrder extends X_C_Order implements DocAction
 	 *
 	 */
 	private static final long serialVersionUID = -7697599534971299336L;
+	private static final CLogger s_log = CLogger.getCLogger(MOrder.class);
 
 	/** Matching SELECT SQL template */
 	private static final String BASE_MATCHING_SQL =
@@ -348,6 +351,29 @@ public class MOrder extends X_C_Order implements DocAction
 		int C_DocTypeTarget_ID, boolean isSOTrx, boolean counter, boolean copyASI, 
 		String trxName)
 	{
+		CopyState copyState = counter ? new CopyState(from) : null;
+		String copyTrxName = trxName;
+		if (copyTrxName == null || copyTrxName.isEmpty())
+			copyTrxName = from.get_TrxName();
+		Trx trx = getCopyTrx(copyTrxName);
+		Savepoint savepoint = setCopySavepoint(trx);
+		try
+		{
+			MOrder order = copyFromInternal(from, dateDoc, C_DocTypeTarget_ID, isSOTrx, counter, copyASI, copyTrxName);
+			releaseCopySavepoint(trx, savepoint);
+			return order;
+		}
+		catch (RuntimeException e)
+		{
+			rollbackCopy(trx, savepoint, e, copyState);
+			throw e;
+		}
+	}
+
+	private static MOrder copyFromInternal (MOrder from, Timestamp dateDoc,
+		int C_DocTypeTarget_ID, boolean isSOTrx, boolean counter, boolean copyASI,
+		String trxName)
+	{
 		MOrder to = new MOrder (from.getCtx(), 0, trxName);
 		to.set_TrxName(trxName);
 		PO.copyValues(from, to, from.getAD_Client_ID(), from.getAD_Org_ID());
@@ -393,21 +419,107 @@ public class MOrder extends X_C_Order implements DocAction
 			to.setRef_Order_ID(0);
 		//
 		if (!to.save(trxName))
-			throw new IllegalStateException("Could not create Order");
+			throw new AdempiereException(Msg.parseTranslation(from.getCtx(), "@Error@: @C_Order_ID@"));
 		if (counter){
 			// save to other counter document can re-get refer document  
 			from.setRef_Order_ID(to.getC_Order_ID());
 			from.saveEx();
 		}
 
-		if (to.copyLinesFrom(from, counter, copyASI) == 0)
-			throw new IllegalStateException("Could not create Order Lines");
+		int expectedLineCount = from.getLines(false, null).length;
+		int copiedLineCount = to.copyLinesFrom(from, counter, copyASI);
+		if (expectedLineCount == 0 || copiedLineCount != expectedLineCount)
+			throw new AdempiereException(Msg.parseTranslation(from.getCtx(), "@Error@: @C_OrderLine_ID@"));
 		
 		// don't copy linked PO/SO
 		to.setLink_Order_ID(0);
 		
 		return to;
 	}	//	copyFrom
+
+	private static Trx getCopyTrx(String trxName)
+	{
+		return trxName == null || trxName.isEmpty() ? null : Trx.get(trxName, true);
+	}
+
+	private static Savepoint setCopySavepoint(Trx trx)
+	{
+		if (trx == null)
+			return null;
+		try
+		{
+			Savepoint savepoint = trx.setSavepoint(null);
+			if (savepoint == null)
+				throw new AdempiereException(Msg.parseTranslation(Env.getCtx(), "@Error@: @C_Order_ID@"));
+			return savepoint;
+		}
+		catch (SQLException e)
+		{
+			throw new AdempiereException(Msg.parseTranslation(Env.getCtx(), "@Error@: @C_Order_ID@"), e);
+		}
+	}
+
+	private static void releaseCopySavepoint(Trx trx, Savepoint savepoint)
+	{
+		if (trx == null || savepoint == null)
+			return;
+		try
+		{
+			trx.releaseSavepoint(savepoint);
+		}
+		catch (SQLException e)
+		{
+			s_log.log(Level.WARNING, "Could not release order copy savepoint", e);
+		}
+	}
+
+	private static class CopyState
+	{
+		private final MOrder source;
+		private final int refOrderID;
+		private final MOrderLine[] lines;
+		private final int[] refOrderLineIDs;
+
+		private CopyState(MOrder source)
+		{
+			this.source = source;
+			refOrderID = source.getRef_Order_ID();
+			lines = source.getLines(false, null);
+			refOrderLineIDs = new int[lines.length];
+			for (int i = 0; i < lines.length; i++)
+				refOrderLineIDs[i] = lines[i].getRef_OrderLine_ID();
+		}
+
+		private void restore()
+		{
+			source.setRef_Order_ID(refOrderID);
+			for (int i = 0; i < lines.length; i++)
+				lines[i].setRef_OrderLine_ID(refOrderLineIDs[i]);
+		}
+	}
+
+	private static void rollbackCopy(Trx trx, Savepoint savepoint, RuntimeException exception, CopyState copyState)
+	{
+		if (trx == null || savepoint == null)
+			return;
+		try
+		{
+			if (!trx.rollback(savepoint))
+			{
+				AdempiereException rollbackError = new AdempiereException(
+						Msg.parseTranslation(Env.getCtx(), "@Error@: @C_Order_ID@"));
+				exception.addSuppressed(rollbackError);
+				s_log.log(Level.SEVERE, rollbackError.getMessage(), rollbackError);
+			}
+			else if (copyState != null)
+				copyState.restore();
+		}
+		catch (SQLException e)
+		{
+			exception.addSuppressed(e);
+			s_log.log(Level.SEVERE, "Could not roll back failed order copy", e);
+		}
+	}
 		
     /**
      * UUID based Constructor
@@ -849,6 +961,14 @@ public class MOrder extends X_C_Order implements DocAction
 			line.setProcessed(false);
 			if (line.save(get_TrxName()))
 				count++;
+			else
+			{
+				String reason = CLogger.retrieveErrorString("");
+				String message = Msg.parseTranslation(getCtx(), "@Line@ " + fromLines[i].getLine());
+				if (reason != null && !reason.isEmpty())
+					message += ": " + reason;
+				throw new AdempiereException(message);
+			}
 			//	Cross Link
 			if (counter)
 			{
@@ -857,7 +977,7 @@ public class MOrder extends X_C_Order implements DocAction
 			}
 		}
 		if (fromLines.length != count)
-			log.log(Level.SEVERE, "Line difference - From=" + fromLines.length + " <> Saved=" + count);
+			throw new AdempiereException(Msg.parseTranslation(getCtx(), "@Error@: @C_OrderLine_ID@"));
 		return count;
 	}	//	copyLinesFrom
 	

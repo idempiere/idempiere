@@ -867,6 +867,18 @@ public class MOrderLine extends X_C_OrderLine
 		if (getC_Tax_ID() == 0)
 			setTax();
 
+		if (newRecord || is_ValueChanged(COLUMNNAME_C_Tax_ID))
+		{
+			MTax tax = new MTax(getCtx(), getC_Tax_ID(), get_TrxName());
+			if (tax.get_ID() > 0
+				&& ((getParent().isSOTrx() && MTax.SOPOTYPE_PurchaseTax.equals(tax.getSOPOType()))
+					|| (!getParent().isSOTrx() && MTax.SOPOTYPE_SalesTax.equals(tax.getSOPOType()))))
+			{
+				log.saveError("Error", Msg.parseTranslation(getCtx(), "@Invalid@ @C_Tax_ID@ (@SOPOType@)"));
+				return false;
+			}
+		}
+
 		//	Set Line No
 		if (getLine() == 0)
 		{

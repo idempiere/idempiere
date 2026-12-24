@@ -25,6 +25,7 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -111,6 +112,7 @@ public class Trx
 	private static final Trx.TrxMonitor s_monitor = new Trx.TrxMonitor();
 	/** Transaction event listeners */
 	private final ConcurrentLinkedQueue<TrxEventListener> listeners = new ConcurrentLinkedQueue<TrxEventListener>();
+	private final Map<Savepoint, Collection<TrxEventListener>> m_savepointListeners = new ConcurrentHashMap<>();
 	
 	protected Exception trace;
 	
@@ -391,6 +393,7 @@ public class Trx
 				m_connection.rollback(savepoint);
 				if (log.isLoggable(Level.INFO)) log.info ("**** " + m_trxName);
 				m_changesMadeByEventListener = false;
+				discardTrxEventListenersAfterSavepoint(savepoint);
 				return true;
 			}
 		}
@@ -620,12 +623,39 @@ public class Trx
 			getConnection();
 		
 		if(m_connection != null) {
-			if (name != null)
-				return m_connection.setSavepoint(name);
-			else
-				return m_connection.setSavepoint();
+			Savepoint savepoint = name != null
+					? m_connection.setSavepoint(name)
+					: m_connection.setSavepoint();
+			if (savepoint != null)
+				m_savepointListeners.put(savepoint, new HashSet<>(listeners));
+			return savepoint;
 		} else {
 			return null;
+		}
+	}
+
+	private void discardTrxEventListenersAfterSavepoint(Savepoint savepoint)
+	{
+		Collection<TrxEventListener> savedListeners = m_savepointListeners.remove(savepoint);
+		if (savedListeners == null)
+			return;
+		for (TrxEventListener listener : listeners)
+		{
+			if (!savedListeners.contains(listener))
+			{
+				try
+				{
+					listener.afterRollback(this, true);
+				}
+				catch (RuntimeException e)
+				{
+					log.log(Level.SEVERE, "Could not discard transaction listener after savepoint rollback", e);
+				}
+				finally
+				{
+					listeners.remove(listener);
+				}
+			}
 		}
 	}
 
@@ -657,6 +687,7 @@ public class Trx
 	 */
 	public synchronized void releaseSavepoint(Savepoint savepoint) throws SQLException
 	{
+		m_savepointListeners.remove(savepoint);
 		if (DB.isOracle())
 		{
 			// Note: As of Oracle Database 10g, releaseSavepoint and
