@@ -911,16 +911,25 @@ public class PrintFormatToJasperConverter {
 		}
 		groupItems.sort(Comparator.comparingInt(MPrintFormatItem::getSeqNo));
 
-		List<JRDesignGroup> groups = new ArrayList<JRDesignGroup>();
+		Map<String, JRDesignGroup> groupsByName = new LinkedHashMap<String, JRDesignGroup>();
 		for (MPrintFormatItem gItem : groupItems) {
 			FieldInfo fi = queryResult.getFieldForItem(gItem.getAD_PrintFormatItem_ID());
+			String groupName = "Group_" + fi.getFieldName();
+			JRDesignGroup existingGroup = groupsByName.get(groupName);
+			if (existingGroup != null) {
+				if (gItem.isPageBreak()) {
+					existingGroup.setStartNewPage(true);
+				}
+				continue;
+			}
 			JRDesignGroup group = new JRDesignGroup();
-			group.setName("Group_" + fi.getFieldName());
+			group.setName(groupName);
 			group.setExpression(newExpr("$F{" + fi.getFieldName() + "}"));
 			group.setStartNewPage(gItem.isPageBreak());
 			design.addGroup(group);
-			groups.add(group);
+			groupsByName.put(groupName, group);
 		}
+		List<JRDesignGroup> groups = new ArrayList<JRDesignGroup>(groupsByName.values());
 
 		// Core aggregate functions (V1): Sum, Average, Count, Min, Max + RunningTotal
 		boolean showSymbols = tf == null || tf.isPrintFunctionSymbols();
@@ -1017,6 +1026,9 @@ public class PrintFormatToJasperConverter {
 
 	private void addAggregateVariable(JasperDesign design, String varName, FieldInfo fi,
 			CalculationEnum calc, ResetTypeEnum resetType, JRDesignGroup resetGroup) throws JRException {
+		if (design.getVariablesMap().containsKey(varName)) {
+			return;
+		}
 		JRDesignVariable var = new JRDesignVariable();
 		var.setName(varName);
 		var.setCalculation(calc);

@@ -888,6 +888,59 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		}
 	}
 
+	@Test
+	public void testRepeatedTabularColumnsReuseGroupsAndAggregateVariables() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test Repeated Tabular Columns " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(false);
+			pf.setIsTableBased(true);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			// Two items on C_BPartner_ID with IsGroupBy=Y (second sets IsPageBreak=Y)
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_C_BPartner_ID, 10, true, false, false, false, false, false, false, false, null);
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_C_BPartner_ID, 20, true, true, false, false, false, false, false, false, null);
+			// Two items on GrandTotal both with Sum and RunningTotal enabled
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_GrandTotal, 30, false, false, true, false, false, false, false, true, null);
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_GrandTotal, 40, false, false, true, false, false, false, false, true, null);
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			// Only one group declaration, preserving startNewPage from second item
+			int firstGroup = jrxml.indexOf("<group name=\"Group_C_BPartner_ID\"");
+			assertTrue(firstGroup > 0, "Missing Group_C_BPartner_ID:\n" + jrxml);
+			assertEquals(-1, jrxml.indexOf("<group name=\"Group_C_BPartner_ID\"", firstGroup + 1),
+					"Duplicate group declaration should not be emitted");
+			assertTrue(jrxml.contains("isStartNewPage=\"true\""), "Expected startNewPage preserved on reused group");
+
+			// Only one declaration each for GrandTotal_Sum and GrandTotal_RunningTotal
+			int firstSumVar = jrxml.indexOf("<variable name=\"GrandTotal_Sum\"");
+			assertTrue(firstSumVar > 0, "Missing GrandTotal_Sum variable");
+			assertEquals(-1, jrxml.indexOf("<variable name=\"GrandTotal_Sum\"", firstSumVar + 1),
+					"Duplicate GrandTotal_Sum variable should not be emitted");
+
+			int firstRtVar = jrxml.indexOf("<variable name=\"GrandTotal_RunningTotal\"");
+			assertTrue(firstRtVar > 0, "Missing GrandTotal_RunningTotal variable");
+			assertEquals(-1, jrxml.indexOf("<variable name=\"GrandTotal_RunningTotal\"", firstRtVar + 1),
+					"Duplicate GrandTotal_RunningTotal variable should not be emitted");
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
 	private void deletePrintFormat(MPrintFormat pf) {
 		if (pf == null || pf.get_ID() <= 0)
 			return;
