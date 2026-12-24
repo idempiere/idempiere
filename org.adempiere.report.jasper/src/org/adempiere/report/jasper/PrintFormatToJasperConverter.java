@@ -497,6 +497,7 @@ public class PrintFormatToJasperConverter {
 		addParameter(design, "AD_CLIENT_NAME", String.class, false, null);
 		addParameter(design, "AD_ORG_NAME", String.class, false, null);
 		addParameter(design, "AD_USER_NAME", String.class, false, null);
+		addParameter(design, "AD_ROLE_NAME", String.class, false, null);
 		addParameter(design, "COPY_INFO", String.class, false, "\"\"");
 		addParameter(design, "MULTI_PAGE_INFO", String.class, false, "\"\"");
 
@@ -805,7 +806,7 @@ public class PrintFormatToJasperConverter {
 				boolean isBelowItem = idx > 0;
 				FieldInfo fi = queryResult.getFieldForItem(item.getAD_PrintFormatItem_ID());
 				int h = item.getMaxHeight() > 0 ? item.getMaxHeight() : DEFAULT_ROW_HEIGHT;
-				String printWhen = exprBuilder.translateDisplayLogic(item.getDisplayLogic(), queryResult);
+				String printWhen = exprBuilder.translateDisplayLogic(item.getDisplayLogic(), queryResult, design);
 				if (item.isBarcode() && fi != null) {
 					h = item.getMaxHeight() > 0 ? item.getMaxHeight() : DEFAULT_BARCODE_HEIGHT;
 					JRDesignElement bc = createBarcodeElement(design, item, fi, col.x, y, col.width, h, queryResult);
@@ -1474,7 +1475,7 @@ public class PrintFormatToJasperConverter {
 					if (hasStretchingAbove) {
 						tfEl.setPositionType(PositionTypeEnum.FLOAT);
 					}
-					String printWhen = exprBuilder.translateDisplayLogic(item.getDisplayLogic(), queryResult);
+					String printWhen = exprBuilder.translateDisplayLogic(item.getDisplayLogic(), queryResult, design);
 					if (printWhen != null) {
 						tfEl.setPrintWhenExpression(newExpr(printWhen));
 					}
@@ -1556,7 +1557,7 @@ public class PrintFormatToJasperConverter {
 				if (hasStretchingAbove) {
 					element.setPositionType(PositionTypeEnum.FLOAT);
 				}
-				String printWhen = exprBuilder.translateDisplayLogic(item.getDisplayLogic(), queryResult);
+				String printWhen = exprBuilder.translateDisplayLogic(item.getDisplayLogic(), queryResult, design);
 				if (printWhen != null) {
 					element.setPrintWhenExpression(newExpr(printWhen));
 				}
@@ -1962,6 +1963,10 @@ public class PrintFormatToJasperConverter {
 			addSubreportParam(sub, "AD_CLIENT_ID", "$P{AD_CLIENT_ID}");
 			addSubreportParam(sub, "AD_USER_ID", "$P{AD_USER_ID}");
 			addSubreportParam(sub, "AD_ROLE_ID", "$P{AD_ROLE_ID}");
+			addSubreportParam(sub, "AD_CLIENT_NAME", "$P{AD_CLIENT_NAME}");
+			addSubreportParam(sub, "AD_ORG_NAME", "$P{AD_ORG_NAME}");
+			addSubreportParam(sub, "AD_USER_NAME", "$P{AD_USER_NAME}");
+			addSubreportParam(sub, "AD_ROLE_NAME", "$P{AD_ROLE_NAME}");
 			addSubreportParam(sub, "COPY_INFO", "$P{COPY_INFO}");
 			addSubreportParam(sub, "MULTI_PAGE_INFO", "$P{MULTI_PAGE_INFO}");
 		} catch (JRException e) {

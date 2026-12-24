@@ -23,6 +23,7 @@ package org.adempiere.report.jasper;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -36,6 +37,9 @@ import org.compiere.util.Language;
 import org.compiere.util.Msg;
 import org.compiere.util.Util;
 
+import net.sf.jasperreports.engine.JRParameter;
+import net.sf.jasperreports.engine.design.JasperDesign;
+
 /**
  * Generates Java 1.5-compatible, Jaspersoft Studio-safe JRXML expressions
  * using iDempiere's {@link MsgResourceBundle} ({@code str()}) and
@@ -47,8 +51,6 @@ class PrintFormatExpressionBuilder {
 	private static final Pattern TOKEN_PATTERN = Pattern.compile("@(\\*?[A-Za-z0-9_]+)@");
 	private static final Pattern PAGE_COUNT_TOKEN_PATTERN = Pattern.compile("@\\*PageCount@", Pattern.CASE_INSENSITIVE);
 	private static final Pattern NUMERIC_LITERAL = Pattern.compile("^-?\\d+(?:\\.\\d+)?$");
-	private static final Pattern SIMPLE_LOGIC_TERM = Pattern.compile(
-			"^\\s*@(\\*?[A-Za-z0-9_]+)@\\s*(!=|<>|>=|<=|=|!|\\^|>|<)\\s*('[^']*'|\"[^\"]*\"|@\\*?[A-Za-z0-9_]+@|[^'\"@\\s,&|()=!^<>~]+)\\s*$");
 
 	/**
 	 * Result of building a label expression that may require report-time evaluation
@@ -542,50 +544,32 @@ class PrintFormatExpressionBuilder {
 
 	/**
 	 * Translate standard iDempiere {@code DisplayLogic} into a Java boolean expression
-	 * for {@code <printWhenExpression>}. Returns {@code null} if empty or unsupported.
+	 * for {@code <printWhenExpression>}. Returns {@code null} only when {@code displayLogic}
+	 * is empty; returns {@code "Boolean.FALSE"} if a non-empty expression cannot be translated
+	 * so the element is suppressed rather than printed unconditionally.
 	 */
 	String translateDisplayLogic(String displayLogic, QueryResult queryResult) {
+		return translateDisplayLogic(displayLogic, queryResult, null);
+	}
+
+	/**
+	 * Translate standard iDempiere {@code DisplayLogic} into a Java boolean expression
+	 * for {@code <printWhenExpression>}, resolving both table fields and declared report
+	 * parameters (such as {@code @#AD_Client_ID@}, {@code @#AD_User_ID@}, {@code @#AD_Role_ID@}).
+	 * Returns {@code null} only when {@code displayLogic} is empty; returns {@code "Boolean.FALSE"}
+	 * if a non-empty expression cannot be translated.
+	 */
+	String translateDisplayLogic(String displayLogic, QueryResult queryResult, JasperDesign design) {
 		if (Util.isEmpty(displayLogic, true)) {
 			return null;
 		}
-		List<String> tokens = new ArrayList<String>();
-		List<String> operators = new ArrayList<String>();
-
-		StringBuilder current = new StringBuilder();
-		boolean inSingleQuote = false;
-		boolean inDoubleQuote = false;
-		for (int i = 0; i < displayLogic.length(); i++) {
-			char c = displayLogic.charAt(i);
-			if (c == '\'' && !inDoubleQuote) {
-				inSingleQuote = !inSingleQuote;
-				current.append(c);
-			} else if (c == '"' && !inSingleQuote) {
-				inDoubleQuote = !inDoubleQuote;
-				current.append(c);
-			} else if (!inSingleQuote && !inDoubleQuote && (c == '&' || c == '|')) {
-				tokens.add(current.toString());
-				current.setLength(0);
-				operators.add(c == '&' ? " && " : " || ");
-			} else {
-				current.append(c);
-			}
+		DisplayLogicParser parser = new DisplayLogicParser(displayLogic, queryResult, design);
+		String javaExpr = parser.parse();
+		if (javaExpr == null) {
+			log.warning("Suppressing element with unsupported DisplayLogic expression: " + displayLogic);
+			return "Boolean.FALSE";
 		}
-		tokens.add(current.toString());
-
-		String accumulated = null;
-		for (int i = 0; i < tokens.size(); i++) {
-			String javaTerm = translateLogicTerm(tokens.get(i), queryResult);
-			if (javaTerm == null) {
-				log.warning("Skipping unsupported DisplayLogic expression: " + displayLogic);
-				return null;
-			}
-			if (i == 0) {
-				accumulated = javaTerm;
-			} else {
-				accumulated = "(" + accumulated + operators.get(i - 1) + javaTerm + ")";
-			}
-		}
-		return "Boolean.valueOf(" + accumulated + ")";
+		return "Boolean.valueOf(" + javaExpr + ")";
 	}
 
 	private static final class LogicOperand {
@@ -607,41 +591,305 @@ class PrintFormatExpressionBuilder {
 		}
 	}
 
-	private String translateLogicTerm(String term, QueryResult queryResult) {
-		Matcher m = SIMPLE_LOGIC_TERM.matcher(term);
-		if (!m.matches()) {
-			return null;
-		}
-		String leftToken = m.group(1);
-		String op = m.group(2);
-		String rightToken = m.group(3);
+	private final class DisplayLogicParser {
+		private final String src;
+		private final int len;
+		private final QueryResult queryResult;
+		private final JasperDesign design;
+		private int pos;
 
-		LogicOperand left = resolveLogicOperand(leftToken, queryResult);
-		if (left == null) {
-			return null;
+		DisplayLogicParser(String src, QueryResult queryResult, JasperDesign design) {
+			this.src = src;
+			this.len = src.length();
+			this.queryResult = queryResult;
+			this.design = design;
+			this.pos = 0;
 		}
 
-		LogicOperand right;
-		if (rightToken.startsWith("@") && rightToken.endsWith("@")) {
-			String rightName = rightToken.substring(1, rightToken.length() - 1);
-			right = resolveLogicOperand(rightName, queryResult);
-			if (right == null) {
+		String parse() {
+			String expr = parseExpr();
+			skipWhitespace();
+			if (expr == null || pos != len) {
 				return null;
 			}
-		} else if ((rightToken.startsWith("'") && rightToken.endsWith("'"))
-				|| (rightToken.startsWith("\"") && rightToken.endsWith("\""))) {
-			String literal = rightToken.substring(1, rightToken.length() - 1);
-			right = new LogicOperand("\"" + escapeJavaString(literal) + "\"", String.class, false, false, false, literal);
-		} else if (NUMERIC_LITERAL.matcher(rightToken).matches()) {
-			right = new LogicOperand(rightToken, Double.class, false, false, true, rightToken);
-		} else {
-			right = new LogicOperand("\"" + escapeJavaString(rightToken) + "\"", String.class, false, false, false, rightToken);
+			return expr;
 		}
 
+		private String parseExpr() {
+			String left = parseUnary();
+			if (left == null) {
+				return null;
+			}
+			while (true) {
+				skipWhitespace();
+				if (pos < len && (src.charAt(pos) == '&' || src.charAt(pos) == '|')) {
+					String javaOp = src.charAt(pos) == '&' ? " && " : " || ";
+					pos++;
+					String right = parseUnary();
+					if (right == null) {
+						return null;
+					}
+					left = "(" + left + javaOp + right + ")";
+				} else {
+					break;
+				}
+			}
+			return left;
+		}
+
+		private String parseUnary() {
+			skipWhitespace();
+			if (pos >= len) {
+				return null;
+			}
+			if (pos + 1 < len && src.charAt(pos) == '$' && src.charAt(pos + 1) == '!') {
+				pos += 2;
+				String inner = parseUnary();
+				return inner != null ? "!(" + inner + ")" : null;
+			}
+			if (src.charAt(pos) == '!') {
+				pos++;
+				String inner = parseUnary();
+				return inner != null ? "!(" + inner + ")" : null;
+			}
+			if (matchesPrefixKeyword("NOT")) {
+				pos += 3;
+				String inner = parseUnary();
+				return inner != null ? "!(" + inner + ")" : null;
+			}
+			if (src.charAt(pos) == '(') {
+				pos++;
+				String inner = parseExpr();
+				skipWhitespace();
+				if (inner == null || pos >= len || src.charAt(pos) != ')') {
+					return null;
+				}
+				pos++;
+				return inner;
+			}
+			if (matchesStandaloneBoolean("true")) {
+				pos += 4;
+				return "true";
+			}
+			if (matchesStandaloneBoolean("false")) {
+				pos += 5;
+				return "false";
+			}
+			return parseComparison();
+		}
+
+		private String parseComparison() {
+			LogicOperand left = parseLeftOperand();
+			if (left == null) {
+				return null;
+			}
+			skipWhitespace();
+			String op = parseComparator();
+			if (op == null) {
+				return null;
+			}
+			boolean allowCsv = "=".equals(op) || "!=".equals(op) || "<>".equals(op) || "!".equals(op) || "^".equals(op);
+			boolean isRegex = "~".equals(op);
+
+			List<LogicOperand> rights = new ArrayList<LogicOperand>();
+			LogicOperand first = parseRightValue(allowCsv, isRegex);
+			if (first == null) {
+				return null;
+			}
+			rights.add(first);
+			if (allowCsv) {
+				while (true) {
+					skipWhitespace();
+					if (pos < len && src.charAt(pos) == ',') {
+						pos++;
+						LogicOperand next = parseRightValue(true, false);
+						if (next == null) {
+							return null;
+						}
+						rights.add(next);
+					} else {
+						break;
+					}
+				}
+			}
+
+			if (rights.size() > 1) {
+				StringBuilder sb = new StringBuilder();
+				for (int i = 0; i < rights.size(); i++) {
+					String eq = translateSingleComparison(left, "=", rights.get(i));
+					if (eq == null) {
+						return null;
+					}
+					if (i > 0) {
+						sb.append(" || ");
+					}
+					sb.append(eq);
+				}
+				return "=".equals(op) ? "(" + sb + ")" : "!(" + sb + ")";
+			}
+			return translateSingleComparison(left, op, rights.get(0));
+		}
+
+		private LogicOperand parseLeftOperand() {
+			skipWhitespace();
+			if (pos >= len) {
+				return null;
+			}
+			char c = src.charAt(pos);
+			if (c == '@') {
+				return parseVariableOperand();
+			}
+			if (c == '\'' || c == '"') {
+				return parseQuotedOperand();
+			}
+			int start = pos;
+			while (pos < len) {
+				char ch = src.charAt(pos);
+				if (Character.isWhitespace(ch) || ch == '&' || ch == '|' || ch == '(' || ch == ')'
+						|| ch == '=' || ch == '!' || ch == '^' || ch == '<' || ch == '>' || ch == '~' || ch == ',') {
+					break;
+				}
+				pos++;
+			}
+			if (pos == start) {
+				return null;
+			}
+			String raw = src.substring(start, pos);
+			if (NUMERIC_LITERAL.matcher(raw).matches()) {
+				return new LogicOperand(raw, Double.class, false, false, true, raw);
+			}
+			return new LogicOperand("\"" + escapeJavaString(raw) + "\"", String.class, false, false, false, raw);
+		}
+
+		private LogicOperand parseRightValue(boolean allowCsv, boolean isRegex) {
+			skipWhitespace();
+			if (pos >= len) {
+				return new LogicOperand("\"\"", String.class, false, false, false, "");
+			}
+			char c = src.charAt(pos);
+			if (c == '&' || c == '|' || c == ')' || (allowCsv && c == ',')) {
+				return new LogicOperand("\"\"", String.class, false, false, false, "");
+			}
+			if (c == '@') {
+				return parseVariableOperand();
+			}
+			if (c == '\'' || c == '"') {
+				return parseQuotedOperand();
+			}
+			int start = pos;
+			while (pos < len) {
+				char ch = src.charAt(pos);
+				if (ch == '&' || ch == '|' || ch == ')' || (allowCsv && ch == ',')) {
+					break;
+				}
+				if (!isRegex && (ch == '(' || ch == '=' || ch == '!' || ch == '^' || ch == '<' || ch == '>' || ch == '~')) {
+					return null;
+				}
+				pos++;
+			}
+			String raw = src.substring(start, pos).trim();
+			if (!isRegex && NUMERIC_LITERAL.matcher(raw).matches()) {
+				return new LogicOperand(raw, Double.class, false, false, true, raw);
+			}
+			return new LogicOperand("\"" + escapeJavaString(raw) + "\"", String.class, false, false, false, raw);
+		}
+
+		private LogicOperand parseVariableOperand() {
+			if (pos >= len || src.charAt(pos) != '@') {
+				return null;
+			}
+			int close = src.indexOf('@', pos + 1);
+			if (close <= pos + 1) {
+				return null;
+			}
+			String token = src.substring(pos + 1, close);
+			pos = close + 1;
+			return resolveLogicOperand(token, queryResult, design);
+		}
+
+		private LogicOperand parseQuotedOperand() {
+			char quote = src.charAt(pos);
+			int close = src.indexOf(quote, pos + 1);
+			if (close < 0) {
+				return null;
+			}
+			String literal = src.substring(pos + 1, close);
+			pos = close + 1;
+			return new LogicOperand("\"" + escapeJavaString(literal) + "\"", String.class, false, false, false, literal);
+		}
+
+		private String parseComparator() {
+			if (pos >= len) {
+				return null;
+			}
+			if (pos + 1 < len) {
+				String two = src.substring(pos, pos + 2);
+				if ("!=".equals(two) || "<>".equals(two) || ">=".equals(two) || "<=".equals(two)) {
+					pos += 2;
+					return two;
+				}
+			}
+			char c = src.charAt(pos);
+			if (c == '=' || c == '!' || c == '^' || c == '>' || c == '<' || c == '~') {
+				pos++;
+				return String.valueOf(c);
+			}
+			return null;
+		}
+
+		private boolean matchesPrefixKeyword(String keyword) {
+			int klen = keyword.length();
+			if (pos + klen >= len || !src.regionMatches(true, pos, keyword, 0, klen)) {
+				return false;
+			}
+			char next = src.charAt(pos + klen);
+			return Character.isWhitespace(next) || next == '(';
+		}
+
+		private boolean matchesStandaloneBoolean(String literal) {
+			int llen = literal.length();
+			if (pos + llen > len || !src.regionMatches(true, pos, literal, 0, llen)) {
+				return false;
+			}
+			if (pos + llen < len) {
+				char next = src.charAt(pos + llen);
+				if (Character.isLetterOrDigit(next) || next == '_') {
+					return false;
+				}
+			}
+			int lookahead = pos + llen;
+			while (lookahead < len && Character.isWhitespace(src.charAt(lookahead))) {
+				lookahead++;
+			}
+			if (lookahead < len) {
+				char next = src.charAt(lookahead);
+				if (next == '=' || next == '!' || next == '^' || next == '<' || next == '>' || next == '~') {
+					return false;
+				}
+			}
+			return true;
+		}
+
+		private void skipWhitespace() {
+			while (pos < len && Character.isWhitespace(src.charAt(pos))) {
+				pos++;
+			}
+		}
+	}
+
+	private String translateSingleComparison(LogicOperand left, String op, LogicOperand right) {
+		if ("~".equals(op)) {
+			return "java.util.regex.Pattern.matches(" + toStringExpr(right) + ", " + toStringExpr(left) + ")";
+		}
 		boolean isOrderingOp = ">".equals(op) || "<".equals(op) || ">=".equals(op) || "<=".equals(op);
-		boolean useNumeric = isOrderingOp
+		boolean leftIsNumeric = left.isPage || left.isNumericLiteral
+				|| (left.valueClass != null && Number.class.isAssignableFrom(left.valueClass));
+		boolean rightIsNumeric = right.isPage || right.isNumericLiteral
+				|| (right.valueClass != null && Number.class.isAssignableFrom(right.valueClass));
+		boolean useNumeric = (isOrderingOp && (leftIsNumeric || rightIsNumeric))
 				|| left.isPage || right.isPage
-				|| (right.isNumericLiteral && left.valueClass != null && Number.class.isAssignableFrom(left.valueClass));
+				|| (right.isNumericLiteral && left.valueClass != null && Number.class.isAssignableFrom(left.valueClass))
+				|| (left.isNumericLiteral && right.valueClass != null && Number.class.isAssignableFrom(right.valueClass));
 
 		if (useNumeric) {
 			String leftNum = toNumericExpr(left);
@@ -649,13 +897,13 @@ class PrintFormatExpressionBuilder {
 			if (leftNum != null && rightNum != null) {
 				return "(" + leftNum + " " + mapNumericOperator(op) + " " + rightNum + ")";
 			}
-			if (isOrderingOp) {
-				return null;
-			}
 		}
 
 		String leftStr = toStringExpr(left);
 		String rightStr = toStringExpr(right);
+		if (isOrderingOp) {
+			return "(" + leftStr + ".compareTo(" + rightStr + ") " + op + " 0)";
+		}
 		if ("=".equals(op)) {
 			return rightStr + ".equals(" + leftStr + ")";
 		}
@@ -665,13 +913,72 @@ class PrintFormatExpressionBuilder {
 		return null;
 	}
 
-	private LogicOperand resolveLogicOperand(String token, QueryResult queryResult) {
+	private LogicOperand resolveLogicOperand(String token, QueryResult queryResult, JasperDesign design) {
 		if ("*Page".equalsIgnoreCase(token) || "*PageCount".equalsIgnoreCase(token)) {
 			return new LogicOperand("$V{PAGE_NUMBER}", Integer.class, true, true, false, null);
 		}
 		FieldInfo fi = queryResult != null ? queryResult.getFieldByColumnName(token) : null;
 		if (fi != null) {
 			return new LogicOperand("$F{" + fi.getFieldName() + "}", fi.getValueClass(), true, false, false, null);
+		}
+		String normalized = token;
+		if (normalized.startsWith("#") || normalized.startsWith("$")) {
+			normalized = normalized.substring(1);
+		}
+		LogicOperand paramOp = resolveParameterOperand(normalized, design);
+		if (paramOp != null) {
+			return paramOp;
+		}
+		return null;
+	}
+
+	private LogicOperand resolveParameterOperand(String name, JasperDesign design) {
+		String mappedName = null;
+		Class<?> mappedClass = null;
+		if ("AD_Client_ID".equalsIgnoreCase(name)) {
+			mappedName = "AD_CLIENT_ID";
+			mappedClass = Integer.class;
+		} else if ("AD_User_ID".equalsIgnoreCase(name)) {
+			mappedName = "AD_USER_ID";
+			mappedClass = Integer.class;
+		} else if ("AD_Role_ID".equalsIgnoreCase(name)) {
+			mappedName = "AD_ROLE_ID";
+			mappedClass = Integer.class;
+		} else if ("AD_Language".equalsIgnoreCase(name) || "CURRENT_LANG".equalsIgnoreCase(name)) {
+			mappedName = "CURRENT_LANG";
+			mappedClass = String.class;
+		} else if ("AD_Client_Name".equalsIgnoreCase(name)) {
+			mappedName = "AD_CLIENT_NAME";
+			mappedClass = String.class;
+		} else if ("AD_Org_Name".equalsIgnoreCase(name)) {
+			mappedName = "AD_ORG_NAME";
+			mappedClass = String.class;
+		} else if ("AD_User_Name".equalsIgnoreCase(name)) {
+			mappedName = "AD_USER_NAME";
+			mappedClass = String.class;
+		} else if ("AD_Role_Name".equalsIgnoreCase(name)) {
+			mappedName = "AD_ROLE_NAME";
+			mappedClass = String.class;
+		}
+
+		if (mappedName != null) {
+			if (design == null || design.getParametersMap().containsKey(mappedName)) {
+				return new LogicOperand("$P{" + mappedName + "}", mappedClass, true, false, false, null);
+			}
+			return null;
+		}
+
+		if (design != null) {
+			Map<String, JRParameter> params = design.getParametersMap();
+			JRParameter exact = params.get(name);
+			if (exact != null && !exact.isSystemDefined()) {
+				return new LogicOperand("$P{" + exact.getName() + "}", exact.getValueClass(), true, false, false, null);
+			}
+			for (JRParameter p : params.values()) {
+				if (!p.isSystemDefined() && p.getName().equalsIgnoreCase(name)) {
+					return new LogicOperand("$P{" + p.getName() + "}", p.getValueClass(), true, false, false, null);
+				}
+			}
 		}
 		return null;
 	}

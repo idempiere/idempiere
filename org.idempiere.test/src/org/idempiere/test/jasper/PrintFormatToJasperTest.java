@@ -1187,6 +1187,162 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		}
 	}
 
+	@Test
+	public void testFullDisplayLogicGrammarAndFailClosedSuppression() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test Full DisplayLogic " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(true);
+			pf.setIsTableBased(false);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			// 1. Parentheses overriding left-to-right precedence
+			MPrintFormatItem parens = newItem(pf, "ParensLogic", 10);
+			parens.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			parens.setIsCentrallyMaintained(false);
+			parens.setPrintName("PARENS_TAG");
+			parens.setDisplayLogic("@IsSOTrx@=Y|(@GrandTotal@=0 & @PaymentRule@=X)");
+			parens.setMaxWidth(100);
+			parens.saveEx();
+
+			// 2. Unary negation (!, $!, NOT)
+			MPrintFormatItem negBang = newItem(pf, "NegBangLogic", 20);
+			negBang.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			negBang.setIsCentrallyMaintained(false);
+			negBang.setPrintName("NEGBANG_TAG");
+			negBang.setDisplayLogic("!(@IsSOTrx@=Y)");
+			negBang.setMaxWidth(100);
+			negBang.saveEx();
+
+			MPrintFormatItem negDollar = newItem(pf, "NegDollarLogic", 30);
+			negDollar.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			negDollar.setIsCentrallyMaintained(false);
+			negDollar.setPrintName("NEGDOLLAR_TAG");
+			negDollar.setDisplayLogic("$!(@Processed@=Y)");
+			negDollar.setMaxWidth(100);
+			negDollar.saveEx();
+
+			MPrintFormatItem negNot = newItem(pf, "NegNotLogic", 40);
+			negNot.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			negNot.setIsCentrallyMaintained(false);
+			negNot.setPrintName("NEGNOT_TAG");
+			negNot.setDisplayLogic("NOT (@IsSOTrx@=Y)");
+			negNot.setMaxWidth(100);
+			negNot.saveEx();
+
+			// 3. Comma-separated value lists (= and !)
+			MPrintFormatItem csvEq = newItem(pf, "CsvEqLogic", 50);
+			csvEq.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			csvEq.setIsCentrallyMaintained(false);
+			csvEq.setPrintName("CSVEQ_TAG");
+			csvEq.setDisplayLogic("@DocStatus@=CO,CL");
+			csvEq.setMaxWidth(100);
+			csvEq.saveEx();
+
+			MPrintFormatItem csvNe = newItem(pf, "CsvNeLogic", 60);
+			csvNe.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			csvNe.setIsCentrallyMaintained(false);
+			csvNe.setPrintName("CSVNE_TAG");
+			csvNe.setDisplayLogic("@DocStatus@!CO,CL");
+			csvNe.setMaxWidth(100);
+			csvNe.saveEx();
+
+			// 4. Regular expression match (~)
+			MPrintFormatItem regex = newItem(pf, "RegexLogic", 70);
+			regex.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			regex.setIsCentrallyMaintained(false);
+			regex.setPrintName("REGEX_TAG");
+			regex.setDisplayLogic("@DocumentNo@~'SO.*'");
+			regex.setMaxWidth(100);
+			regex.saveEx();
+
+			// 5. Context variables resolved as report parameters
+			MPrintFormatItem ctxVar = newItem(pf, "CtxVarLogic", 80);
+			ctxVar.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			ctxVar.setIsCentrallyMaintained(false);
+			ctxVar.setPrintName("CTXVAR_TAG");
+			ctxVar.setDisplayLogic("@#AD_Client_ID@=0 & @#AD_User_ID@>0");
+			ctxVar.setMaxWidth(100);
+			ctxVar.saveEx();
+
+			// 6. Ordering against non-numeric strings
+			MPrintFormatItem strOrder = newItem(pf, "StrOrderLogic", 90);
+			strOrder.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			strOrder.setIsCentrallyMaintained(false);
+			strOrder.setPrintName("STRORDER_TAG");
+			strOrder.setDisplayLogic("@DocumentNo@>'A'");
+			strOrder.setMaxWidth(100);
+			strOrder.saveEx();
+
+			// 7. Unsupported / unresolvable DisplayLogic must suppress (Boolean.FALSE), never print unconditionally
+			MPrintFormatItem unsupported = newItem(pf, "UnsupportedLogic", 100);
+			unsupported.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			unsupported.setIsCentrallyMaintained(false);
+			unsupported.setPrintName("UNSUPPORTED_TAG");
+			unsupported.setDisplayLogic("@UnknownColumn_XYZ@='Y'");
+			unsupported.setMaxWidth(100);
+			unsupported.saveEx();
+
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			String parensBlock = extractTextFieldBlock(jrxml, "PARENS_TAG");
+			assertTrue(parensBlock.contains("|| ((($F{GrandTotal} != null ? $F{GrandTotal}.doubleValue() : 0d) == 0) && \"X\".equals(($F{PaymentRule} != null ? String.valueOf($F{PaymentRule}) : \"\")))"),
+					"Parenthesized DisplayLogic must preserve grouping:\n" + parensBlock);
+
+			String negBangBlock = extractTextFieldBlock(jrxml, "NEGBANG_TAG");
+			assertTrue(negBangBlock.contains("Boolean.valueOf(!(\"Y\".equals(($F{IsSOTrx} != null ? String.valueOf($F{IsSOTrx}) : \"\"))))"),
+					"Unary ! negation must translate:\n" + negBangBlock);
+
+			String negDollarBlock = extractTextFieldBlock(jrxml, "NEGDOLLAR_TAG");
+			assertTrue(negDollarBlock.contains("Boolean.valueOf(!(\"Y\".equals(($F{Processed} != null ? String.valueOf($F{Processed}) : \"\"))))"),
+					"Unary $! negation must translate:\n" + negDollarBlock);
+
+			String negNotBlock = extractTextFieldBlock(jrxml, "NEGNOT_TAG");
+			assertTrue(negNotBlock.contains("Boolean.valueOf(!(\"Y\".equals(($F{IsSOTrx} != null ? String.valueOf($F{IsSOTrx}) : \"\"))))"),
+					"Unary NOT negation must translate:\n" + negNotBlock);
+
+			String csvEqBlock = extractTextFieldBlock(jrxml, "CSVEQ_TAG");
+			assertTrue(csvEqBlock.contains("(\"CO\".equals(($F{DocStatus} != null ? String.valueOf($F{DocStatus}) : \"\")) || \"CL\".equals(($F{DocStatus} != null ? String.valueOf($F{DocStatus}) : \"\")))"),
+					"CSV = list must expand to OR equality:\n" + csvEqBlock);
+
+			String csvNeBlock = extractTextFieldBlock(jrxml, "CSVNE_TAG");
+			assertTrue(csvNeBlock.contains("!(\"CO\".equals(($F{DocStatus} != null ? String.valueOf($F{DocStatus}) : \"\")) || \"CL\".equals(($F{DocStatus} != null ? String.valueOf($F{DocStatus}) : \"\")))"),
+					"CSV ! list must expand to negated OR equality:\n" + csvNeBlock);
+
+			String regexBlock = extractTextFieldBlock(jrxml, "REGEX_TAG");
+			assertTrue(regexBlock.contains("java.util.regex.Pattern.matches(\"SO.*\", ($F{DocumentNo} != null ? String.valueOf($F{DocumentNo}) : \"\"))"),
+					"Regex ~ operator must use Pattern.matches:\n" + regexBlock);
+
+			String ctxVarBlock = extractTextFieldBlock(jrxml, "CTXVAR_TAG");
+			assertTrue(ctxVarBlock.contains("$P{AD_CLIENT_ID}") && ctxVarBlock.contains("$P{AD_USER_ID}"),
+					"Context variables must resolve to declared report parameters:\n" + ctxVarBlock);
+
+			String strOrderBlock = extractTextFieldBlock(jrxml, "STRORDER_TAG");
+			assertTrue(strOrderBlock.contains("(($F{DocumentNo} != null ? String.valueOf($F{DocumentNo}) : \"\").compareTo(\"A\") > 0)"),
+					"Non-numeric string ordering must use compareTo:\n" + strOrderBlock);
+
+			String unsupportedBlock = extractTextFieldBlock(jrxml, "UNSUPPORTED_TAG");
+			assertTrue(unsupportedBlock.contains("<printWhenExpression><![CDATA[Boolean.FALSE]]></printWhenExpression>"),
+					"Unsupported DisplayLogic must fail closed with Boolean.FALSE:\n" + unsupportedBlock);
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
 	private void deletePrintFormat(MPrintFormat pf) {
 		if (pf == null || pf.get_ID() <= 0)
 			return;
