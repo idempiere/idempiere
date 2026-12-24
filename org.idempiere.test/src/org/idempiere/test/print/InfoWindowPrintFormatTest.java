@@ -773,4 +773,94 @@ public class InfoWindowPrintFormatTest extends AbstractTestCase {
 			}
 		}
 	}
+
+	@Test
+	public void testInfoWindowOrderByExpressionWithCommasAndQuotes() {
+		int bpTableId = MTable.getTable_ID("C_BPartner");
+		int origClientId = Env.getAD_Client_ID(Env.getCtx());
+		int origOrgId = Env.getAD_Org_ID(Env.getCtx());
+		int origRoleId = Env.getAD_Role_ID(Env.getCtx());
+		int origUserId = Env.getAD_User_ID(Env.getCtx());
+		MInfoWindow iw;
+		try {
+			Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_ORG_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_USER_ID, 100);
+
+			iw = new MInfoWindow(Env.getCtx(), 0, getTrxName());
+			iw.setName("Test OrderBy Expr Info PF");
+			iw.setAD_Table_ID(bpTableId);
+			iw.setFromClause("C_BPartner bp");
+			iw.setOrderByClause("COALESCE(bp.Name, bp.Value) DESC, COALESCE(bp.Description, 'a, ''b''') ASC, bp.Value");
+			iw.setIsValid(true);
+			iw.saveEx();
+
+			MInfoColumn keyCol = new MInfoColumn(iw);
+			keyCol.setName("Business Partner");
+			keyCol.setColumnName("C_BPartner_ID");
+			keyCol.setSelectClause("bp.C_BPartner_ID");
+			keyCol.setAD_Reference_ID(DisplayType.ID);
+			keyCol.setIsKey(true);
+			keyCol.setIsDisplayed(false);
+			keyCol.setSeqNo(10);
+			keyCol.saveEx();
+
+			MInfoColumn exprCol = new MInfoColumn(iw);
+			exprCol.setName("Display Name");
+			exprCol.setColumnName("DisplayName");
+			exprCol.setSelectClause("COALESCE(bp.Name, bp.Value)");
+			exprCol.setAD_Reference_ID(DisplayType.String);
+			exprCol.setIsDisplayed(true);
+			exprCol.setSeqNo(20);
+			exprCol.saveEx();
+
+			MInfoColumn quotedCol = new MInfoColumn(iw);
+			quotedCol.setName("Quoted Desc");
+			quotedCol.setColumnName("QuotedDesc");
+			quotedCol.setSelectClause("COALESCE(bp.Description, 'a, ''b''')");
+			quotedCol.setAD_Reference_ID(DisplayType.String);
+			quotedCol.setIsDisplayed(true);
+			quotedCol.setSeqNo(30);
+			quotedCol.saveEx();
+
+			MInfoColumn valCol = new MInfoColumn(iw);
+			valCol.setName("Search Key");
+			valCol.setColumnName("Value");
+			valCol.setSelectClause("bp.Value");
+			valCol.setAD_Reference_ID(DisplayType.String);
+			valCol.setIsDisplayed(true);
+			valCol.setSeqNo(40);
+			valCol.saveEx();
+
+			iw.setIsValid(true);
+			iw.saveEx();
+		} finally {
+			Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, origClientId);
+			Env.setContext(Env.getCtx(), Env.AD_ORG_ID, origOrgId);
+			Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, origRoleId);
+			Env.setContext(Env.getCtx(), Env.AD_USER_ID, origUserId);
+		}
+
+		MRole realRole = MRole.getDefault(Env.getCtx(), false);
+		MRole spyRole = Mockito.spy(realRole);
+		Mockito.doReturn(Boolean.TRUE).when(spyRole).getInfoAccess(iw.getAD_InfoWindow_ID());
+
+		try (MockedStatic<MRole> roleMock = Mockito.mockStatic(MRole.class, Mockito.CALLS_REAL_METHODS)) {
+			roleMock.when(() -> MRole.getDefault(Env.getCtx(), false)).thenReturn(spyRole);
+			roleMock.when(MRole::getDefault).thenReturn(spyRole);
+
+			MPrintFormat pf = MPrintFormat.createFromInfoWindow(
+				Env.getCtx(), iw.getAD_InfoWindow_ID(), 0, "OrderBy Expr Report", false, getTrxName());
+			assertNotNull(pf);
+
+			PrintData pd = new DataEngine(pf.getLanguage(), getTrxName())
+				.getPrintData(Env.getCtx(), pf, new MQuery("C_BPartner"), false, null);
+			assertNotNull(pd, "DataEngine must preserve OrderByClause expressions containing commas and quotes");
+			assertTrue(pd.getRowCount() > 0, "Expected Business Partner rows");
+			String sql = pd.getSQLClause().sqlClause();
+			assertTrue(sql.endsWith(" ORDER BY C_BPartner.DisplayName DESC, C_BPartner.QuotedDesc ASC, C_BPartner.Value"),
+				"Expected mapped ORDER BY clause in SQL: " + sql);
+		}
+	}
 }

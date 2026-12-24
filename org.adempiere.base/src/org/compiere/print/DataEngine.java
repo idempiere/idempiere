@@ -1789,13 +1789,51 @@ public class DataEngine
 	}	//	extractBaseColumnName
 
 	/**
+	 * 	Split a SQL expression list on top-level commas (outside parentheses and single-quoted literals).
+	 * 	@param sql SQL expression list
+	 * 	@return list of raw token substrings
+	 */
+	private static List<String> splitTopLevelCommas(String sql)
+	{
+		List<String> parts = new ArrayList<>();
+		int depth = 0;
+		boolean inQuote = false;
+		int start = 0;
+		for (int i = 0; i < sql.length(); i++)
+		{
+			char ch = sql.charAt(i);
+			if (ch == '\'')
+			{
+				if (inQuote && i + 1 < sql.length() && sql.charAt(i + 1) == '\'')
+					i++;
+				else
+					inQuote = !inQuote;
+			}
+			else if (!inQuote)
+			{
+				if (ch == '(')
+					depth++;
+				else if (ch == ')' && depth > 0)
+					depth--;
+				else if (ch == ',' && depth == 0)
+				{
+					parts.add(sql.substring(start, i));
+					start = i + 1;
+				}
+			}
+		}
+		parts.add(sql.substring(start));
+		return parts;
+	}	//	splitTopLevelCommas
+
+	/**
 	 * 	Map Info Window OrderByClause tokens to outer derived-table aliases.
 	 * 	Returns null if any token cannot be mapped cleanly to a projected column.
 	 */
 	private static String mapInfoWindowOrderBy(String orderByClause, String tableName,
 		Map<Integer, InfoColumnVO> innerCols, Map<Integer, String> aliasById)
 	{
-		String[] parts = orderByClause.split(",");
+		List<String> parts = splitTopLevelCommas(orderByClause);
 		StringBuilder sb = new StringBuilder();
 		for (String rawPart : parts)
 		{
