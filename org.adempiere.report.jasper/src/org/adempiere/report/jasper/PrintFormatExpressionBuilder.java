@@ -45,8 +45,48 @@ class PrintFormatExpressionBuilder {
 
 	private static final CLogger log = CLogger.getCLogger(PrintFormatExpressionBuilder.class);
 	private static final Pattern TOKEN_PATTERN = Pattern.compile("@(\\*?[A-Za-z0-9_]+)@");
+	private static final Pattern PAGE_COUNT_TOKEN_PATTERN = Pattern.compile("@\\*PageCount@", Pattern.CASE_INSENSITIVE);
 	private static final Pattern SIMPLE_LOGIC_TERM = Pattern.compile(
 			"^\\s*@(\\*?[A-Za-z0-9_]+)@\\s*(=|!=|<>|>=|<=|>|<)\\s*('[^']*'|\"[^\"]*\"|-?\\d+(?:\\.\\d+)?|@\\*?[A-Za-z0-9_]+@)\\s*$");
+
+	/**
+	 * Result of building a label expression that may require report-time evaluation
+	 * for {@code @*PageCount@} (either as a single report-evaluated field or split into
+	 * an immediate text field and a companion report-evaluated text field).
+	 */
+	static final class LabelExpression {
+		final String nowExpression;
+		final String reportExpression;
+		final boolean reportFirst;
+		final int reportExtraChars;
+
+		private LabelExpression(String nowExpression, String reportExpression, boolean reportFirst, int reportExtraChars) {
+			this.nowExpression = nowExpression;
+			this.reportExpression = reportExpression;
+			this.reportFirst = reportFirst;
+			this.reportExtraChars = reportExtraChars;
+		}
+
+		static LabelExpression nowOnly(String expr) {
+			return new LabelExpression(expr, null, false, 0);
+		}
+
+		static LabelExpression reportOnly(String expr) {
+			return new LabelExpression(null, expr, false, 0);
+		}
+
+		static LabelExpression split(String nowExpr, String reportExpr, boolean reportFirst, int reportExtraChars) {
+			return new LabelExpression(nowExpr, reportExpr, reportFirst, reportExtraChars);
+		}
+
+		boolean hasReportExpression() {
+			return reportExpression != null;
+		}
+
+		boolean isSplit() {
+			return nowExpression != null && reportExpression != null;
+		}
+	}
 
 	/**
 	 * Build a Studio-safe resource bundle lookup expression:
@@ -58,22 +98,66 @@ class PrintFormatExpressionBuilder {
 		return "(str(\"" + safeKey + "\") != null ? str(\"" + safeKey + "\") : \"" + safeFallback + "\")";
 	}
 
-	/**
-	 * Build label expression for a column header or text print format item.
-	 */
-	String buildLabelExpression(MPrintFormatItem item, MColumn column, Language lang,
-			QueryResult queryResult, String reportTitle) {
+	private String normalizeLabelTemplate(MPrintFormatItem item, Language lang) {
 		String printName = item.getPrintName(lang);
 		if (printName == null) {
-			printName = "";
+			return "";
 		}
-
 		// Match LayoutEngine: strip <s>...</s> summary-row suffix for non-function rows
 		int summaryTagStart = printName.indexOf("<s>");
 		int summaryTagEnd = summaryTagStart >= 0 ? printName.indexOf("</s>", summaryTagStart) : -1;
 		if (summaryTagStart >= 0 && summaryTagEnd > summaryTagStart) {
 			printName = printName.substring(0, summaryTagStart);
 		}
+		return printName;
+	}
+
+	/**
+	 * Build label expression parts, separating {@code @*PageCount@} into a report-time
+	 * component so it evaluates to total pages rather than the current page number.
+	 */
+	LabelExpression buildLabelExpressionParts(MPrintFormatItem item, MColumn column, Language lang,
+			QueryResult queryResult, String reportTitle) {
+		String printName = normalizeLabelTemplate(item, lang);
+		Matcher pcMatcher = PAGE_COUNT_TOKEN_PATTERN.matcher(printName);
+		if (!pcMatcher.find()) {
+			return LabelExpression.nowOnly(buildLabelExpression(item, column, lang, queryResult, reportTitle));
+		}
+
+		int pcStart = pcMatcher.start();
+		int pcEnd = pcMatcher.end();
+		boolean hasImmediateBefore = containsImmediateToken(printName.substring(0, pcStart), queryResult);
+		boolean hasImmediateAfter = containsImmediateToken(printName.substring(pcEnd), queryResult);
+
+		if (!hasImmediateBefore && !hasImmediateAfter) {
+			return LabelExpression.reportOnly(buildTokenizedExpression(printName, lang, queryResult, reportTitle, true));
+		}
+
+		if (hasImmediateBefore && !hasImmediateAfter) {
+			String nowTemplate = printName.substring(0, pcStart);
+			String reportTemplate = printName.substring(pcStart);
+			int extraChars = Math.max(0, reportTemplate.length() - (pcEnd - pcStart));
+			return LabelExpression.split(
+					buildTokenizedExpression(nowTemplate, lang, queryResult, reportTitle, false),
+					buildTokenizedExpression(reportTemplate, lang, queryResult, reportTitle, true),
+					false, extraChars);
+		}
+
+		// @*PageCount@ precedes an immediate token (e.g. "@*PageCount@ / @*Page@")
+		String reportTemplate = printName.substring(0, pcEnd);
+		String nowTemplate = printName.substring(pcEnd);
+		return LabelExpression.split(
+				buildTokenizedExpression(nowTemplate, lang, queryResult, reportTitle, false),
+				buildTokenizedExpression(reportTemplate, lang, queryResult, reportTitle, true),
+				true, pcStart);
+	}
+
+	/**
+	 * Build label expression for a column header or text print format item.
+	 */
+	String buildLabelExpression(MPrintFormatItem item, MColumn column, Language lang,
+			QueryResult queryResult, String reportTitle) {
+		String printName = normalizeLabelTemplate(item, lang);
 
 		// Match LayoutEngine: preserve custom PrintName (e.g. " - ", "Customer No\t:") even if
 		// IsCentrallyMaintained is true; only resolve via AD_Element/AD_Message when PrintName is
@@ -86,9 +170,9 @@ class PrintFormatExpressionBuilder {
 			}
 		}
 
-		// Parse @Token@ placeholders (e.g. @Page@, @*ReportName@, @*CurrentDateTime@, @ColumnName@)
+		// Parse @Token@ placeholders (e.g. @*Page@, @*ReportName@, @*CurrentDateTime@, @ColumnName@)
 		if (printName.contains("@")) {
-			return buildTokenizedExpression(printName, lang, queryResult, reportTitle);
+			return buildTokenizedExpression(printName, lang, queryResult, reportTitle, false);
 		}
 
 		if (Util.isEmpty(printName, false)) {
@@ -108,8 +192,31 @@ class PrintFormatExpressionBuilder {
 		return "\"" + escapeJavaString(normalizedPrintName) + "\"";
 	}
 
+	private boolean containsImmediateToken(String segment, QueryResult queryResult) {
+		if (Util.isEmpty(segment, true)) {
+			return false;
+		}
+		Matcher m = TOKEN_PATTERN.matcher(segment);
+		while (m.find()) {
+			String token = m.group(1);
+			if ("*Page".equalsIgnoreCase(token)) {
+				return true;
+			}
+			if (!"*PageCount".equalsIgnoreCase(token)
+					&& !"*ReportName".equalsIgnoreCase(token)
+					&& !"*CurrentDateTime".equalsIgnoreCase(token)
+					&& !"*Header".equalsIgnoreCase(token)
+					&& !"*CopyInfo".equalsIgnoreCase(token)
+					&& !"*MultiPageInfo".equalsIgnoreCase(token)
+					&& queryResult != null && queryResult.getFieldByColumnName(token) != null) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	private String buildTokenizedExpression(String template, Language lang,
-			QueryResult queryResult, String reportTitle) {
+			QueryResult queryResult, String reportTitle, boolean evaluatePageCount) {
 		Matcher m = TOKEN_PATTERN.matcher(template);
 		List<String> parts = new ArrayList<String>();
 		int lastEnd = 0;
@@ -118,7 +225,12 @@ class PrintFormatExpressionBuilder {
 				parts.add("\"" + escapeJavaString(template.substring(lastEnd, m.start())) + "\"");
 			}
 			String token = m.group(1);
-			if ("*Page".equalsIgnoreCase(token) || "*PageCount".equalsIgnoreCase(token)) {
+			if ("*Page".equalsIgnoreCase(token)) {
+				parts.add("String.valueOf($V{PAGE_NUMBER})");
+			} else if ("*PageCount".equalsIgnoreCase(token)) {
+				if (!evaluatePageCount) {
+					log.warning("Evaluating @*PageCount@ without report-time evaluation");
+				}
 				parts.add("String.valueOf($V{PAGE_NUMBER})");
 			} else if ("*ReportName".equalsIgnoreCase(token)) {
 				parts.add("\"" + escapeJavaString(reportTitle != null ? reportTitle : "") + "\"");

@@ -639,6 +639,79 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		}
 	}
 
+	@Test
+	public void testPageAndPageCountEvaluationTime() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test PageCount EvalTime " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(true);
+			pf.setIsTableBased(false);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			// Combined "@*Page@ of @*PageCount@" must split into NOW + Report textFields
+			MPrintFormatItem combined = newItem(pf, "PageOfPages", 10);
+			combined.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			combined.setIsCentrallyMaintained(false);
+			combined.setPrintName("@*Page@ of @*PageCount@");
+			combined.setMaxWidth(120);
+			combined.setIsNextLine(true);
+			combined.saveEx();
+
+			// Standalone "@*PageCount@" must use Report evaluationTime directly
+			MPrintFormatItem totalOnly = newItem(pf, "TotalPages", 20);
+			totalOnly.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			totalOnly.setIsCentrallyMaintained(false);
+			totalOnly.setPrintName("Total: @*PageCount@");
+			totalOnly.setMaxWidth(100);
+			totalOnly.setIsNextLine(true);
+			totalOnly.saveEx();
+
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			// First textField: immediate evaluation for "@*Page@ of "
+			int ofIdx = jrxml.indexOf("\" of \"");
+			assertTrue(ofIdx > 0, "Missing split current-page expression in JRXML:\n" + jrxml);
+			int ofStart = jrxml.lastIndexOf("<textField", ofIdx);
+			int ofEnd = jrxml.indexOf("</textField>", ofIdx);
+			String ofBlock = jrxml.substring(ofStart, ofEnd);
+			assertFalse(ofBlock.contains("evaluationTime=\"Report\""),
+					"Current-page portion must use immediate evaluation:\n" + ofBlock);
+
+			// Companion textField right after it: Report evaluation for "@*PageCount@"
+			int nextTfStart = jrxml.indexOf("<textField", ofEnd);
+			int nextTfEnd = jrxml.indexOf("</textField>", nextTfStart);
+			assertTrue(nextTfStart > 0 && nextTfEnd > nextTfStart, "Missing companion report-time textField");
+			String companionBlock = jrxml.substring(nextTfStart, nextTfEnd);
+			assertTrue(companionBlock.contains("evaluationTime=\"Report\"") && companionBlock.contains("$V{PAGE_NUMBER}"),
+					"Total-page companion must use evaluationTime=\"Report\":\n" + companionBlock);
+
+			// Standalone "Total: @*PageCount@": single textField with Report evaluation
+			int totalIdx = jrxml.indexOf("\"Total: \"");
+			assertTrue(totalIdx > 0, "Missing standalone PageCount textField in JRXML:\n" + jrxml);
+			int totalStart = jrxml.lastIndexOf("<textField", totalIdx);
+			int totalEnd = jrxml.indexOf("</textField>", totalIdx);
+			String totalBlock = jrxml.substring(totalStart, totalEnd);
+			assertTrue(totalBlock.contains("evaluationTime=\"Report\"") && totalBlock.contains("$V{PAGE_NUMBER}"),
+					"Standalone @*PageCount@ textField must use evaluationTime=\"Report\":\n" + totalBlock);
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
 	private void deletePrintFormat(MPrintFormat pf) {
 		if (pf == null || pf.get_ID() <= 0)
 			return;

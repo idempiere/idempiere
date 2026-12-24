@@ -43,6 +43,7 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import org.adempiere.exceptions.AdempiereException;
+import org.adempiere.report.jasper.PrintFormatExpressionBuilder.LabelExpression;
 import org.adempiere.report.jasper.PrintFormatQueryBuilder.FieldInfo;
 import org.adempiere.report.jasper.PrintFormatQueryBuilder.QueryResult;
 import org.compiere.model.MAttachment;
@@ -766,9 +767,14 @@ public class PrintFormatToJasperConverter {
 			hdr.setTextAdjust(TextAdjustEnum.STRETCH_HEIGHT);
 			hdr.setStretchType(StretchTypeEnum.CONTAINER_HEIGHT);
 			hdr.setHorizontalTextAlign(mapAlignment(primary, fi));
-			hdr.setExpression(newExpr(exprBuilder.buildLabelExpression(primary, mcol, lang, queryResult, reportTitle)));
 			applyItemColorsAndFont(hdr, primary);
+			LabelExpression hdrExpr = exprBuilder.buildLabelExpressionParts(primary, mcol, lang, queryResult, reportTitle);
+			JRDesignTextField hdrCompanion = applyLabelExpression(hdr, primary, hdrExpr);
 			colHeader.addElement(hdr);
+			if (hdrCompanion != null) {
+				hdrCompanion.setStretchType(StretchTypeEnum.CONTAINER_HEIGHT);
+				colHeader.addElement(hdrCompanion);
+			}
 		}
 		int maxHeaderHeight = hdrLineTopOffset + hdrHeight + hdrLineTopOffset;
 		if (tf == null || tf.isPaintHeaderLines()) {
@@ -846,6 +852,7 @@ public class PrintFormatToJasperConverter {
 				tfEl.setHorizontalTextAlign(mapAlignment(item, fi));
 				applyItemColorsAndFont(tfEl, item);
 
+				JRDesignTextField tfCompanion = null;
 				if (fi != null) {
 					String valExpr = (isBelowItem || item.isSuppressNull())
 							? exprBuilder.buildCollapsibleFieldValueExpression(fi, queryResult.getTableName())
@@ -858,7 +865,8 @@ public class PrintFormatToJasperConverter {
 						}
 					}
 				} else if (MPrintFormatItem.PRINTFORMATTYPE_Text.equals(item.getPrintFormatType())) {
-					tfEl.setExpression(newExpr(exprBuilder.buildLabelExpression(item, null, lang, queryResult, reportTitle)));
+					LabelExpression lblExpr = exprBuilder.buildLabelExpressionParts(item, null, lang, queryResult, reportTitle);
+					tfCompanion = applyLabelExpression(tfEl, item, lblExpr);
 				} else {
 					tfEl.setExpression(newExpr(isBelowItem ? "null" : "\"\""));
 				}
@@ -868,6 +876,20 @@ public class PrintFormatToJasperConverter {
 				}
 
 				detailBand.addElement(tfEl);
+				if (tfCompanion != null) {
+					tfCompanion.setStretchType(StretchTypeEnum.NO_STRETCH);
+					tfCompanion.setPrintRepeatedValues(!item.isSuppressRepeats());
+					if (isBelowItem) {
+						tfCompanion.setPositionType(PositionTypeEnum.FLOAT);
+						tfCompanion.setRemoveLineWhenBlank(true);
+					} else if (item.isSuppressNull()) {
+						tfCompanion.setRemoveLineWhenBlank(true);
+					}
+					if (printWhen != null) {
+						tfCompanion.setPrintWhenExpression(newExpr(printWhen));
+					}
+					detailBand.addElement(tfCompanion);
+				}
 				y += h;
 			}
 			if (y > maxDetailHeight) {
@@ -1449,6 +1471,7 @@ public class PrintFormatToJasperConverter {
 			}
 
 			JRDesignElement element = null;
+			JRDesignElement extraElement = null;
 			boolean stretches = false;
 			String pft = item.getPrintFormatType();
 
@@ -1474,7 +1497,8 @@ public class PrintFormatToJasperConverter {
 				textEl.setBlankWhenNull(true);
 				textEl.setHorizontalTextAlign(mapAlignmentString(alignment, fi));
 				applyItemColorsAndFont(textEl, item);
-				textEl.setExpression(newExpr(exprBuilder.buildLabelExpression(item, null, lang, queryResult, reportTitle)));
+				LabelExpression lblExpr = exprBuilder.buildLabelExpressionParts(item, null, lang, queryResult, reportTitle);
+				extraElement = applyLabelExpression(textEl, item, lblExpr);
 				element = textEl;
 				stretches = !item.isHeightOneLine();
 			} else if (fi != null) {
@@ -1519,6 +1543,15 @@ public class PrintFormatToJasperConverter {
 					element.setPrintWhenExpression(newExpr(printWhen));
 				}
 				band.addElement(element);
+				if (extraElement != null) {
+					if (hasStretchingAbove) {
+						extraElement.setPositionType(PositionTypeEnum.FLOAT);
+					}
+					if (printWhen != null) {
+						extraElement.setPrintWhenExpression(newExpr(printWhen));
+					}
+					band.addElement(extraElement);
+				}
 				if (stretches) {
 					hasStretchingAbove = true;
 				}
@@ -1970,6 +2003,60 @@ public class PrintFormatToJasperConverter {
 		if (c != null) {
 			el.setForecolor(c);
 		}
+	}
+
+	/**
+	 * Apply a {@link LabelExpression} to {@code primaryEl}. When the label mixes immediate
+	 * tokens (such as {@code @*Page@}) with {@code @*PageCount@}, splits the element width
+	 * and returns a companion text field configured with {@link EvaluationTimeEnum#REPORT}
+	 * for the total-page portion.
+	 */
+	private JRDesignTextField applyLabelExpression(JRDesignTextField primaryEl, MPrintFormatItem item,
+			LabelExpression labelExpr) {
+		if (!labelExpr.hasReportExpression()) {
+			primaryEl.setExpression(newExpr(labelExpr.nowExpression));
+			return null;
+		}
+		if (!labelExpr.isSplit()) {
+			primaryEl.setEvaluationTime(EvaluationTimeEnum.REPORT);
+			primaryEl.setExpression(newExpr(labelExpr.reportExpression));
+			return null;
+		}
+
+		int totalWidth = Math.max(2, primaryEl.getWidth());
+		int reportWidth = Math.min(Math.max(20, labelExpr.reportExtraChars * 6 + 20), Math.max(1, totalWidth / 2));
+		int nowWidth = Math.max(1, totalWidth - reportWidth);
+
+		JRDesignTextField companion = new JRDesignTextField();
+		companion.setY(primaryEl.getY());
+		companion.setHeight(primaryEl.getHeight());
+		companion.setStyle(primaryEl.getStyle());
+		companion.setTextAdjust(primaryEl.getTextAdjust());
+		companion.setBlankWhenNull(primaryEl.isBlankWhenNull());
+		applyItemColorsAndFont(companion, item);
+
+		if (labelExpr.reportFirst) {
+			primaryEl.setWidth(reportWidth);
+			primaryEl.setHorizontalTextAlign(HorizontalTextAlignEnum.RIGHT);
+			primaryEl.setEvaluationTime(EvaluationTimeEnum.REPORT);
+			primaryEl.setExpression(newExpr(labelExpr.reportExpression));
+
+			companion.setX(primaryEl.getX() + reportWidth);
+			companion.setWidth(nowWidth);
+			companion.setHorizontalTextAlign(HorizontalTextAlignEnum.LEFT);
+			companion.setExpression(newExpr(labelExpr.nowExpression));
+		} else {
+			primaryEl.setWidth(nowWidth);
+			primaryEl.setHorizontalTextAlign(HorizontalTextAlignEnum.RIGHT);
+			primaryEl.setExpression(newExpr(labelExpr.nowExpression));
+
+			companion.setX(primaryEl.getX() + nowWidth);
+			companion.setWidth(reportWidth);
+			companion.setHorizontalTextAlign(HorizontalTextAlignEnum.LEFT);
+			companion.setEvaluationTime(EvaluationTimeEnum.REPORT);
+			companion.setExpression(newExpr(labelExpr.reportExpression));
+		}
+		return companion;
 	}
 
 	private Color getItemColor(MPrintFormatItem item) {
