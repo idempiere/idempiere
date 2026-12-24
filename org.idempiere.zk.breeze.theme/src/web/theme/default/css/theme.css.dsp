@@ -105,6 +105,8 @@ table.z-vbox > tbody > tr > td > table {
 
 <c:include page="fragment/info-window.css.dsp" />
 
+<c:include page="fragment/info-window-builder.css.dsp" />
+
 <c:include page="fragment/window.css.dsp" />
 
 <c:include page="fragment/form.css.dsp" />
