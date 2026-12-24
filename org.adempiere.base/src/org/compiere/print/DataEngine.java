@@ -23,6 +23,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.text.DecimalFormat;
 import java.text.SimpleDateFormat;
@@ -64,6 +65,7 @@ import org.compiere.util.Ini;
 import org.compiere.util.KeyNamePair;
 import org.compiere.util.Language;
 import org.compiere.util.Msg;
+import org.compiere.util.Trx;
 import org.compiere.util.Util;
 import org.compiere.util.ValueNamePair;
 import org.idempiere.db.util.SQLFragment;
@@ -1281,6 +1283,41 @@ public class DataEngine
 			extraBaseCols.removeIf(col -> projectedAliases.contains(col.toUpperCase()));
 		}
 
+		// Resolve default Info Window OrderByClause before building inner SQL so accessible
+		// ordering columns are projected even when unprinted. Skip adding unprinted columns
+		// when OtherClause has GROUP BY (avoids ORA-00979 / PG GROUP BY errors) or when
+		// IsDistinct is set without a key column (avoids changing DISTINCT cardinality).
+		String defaultOrderBy = null;
+		if (orderColumns.isEmpty() && !Util.isEmpty(iw.getOrderByClause(), true))
+		{
+			List<InfoColumnVO> orderExtraCols = new ArrayList<>();
+			String mapped = mapInfoWindowOrderBy(iw.getOrderByClause(), tableName, innerCols, voById, aliasById, orderExtraCols);
+			if (!Util.isEmpty(mapped, true))
+			{
+				if (orderExtraCols.isEmpty())
+				{
+					defaultOrderBy = mapped;
+				}
+				else
+				{
+					boolean hasGroupBy = containsGroupByClause(iw.getOtherClause());
+					boolean hasInnerKey = parentKeyCol != null && innerCols.values().stream()
+						.anyMatch(vo -> vo.isKey() || parentKeyCol.equalsIgnoreCase(vo.getColumnName()));
+					if (!hasGroupBy && (!iw.isDistinct() || hasInnerKey))
+					{
+						for (InfoColumnVO extraVo : orderExtraCols)
+							innerCols.put(extraVo.getAD_InfoColumn_ID(), extraVo);
+						defaultOrderBy = mapped;
+					}
+					else if (log.isLoggable(Level.CONFIG))
+					{
+						log.config("Skipping unprinted InfoWindow OrderByClause columns for " + iw.getName()
+							+ " (hasGroupBy=" + hasGroupBy + ", isDistinct=" + iw.isDistinct() + ", hasKey=" + hasInnerKey + ")");
+					}
+				}
+			}
+		}
+
 		// Build inner inline view SELECT ... FROM ... WHERE ... [AccessSQL] [OtherClause]
 		List<Object> innerParams = new ArrayList<Object>();
 		StringBuilder innerSQL = new StringBuilder("SELECT ");
@@ -1700,11 +1737,9 @@ public class DataEngine
 				finalSQL.append(by);
 			}
 		}
-		else if (!Util.isEmpty(iw.getOrderByClause(), true))
+		else if (!Util.isEmpty(defaultOrderBy, true))
 		{
-			String mappedOrderBy = mapInfoWindowOrderBy(iw.getOrderByClause(), tableName, innerCols, aliasById);
-			if (!Util.isEmpty(mappedOrderBy, true))
-				finalSQL.append(" ORDER BY ").append(mappedOrderBy);
+			finalSQL.append(" ORDER BY ").append(defaultOrderBy);
 		}
 
 		PrintData pd = new PrintData(ctx, reportName);
@@ -2123,12 +2158,246 @@ public class DataEngine
 		return parts;
 	}	//	splitTopLevelCommas
 
+	private static final Pattern GROUP_BY_PATTERN = Pattern.compile("\\bGROUP\\s+BY\\b", Pattern.CASE_INSENSITIVE);
+
+	/**
+	 * 	Check whether a SQL OtherClause contains a GROUP BY keyword outside string literals and comments.
+	 * 	@param otherClause SQL OtherClause
+	 * 	@return true if a GROUP BY clause is present
+	 */
+	public static boolean containsGroupByClause(String otherClause)
+	{
+		if (Util.isEmpty(otherClause, true))
+			return false;
+		StringBuilder stripped = new StringBuilder(otherClause.length());
+		int len = otherClause.length();
+		int i = 0;
+		while (i < len)
+		{
+			char ch = otherClause.charAt(i);
+			if (ch == '\'')
+			{
+				i++;
+				while (i < len)
+				{
+					if (otherClause.charAt(i) == '\'')
+					{
+						if (i + 1 < len && otherClause.charAt(i + 1) == '\'')
+						{
+							i += 2;
+							continue;
+						}
+						i++;
+						break;
+					}
+					i++;
+				}
+				stripped.append(' ');
+			}
+			else if (ch == '-' && i + 1 < len && otherClause.charAt(i + 1) == '-')
+			{
+				i += 2;
+				while (i < len && otherClause.charAt(i) != '\n')
+					i++;
+				stripped.append(' ');
+			}
+			else if (ch == '/' && i + 1 < len && otherClause.charAt(i + 1) == '*')
+			{
+				i += 2;
+				while (i + 1 < len && !(otherClause.charAt(i) == '*' && otherClause.charAt(i + 1) == '/'))
+					i++;
+				i = (i + 1 < len) ? i + 2 : len;
+				stripped.append(' ');
+			}
+			else
+			{
+				stripped.append(ch);
+				i++;
+			}
+		}
+		return GROUP_BY_PATTERN.matcher(stripped).find();
+	}	//	containsGroupByClause
+
+	/**
+	 * 	Scan a SQL fragment (skipping single-quoted literals, comments, and escaped {@code @@})
+	 * 	for context variables that cannot be resolved from {@code ctx} / {@code windowNo}.
+	 * 	@param ctx context
+	 * 	@param windowNo window number
+	 * 	@param sql SQL fragment (e.g. FromClause, WhereClause, OtherClause)
+	 * 	@return comma-separated unresolved {@code @Var@} tokens, or {@code null} if all resolve
+	 */
+	public static String findUnresolvedContextVariables(Properties ctx, int windowNo, String sql)
+	{
+		if (Util.isEmpty(sql, true) || sql.indexOf('@') < 0)
+			return null;
+		String normalized = stripTabInfoContextPrefix(sql);
+		Set<String> unresolved = new LinkedHashSet<>();
+		int len = normalized.length();
+		int i = 0;
+		while (i < len)
+		{
+			char ch = normalized.charAt(i);
+			if (ch == '\'')
+			{
+				i++;
+				while (i < len)
+				{
+					if (normalized.charAt(i) == '\'')
+					{
+						if (i + 1 < len && normalized.charAt(i + 1) == '\'')
+						{
+							i += 2;
+							continue;
+						}
+						i++;
+						break;
+					}
+					i++;
+				}
+			}
+			else if (ch == '-' && i + 1 < len && normalized.charAt(i + 1) == '-')
+			{
+				i += 2;
+				while (i < len && normalized.charAt(i) != '\n')
+					i++;
+			}
+			else if (ch == '/' && i + 1 < len && normalized.charAt(i + 1) == '*')
+			{
+				i += 2;
+				while (i + 1 < len && !(normalized.charAt(i) == '*' && normalized.charAt(i + 1) == '/'))
+					i++;
+				i = (i + 1 < len) ? i + 2 : len;
+			}
+			else if (ch == '@')
+			{
+				if (i + 1 < len && normalized.charAt(i + 1) == '@')
+				{
+					i += 2;
+					continue;
+				}
+				int end = normalized.indexOf('@', i + 1);
+				if (end < 0)
+					break;
+				String token = normalized.substring(i, end + 1);
+				String parsed = Env.parseContextForSql(ctx, windowNo, token, false, false, new ArrayList<>());
+				if (Util.isEmpty(parsed))
+					unresolved.add(token);
+				i = end + 1;
+			}
+			else
+			{
+				i++;
+			}
+		}
+		return unresolved.isEmpty() ? null : String.join(", ", unresolved);
+	}	//	findUnresolvedContextVariables
+
+	/**
+	 * 	Perform static checks on an Info Window's SQL configuration before creating a Print Format.
+	 * 	@param ctx context
+	 * 	@param iw info window
+	 * 	@param windowNo window number
+	 * 	@return localized error message with reason and hint, or {@code null} if valid
+	 */
+	public static String validateInfoWindowConfiguration(Properties ctx, MInfoWindow iw, int windowNo)
+	{
+		if (iw == null || !iw.isValid())
+			return Msg.getElement(ctx, "AD_InfoWindow_ID") + " is not valid";
+		MUserDefInfo userDef = MUserDefInfo.getBestMatch(ctx, iw.getAD_InfoWindow_ID());
+		String fromClause = (userDef != null && !Util.isEmpty(userDef.getFromClause(), true))
+			? userDef.getFromClause()
+			: iw.getFromClause();
+		if (Util.isEmpty(fromClause, true))
+			return Msg.getElement(ctx, "AD_InfoWindow_ID") + " FromClause is empty";
+
+		String unresolvedFrom = findUnresolvedContextVariables(ctx, windowNo, fromClause);
+		if (unresolvedFrom != null)
+			return Msg.getMsg(ctx, "InfoWindowPFUnresolvedContext", new Object[] { unresolvedFrom, "FromClause" });
+		String unresolvedWhere = findUnresolvedContextVariables(ctx, windowNo, iw.getWhereClause());
+		if (unresolvedWhere != null)
+			return Msg.getMsg(ctx, "InfoWindowPFUnresolvedContext", new Object[] { unresolvedWhere, "WhereClause" });
+		String unresolvedOther = findUnresolvedContextVariables(ctx, windowNo, iw.getOtherClause());
+		if (unresolvedOther != null)
+			return Msg.getMsg(ctx, "InfoWindowPFUnresolvedContext", new Object[] { unresolvedOther, "OtherClause" });
+		return null;
+	}	//	validateInfoWindowConfiguration
+
+	/**
+	 * 	Validate an Info Window backed Print Format by running static checks and a zero-row SQL dry run
+	 * 	({@code SELECT * FROM (<generatedSQL>) pf_chk WHERE 1=0}) so database-specific SQL errors
+	 * 	(e.g. GROUP BY, DISTINCT/ORDER BY, invalid expressions) are caught before saving.
+	 * 	@param ctx context
+	 * 	@param format print format (already saved with its items in {@code trxName})
+	 * 	@param iw info window
+	 * 	@param windowNo window number
+	 * 	@param trxName transaction name
+	 * 	@return localized error message, or {@code null} if valid
+	 */
+	public static String validateInfoWindowPrintFormat(Properties ctx, MPrintFormat format,
+		MInfoWindow iw, int windowNo, String trxName)
+	{
+		String configErr = validateInfoWindowConfiguration(ctx, iw, windowNo);
+		if (configErr != null)
+			return configErr;
+		String tableName = MTable.getTableName(ctx, iw.getAD_Table_ID());
+		if (Util.isEmpty(tableName, true))
+			return Msg.getElement(ctx, "AD_InfoWindow_ID") + " table not found";
+
+		DataEngine de = new DataEngine(format.getLanguage(), trxName, windowNo);
+		PrintData pd = de.getInfoWindowPrintDataInfo(ctx, format, new MQuery(tableName), format.getName(), null);
+		if (pd == null || pd.getSQLClause() == null || Util.isEmpty(pd.getSQLClause().sqlClause(), true))
+			return Msg.getMsg(ctx, "InfoWindowPFNoColumns");
+
+		String dryRunSql = "SELECT * FROM (" + pd.getSQLClause().sqlClause() + ") pf_chk WHERE 1=0";
+		Trx trx = !Util.isEmpty(trxName, true) ? Trx.get(trxName, false) : null;
+		Savepoint savepoint = null;
+		PreparedStatement pstmt = null;
+		ResultSet rs = null;
+		try
+		{
+			if (trx != null)
+				savepoint = trx.setSavepoint(null);
+			pstmt = DB.prepareStatement(dryRunSql, trxName);
+			List<Object> params = pd.getSQLClause().parameters();
+			if (params != null && !params.isEmpty())
+				DB.setParameters(pstmt, params);
+			rs = pstmt.executeQuery();
+			if (trx != null && savepoint != null)
+				trx.releaseSavepoint(savepoint);
+			return null;
+		}
+		catch (SQLException e)
+		{
+			if (trx != null && savepoint != null)
+			{
+				try
+				{
+					trx.rollback(savepoint);
+				}
+				catch (SQLException rollbackEx)
+				{
+					log.log(Level.WARNING, "Failed to rollback savepoint after dry-run error", rollbackEx);
+				}
+			}
+			if (log.isLoggable(Level.WARNING))
+				log.log(Level.WARNING, "InfoWindow PrintFormat dry-run failed: " + dryRunSql, e);
+			return Msg.getMsg(ctx, "InfoWindowPFSQLValidationError", new Object[] { iw.getName(), e.getMessage() });
+		}
+		finally
+		{
+			DB.close(rs, pstmt);
+		}
+	}	//	validateInfoWindowPrintFormat
+
 	/**
 	 * 	Map Info Window OrderByClause tokens to outer derived-table aliases.
-	 * 	Returns null if any token cannot be mapped cleanly to a projected column.
+	 * 	Prefers already-projected columns in {@code innerCols}, falling back to accessible columns in
+	 * 	{@code allAccessibleCols} (collected into {@code extraColsOut} for the caller to project).
+	 * 	Returns null if any token cannot be mapped cleanly to an accessible Info Column.
 	 */
 	private static String mapInfoWindowOrderBy(String orderByClause, String tableName,
-		Map<Integer, InfoColumnVO> innerCols, Map<Integer, String> aliasById)
+		Map<Integer, InfoColumnVO> innerCols, Map<Integer, InfoColumnVO> allAccessibleCols,
+		Map<Integer, String> aliasById, List<InfoColumnVO> extraColsOut)
 	{
 		List<String> parts = splitTopLevelCommas(orderByClause);
 		StringBuilder sb = new StringBuilder();
@@ -2144,16 +2413,14 @@ public class DataEngine
 				dir = " " + m.group(1).toUpperCase();
 				part = part.substring(0, m.start()).trim();
 			}
-			String matchedAlias = null;
-			for (InfoColumnVO vo : innerCols.values())
+			InfoColumnVO matchedVo = findMatchingInfoColumn(part, innerCols.values());
+			if (matchedVo == null && allAccessibleCols != null)
 			{
-				String expr = stripTrailingAlias(vo.getSelectClause());
-				if (part.equalsIgnoreCase(expr) || part.equalsIgnoreCase(vo.getColumnName()))
-				{
-					matchedAlias = aliasById.get(vo.getAD_InfoColumn_ID());
-					break;
-				}
+				matchedVo = findMatchingInfoColumn(part, allAccessibleCols.values());
+				if (matchedVo != null && extraColsOut != null && !innerCols.containsKey(matchedVo.getAD_InfoColumn_ID()))
+					extraColsOut.add(matchedVo);
 			}
+			String matchedAlias = matchedVo != null ? aliasById.get(matchedVo.getAD_InfoColumn_ID()) : null;
 			if (matchedAlias == null)
 				return null;
 			if (sb.length() > 0)
@@ -2162,6 +2429,17 @@ public class DataEngine
 		}
 		return sb.length() > 0 ? sb.toString() : null;
 	}	//	mapInfoWindowOrderBy
+
+	private static InfoColumnVO findMatchingInfoColumn(String token, Iterable<InfoColumnVO> cols)
+	{
+		for (InfoColumnVO vo : cols)
+		{
+			String expr = stripTrailingAlias(vo.getSelectClause());
+			if (token.equalsIgnoreCase(expr) || token.equalsIgnoreCase(vo.getColumnName()))
+				return vo;
+		}
+		return null;
+	}	//	findMatchingInfoColumn
 
 	/**
 	 * Try to determine the display type from a pattern

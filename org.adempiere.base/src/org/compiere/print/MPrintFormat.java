@@ -34,6 +34,7 @@ import java.util.Set;
 import java.util.logging.Level;
 
 import org.adempiere.base.GeneratedCodeCoverageExclusion;
+import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.model.MTabCustomization;
 import org.compiere.model.AccessSqlParser;
 import org.compiere.model.AccessSqlParser.TableInfo;
@@ -315,7 +316,7 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 	 * 	@param trxName transaction name
 	 * 	@return MInfoWindow or null
 	 */
-	private static MInfoWindow loadInfoWindow(Properties ctx, int AD_InfoWindow_ID, String trxName)
+	static MInfoWindow loadInfoWindow(Properties ctx, int AD_InfoWindow_ID, String trxName)
 	{
 		if (AD_InfoWindow_ID <= 0)
 			return null;
@@ -1113,6 +1114,9 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 			s_log.log(Level.SEVERE, "Not found: AD_InfoWindow_ID=" + AD_InfoWindow_ID);
 			return null;
 		}
+		String configErr = DataEngine.validateInfoWindowConfiguration(ctx, iw, 0);
+		if (configErr != null)
+			throw new AdempiereException(configErr);
 
 		boolean includeRelated = infoRelatedIds != null && infoRelatedIds.length > 0;
 		MPrintFormat pf = new MPrintFormat(ctx, AD_PrintFormat_ID, trxName);
@@ -1173,8 +1177,10 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 			return null;
 
 		pf.saveEx();
-		MPrintFormatItem[] baseItems = createItemsFromInfoWindow(ctx, pf, iw, allColumns);
-		if (includeRelated)
+		try
+		{
+			MPrintFormatItem[] baseItems = createItemsFromInfoWindow(ctx, pf, iw, allColumns);
+			if (includeRelated)
 		{
 			// Arrange header fields into a clean 2-column grid (250 + 15 + 250 = 515pt fits Letter & A4 portrait)
 			int headerColIdx = 0;
@@ -1241,9 +1247,18 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 			}
 			pf.setItems(allItems.toArray(new MPrintFormatItem[0]));
 		}
-		else
+			else
+			{
+				pf.setItems(baseItems);
+			}
+			String validationErr = DataEngine.validateInfoWindowPrintFormat(ctx, pf, iw, 0, trxName);
+			if (validationErr != null)
+				throw new AdempiereException(validationErr);
+		}
+		catch (RuntimeException ex)
 		{
-			pf.setItems(baseItems);
+			pf.deleteEx(true, trxName);
+			throw ex;
 		}
 		return pf;
 	}	//	createFromInfoWindow

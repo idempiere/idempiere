@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
@@ -33,6 +34,7 @@ import java.io.StringWriter;
 import java.util.List;
 import java.util.Properties;
 
+import org.adempiere.exceptions.AdempiereException;
 import org.apache.ecs.ConcreteElement;
 import org.apache.ecs.xhtml.a;
 import org.apache.ecs.xhtml.body;
@@ -920,5 +922,257 @@ public class InfoWindowPrintFormatTest extends AbstractTestCase {
 		assertTrue(pdOr.getSQLClause().parameters().contains(azaleaValue)
 			&& pdOr.getSQLClause().parameters().contains(oakName),
 			"All bound parameters must be preserved in fallback outer WHERE");
+	}
+
+	@Test
+	public void testDefaultOrderByProjectsUnprintedColumnAndRespectsGroupBy() {
+		int bpTableId = MTable.getTable_ID("C_BPartner");
+		int origClientId = Env.getAD_Client_ID(Env.getCtx());
+		int origOrgId = Env.getAD_Org_ID(Env.getCtx());
+		int origRoleId = Env.getAD_Role_ID(Env.getCtx());
+		int origUserId = Env.getAD_User_ID(Env.getCtx());
+		MInfoWindow iw;
+		try {
+			Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_ORG_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_USER_ID, 100);
+
+			iw = new MInfoWindow(Env.getCtx(), 0, getTrxName());
+			iw.setName("Test Default OrderBy Unprinted");
+			iw.setAD_Table_ID(bpTableId);
+			iw.setFromClause("C_BPartner bp");
+			iw.setOrderByClause("bp.Value DESC");
+			iw.setIsValid(true);
+			iw.saveEx();
+
+			MInfoColumn nameCol = new MInfoColumn(iw);
+			nameCol.setName("Name");
+			nameCol.setColumnName("Name");
+			nameCol.setSelectClause("bp.Name");
+			nameCol.setAD_Reference_ID(DisplayType.String);
+			nameCol.setIsDisplayed(true);
+			nameCol.setSeqNo(10);
+			nameCol.saveEx();
+
+			MInfoColumn valCol = new MInfoColumn(iw);
+			valCol.setName("Value");
+			valCol.setColumnName("Value");
+			valCol.setSelectClause("bp.Value");
+			valCol.setAD_Reference_ID(DisplayType.String);
+			valCol.setIsDisplayed(true);
+			valCol.setSeqNo(20);
+			valCol.saveEx();
+
+			iw.setIsValid(true);
+			iw.saveEx();
+		} finally {
+			Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, origClientId);
+			Env.setContext(Env.getCtx(), Env.AD_ORG_ID, origOrgId);
+			Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, origRoleId);
+			Env.setContext(Env.getCtx(), Env.AD_USER_ID, origUserId);
+		}
+
+		MRole realRole = MRole.getDefault(Env.getCtx(), false);
+		MRole spyRole = Mockito.spy(realRole);
+		Mockito.doReturn(Boolean.TRUE).when(spyRole).getInfoAccess(iw.getAD_InfoWindow_ID());
+
+		try (MockedStatic<MRole> roleMock = Mockito.mockStatic(MRole.class, Mockito.CALLS_REAL_METHODS)) {
+			roleMock.when(() -> MRole.getDefault(Env.getCtx(), false)).thenReturn(spyRole);
+			roleMock.when(MRole::getDefault).thenReturn(spyRole);
+
+			MPrintFormat pf = MPrintFormat.createFromInfoWindow(
+				Env.getCtx(), iw.getAD_InfoWindow_ID(), 0, "Default OrderBy PF", false, getTrxName());
+			assertNotNull(pf);
+			for (MPrintFormatItem item : pf.getAllItems()) {
+				if (!"Name".equalsIgnoreCase(item.getName())) {
+					item.setIsPrinted(false);
+					item.setSeqNo(0);
+					item.saveEx();
+				}
+			}
+			pf.reloadItems();
+
+			// 1. Plain Info Window: unprinted Value should be projected so default ORDER BY is kept
+			PrintData pd = new DataEngine(pf.getLanguage(), getTrxName())
+				.getPrintData(Env.getCtx(), pf, new MQuery("C_BPartner"), false, null);
+			assertNotNull(pd);
+			assertTrue(pd.getRowCount() > 0);
+			String sql = pd.getSQLClause().sqlClause();
+			assertTrue(sql.endsWith(" ORDER BY C_BPartner.Value DESC"),
+				"Expected unprinted OrderByClause column to be projected and ordered: " + sql);
+
+			// 2. GROUP BY in OtherClause: must NOT project ungrouped Value (avoids GROUP BY SQL error)
+			try {
+				Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, 0);
+				Env.setContext(Env.getCtx(), Env.AD_ORG_ID, 0);
+				Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, 0);
+				Env.setContext(Env.getCtx(), Env.AD_USER_ID, 100);
+				iw.setOtherClause("GROUP BY bp.Name");
+				iw.saveEx();
+			} finally {
+				Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, origClientId);
+				Env.setContext(Env.getCtx(), Env.AD_ORG_ID, origOrgId);
+				Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, origRoleId);
+				Env.setContext(Env.getCtx(), Env.AD_USER_ID, origUserId);
+			}
+			PrintData pdGroupBy = new DataEngine(pf.getLanguage(), getTrxName())
+				.getPrintData(Env.getCtx(), pf, new MQuery("C_BPartner"), false, null);
+			assertNotNull(pdGroupBy, "GROUP BY Info Window must succeed without projecting unprinted OrderByClause column");
+			assertTrue(pdGroupBy.getRowCount() > 0);
+			assertFalse(pdGroupBy.getSQLClause().sqlClause().contains(" ORDER BY "),
+				"Should skip unprinted OrderByClause column when OtherClause uses GROUP BY");
+		}
+	}
+
+	@Test
+	public void testInfoWindowPrintFormatValidation() {
+		int bpTableId = MTable.getTable_ID("C_BPartner");
+		int origClientId = Env.getAD_Client_ID(Env.getCtx());
+		int origOrgId = Env.getAD_Org_ID(Env.getCtx());
+		int origRoleId = Env.getAD_Role_ID(Env.getCtx());
+		int origUserId = Env.getAD_User_ID(Env.getCtx());
+		MInfoWindow iwCtxVar;
+		MInfoWindow iwBadSql;
+		MInfoWindow iwNoDisp;
+		MInfoWindow iwGroupBy;
+		try {
+			Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_ORG_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_USER_ID, 100);
+
+			// 1. Unresolved context variable in WhereClause
+			iwCtxVar = new MInfoWindow(Env.getCtx(), 0, getTrxName());
+			iwCtxVar.setName("Test Unresolved Ctx Var");
+			iwCtxVar.setAD_Table_ID(bpTableId);
+			iwCtxVar.setFromClause("C_BPartner bp");
+			iwCtxVar.setWhereClause("bp.C_BPartner_ID=@NoSuchCtxVar_7270@");
+			iwCtxVar.setIsValid(true);
+			iwCtxVar.saveEx();
+			MInfoColumn c1 = new MInfoColumn(iwCtxVar);
+			c1.setName("Name"); c1.setColumnName("Name"); c1.setSelectClause("bp.Name");
+			c1.setAD_Reference_ID(DisplayType.String); c1.setIsDisplayed(true); c1.setSeqNo(10); c1.saveEx();
+			iwCtxVar.setIsValid(true); iwCtxVar.saveEx();
+
+			// 2. Invalid SQL in SelectClause caught by zero-row dry run
+			iwBadSql = new MInfoWindow(Env.getCtx(), 0, getTrxName());
+			iwBadSql.setName("Test Bad SQL DryRun");
+			iwBadSql.setAD_Table_ID(bpTableId);
+			iwBadSql.setFromClause("C_BPartner bp");
+			iwBadSql.setIsValid(true);
+			iwBadSql.saveEx();
+			MInfoColumn c2 = new MInfoColumn(iwBadSql);
+			c2.setName("BadCol"); c2.setColumnName("BadCol"); c2.setSelectClause("bp.NoSuchCol_7270");
+			c2.setAD_Reference_ID(DisplayType.String); c2.setIsDisplayed(true); c2.setSeqNo(10); c2.saveEx();
+			iwBadSql.setIsValid(true); iwBadSql.saveEx();
+
+			// 3. No displayed/key columns
+			iwNoDisp = new MInfoWindow(Env.getCtx(), 0, getTrxName());
+			iwNoDisp.setName("Test No Displayed Cols");
+			iwNoDisp.setAD_Table_ID(bpTableId);
+			iwNoDisp.setFromClause("C_BPartner bp");
+			iwNoDisp.setIsValid(true);
+			iwNoDisp.saveEx();
+			MInfoColumn c3 = new MInfoColumn(iwNoDisp);
+			c3.setName("Hidden"); c3.setColumnName("Name"); c3.setSelectClause("bp.Name");
+			c3.setAD_Reference_ID(DisplayType.String); c3.setIsDisplayed(false); c3.setIsKey(false); c3.setSeqNo(10); c3.saveEx();
+			iwNoDisp.setIsValid(true); iwNoDisp.saveEx();
+
+			// 4. GROUP BY parent Info Window without key column for AD_InfoRelated
+			iwGroupBy = new MInfoWindow(Env.getCtx(), 0, getTrxName());
+			iwGroupBy.setName("Test GroupBy No Key");
+			iwGroupBy.setAD_Table_ID(bpTableId);
+			iwGroupBy.setFromClause("C_BPartner bp");
+			iwGroupBy.setOtherClause("GROUP BY bp.Name");
+			iwGroupBy.setIsValid(true);
+			iwGroupBy.saveEx();
+			MInfoColumn c4 = new MInfoColumn(iwGroupBy);
+			c4.setName("Name"); c4.setColumnName("Name"); c4.setSelectClause("bp.Name");
+			c4.setAD_Reference_ID(DisplayType.String); c4.setIsDisplayed(true); c4.setSeqNo(10); c4.saveEx();
+			iwGroupBy.setIsValid(true); iwGroupBy.saveEx();
+		} finally {
+			Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, origClientId);
+			Env.setContext(Env.getCtx(), Env.AD_ORG_ID, origOrgId);
+			Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, origRoleId);
+			Env.setContext(Env.getCtx(), Env.AD_USER_ID, origUserId);
+		}
+
+		// Find an active AD_InfoRelated target for testing #4
+		MInfoWindow bpIw = getBusinessPartnerInfoWindow();
+		X_AD_InfoRelated bpRel = new Query(Env.getCtx(), X_AD_InfoRelated.Table_Name,
+			"AD_InfoWindow_ID=? AND RelatedColumn_ID IS NOT NULL", getTrxName())
+			.setParameters(bpIw.getAD_InfoWindow_ID())
+			.setOnlyActiveRecords(true)
+			.first();
+		assertNotNull(bpRel);
+
+		X_AD_InfoRelated groupByRel;
+		try {
+			Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_ORG_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, 0);
+			Env.setContext(Env.getCtx(), Env.AD_USER_ID, 100);
+			groupByRel = new X_AD_InfoRelated(Env.getCtx(), 0, getTrxName());
+			groupByRel.setAD_InfoWindow_ID(iwGroupBy.getAD_InfoWindow_ID());
+			groupByRel.setName("Orders GroupBy");
+			groupByRel.setRelatedInfo_ID(bpRel.getRelatedInfo_ID());
+			groupByRel.setRelatedColumn_ID(bpRel.getRelatedColumn_ID());
+			groupByRel.setSeqNo(10);
+			groupByRel.saveEx();
+		} finally {
+			Env.setContext(Env.getCtx(), Env.AD_CLIENT_ID, origClientId);
+			Env.setContext(Env.getCtx(), Env.AD_ORG_ID, origOrgId);
+			Env.setContext(Env.getCtx(), Env.AD_ROLE_ID, origRoleId);
+			Env.setContext(Env.getCtx(), Env.AD_USER_ID, origUserId);
+		}
+
+		MRole realRole = MRole.getDefault(Env.getCtx(), false);
+		MRole spyRole = Mockito.spy(realRole);
+		Mockito.doReturn(Boolean.TRUE).when(spyRole).getInfoAccess(iwCtxVar.getAD_InfoWindow_ID());
+		Mockito.doReturn(Boolean.TRUE).when(spyRole).getInfoAccess(iwBadSql.getAD_InfoWindow_ID());
+		Mockito.doReturn(Boolean.TRUE).when(spyRole).getInfoAccess(iwNoDisp.getAD_InfoWindow_ID());
+		Mockito.doReturn(Boolean.TRUE).when(spyRole).getInfoAccess(iwGroupBy.getAD_InfoWindow_ID());
+
+		try (MockedStatic<MRole> roleMock = Mockito.mockStatic(MRole.class, Mockito.CALLS_REAL_METHODS)) {
+			roleMock.when(() -> MRole.getDefault(Env.getCtx(), false)).thenReturn(spyRole);
+			roleMock.when(MRole::getDefault).thenReturn(spyRole);
+
+			AdempiereException exCtx = assertThrows(AdempiereException.class, () ->
+				MPrintFormat.createFromInfoWindow(Env.getCtx(), iwCtxVar.getAD_InfoWindow_ID(), 0, "CtxVar PF", false, getTrxName()));
+			assertTrue(exCtx.getMessage().contains("@NoSuchCtxVar_7270@"),
+				"Expected unresolved variable name in error: " + exCtx.getMessage());
+			assertEquals(0, DB.getSQLValueEx(getTrxName(),
+				"SELECT COUNT(*) FROM AD_PrintFormat WHERE AD_InfoWindow_ID=?", iwCtxVar.getAD_InfoWindow_ID()),
+				"No orphan Print Format should remain on validation failure");
+
+			AdempiereException exSql = assertThrows(AdempiereException.class, () ->
+				MPrintFormat.createFromInfoWindow(Env.getCtx(), iwBadSql.getAD_InfoWindow_ID(), 0, "BadSql PF", false, getTrxName()));
+			assertTrue(exSql.getMessage().contains("Test Bad SQL DryRun"),
+				"Expected Info Window name in dry-run error: " + exSql.getMessage());
+			assertEquals(0, DB.getSQLValueEx(getTrxName(),
+				"SELECT COUNT(*) FROM AD_PrintFormat WHERE AD_InfoWindow_ID=?", iwBadSql.getAD_InfoWindow_ID()),
+				"No orphan Print Format should remain on dry-run failure");
+
+			assertThrows(AdempiereException.class, () ->
+				MPrintFormat.createFromInfoWindow(Env.getCtx(), iwNoDisp.getAD_InfoWindow_ID(), 0, "NoDisp PF", false, getTrxName()));
+			assertEquals(0, DB.getSQLValueEx(getTrxName(),
+				"SELECT COUNT(*) FROM AD_PrintFormat WHERE AD_InfoWindow_ID=?", iwNoDisp.getAD_InfoWindow_ID()),
+				"No orphan Print Format should remain when no columns are displayed");
+
+			MPrintFormat groupByPf = MPrintFormat.createFromInfoWindow(
+				Env.getCtx(), iwGroupBy.getAD_InfoWindow_ID(), 0, "GroupBy PF", false, getTrxName());
+			assertNotNull(groupByPf, "Valid GROUP BY Info Window without Related Info should pass");
+
+			MPrintFormatItem relItem = new MPrintFormatItem(Env.getCtx(), 0, getTrxName());
+			relItem.setAD_PrintFormat_ID(groupByPf.getAD_PrintFormat_ID());
+			relItem.setName("Orders GroupBy");
+			relItem.setPrintName("Orders GroupBy");
+			relItem.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_PrintFormat);
+			relItem.setAD_InfoRelated_ID(groupByRel.getAD_InfoRelated_ID());
+			relItem.setSeqNo(99);
+			relItem.setIsPrinted(true);
+			assertFalse(relItem.save(), "Should reject AD_InfoRelated on GROUP BY Info Window lacking parent key column");
+		}
 	}
 }

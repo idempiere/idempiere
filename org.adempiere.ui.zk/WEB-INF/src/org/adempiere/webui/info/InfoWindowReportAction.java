@@ -28,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.logging.Level;
 
+import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.webui.LayoutUtils;
 import org.adempiere.webui.component.Button;
 import org.adempiere.webui.component.Checkbox;
@@ -316,9 +317,15 @@ public class InfoWindowReportAction implements EventListener<Event> {
 		MInfoWindow iw = infoWindowUI.getInfoWindow();
 		boolean allColumns = chkAllColumns.isChecked();
 		int[] selectedRelatedIds = getSelectedRelatedInfoIds();
-		MPrintFormat pf = pfId == -1
-			? MPrintFormat.createFromInfoWindow(Env.getCtx(), iw.getAD_InfoWindow_ID(), 0, null, allColumns, selectedRelatedIds, null)
-			: MPrintFormat.get(Env.getCtx(), pfId, true);
+		MPrintFormat pf;
+		try {
+			pf = pfId == -1
+				? MPrintFormat.createFromInfoWindow(Env.getCtx(), iw.getAD_InfoWindow_ID(), 0, null, allColumns, selectedRelatedIds, null)
+				: MPrintFormat.get(Env.getCtx(), pfId, true);
+		} catch (AdempiereException ex) {
+			Dialog.error(0, "Error", ex.getMessage());
+			return;
+		}
 		if (pf == null) {
 			Dialog.error(0, "PrintFormatMandatory");
 			return;

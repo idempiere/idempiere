@@ -26,6 +26,8 @@ import java.util.logging.Level;
 import org.compiere.model.GridField;
 import org.compiere.model.InfoColumnVO;
 import org.compiere.model.MInfoColumn;
+import org.compiere.model.MInfoWindow;
+import org.compiere.model.MTable;
 import org.compiere.model.MRole;
 import org.compiere.model.MSysConfig;
 import org.compiere.model.X_AD_InfoRelated;
@@ -1052,6 +1054,25 @@ public class MPrintFormatItem extends X_AD_PrintFormatItem implements ImmutableP
 						}
 						if (parentColId > 0)
 							setAD_InfoColumn_ID(parentColId);
+						MInfoWindow parentIw = MPrintFormat.loadInfoWindow(getCtx(), infoWindowId, get_TrxName());
+						if (parentIw != null && DataEngine.containsGroupByClause(parentIw.getOtherClause())) {
+							MTable baseTable = MTable.get(getCtx(), parentIw.getAD_Table_ID());
+							String[] keyCols = baseTable != null ? baseTable.getKeyColumns() : null;
+							String parentKeyCol = (keyCols != null && keyCols.length == 1) ? keyCols[0] : null;
+							if (parentKeyCol != null) {
+								int keyItemCount = DB.getSQLValueEx(get_TrxName(),
+									"SELECT COUNT(*) FROM AD_PrintFormatItem pfi "
+									+ "INNER JOIN AD_InfoColumn ic ON (pfi.AD_InfoColumn_ID=ic.AD_InfoColumn_ID) "
+									+ "WHERE pfi.AD_PrintFormat_ID=? AND pfi.IsActive='Y' "
+									+ "AND (pfi.IsPrinted='Y' OR ic.IsKey='Y') "
+									+ "AND (ic.IsKey='Y' OR UPPER(ic.ColumnName)=UPPER(?))",
+									getAD_PrintFormat_ID(), parentKeyCol);
+								if (keyItemCount <= 0) {
+									log.saveError("Error", Msg.getMsg(getCtx(), "InfoWindowPFRelatedGroupByKey", new Object[] { parentKeyCol }));
+									return false;
+								}
+							}
+						}
 					}
 				} else {
 					setAD_InfoColumn_ID(0);
