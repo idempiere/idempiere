@@ -489,13 +489,17 @@ class PrintFormatExpressionBuilder {
 			String pattern = resolveFormatPattern(item, fieldInfo);
 			if (!Util.isEmpty(pattern, true)) {
 				return "(" + fieldRef + " != null ? new java.text.SimpleDateFormat(\""
-						+ escapeJavaString(pattern) + "\").format(" + fieldRef + ") : \"\")";
+						+ escapeJavaString(pattern)
+						+ "\", ($P{REPORT_LOCALE} != null ? $P{REPORT_LOCALE} : java.util.Locale.getDefault())).format("
+						+ fieldRef + ") : \"\")";
 			}
 		} else if (DisplayType.isNumeric(refId)) {
 			String pattern = resolveFormatPattern(item, fieldInfo);
 			if (!Util.isEmpty(pattern, true)) {
 				return "(" + fieldRef + " != null ? new java.text.DecimalFormat(\""
-						+ escapeJavaString(pattern) + "\").format(" + fieldRef + ") : \"\")";
+						+ escapeJavaString(pattern)
+						+ "\", new java.text.DecimalFormatSymbols($P{REPORT_LOCALE} != null ? $P{REPORT_LOCALE} : java.util.Locale.getDefault())).format("
+						+ fieldRef + ") : \"\")";
 			}
 		}
 		return "(" + fieldRef + " != null ? String.valueOf(" + fieldRef + ") : \"\")";

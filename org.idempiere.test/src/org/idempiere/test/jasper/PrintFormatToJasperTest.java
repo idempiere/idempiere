@@ -987,6 +987,56 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		}
 	}
 
+	@Test
+	public void testAffixedDateAndAmountUseReportLocale() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test Affixed Locale " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(true);
+			pf.setIsTableBased(false);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			MPrintFormatItem dateItem = newItem(pf, "DateLabel", 10);
+			dateItem.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			dateItem.setAD_Column_ID(orderTable.getColumn(MOrder.COLUMNNAME_DateOrdered).getAD_Column_ID());
+			dateItem.setIsCentrallyMaintained(false);
+			dateItem.setPrintName("Date:");
+			dateItem.setFormatPattern("dd MMM yyyy");
+			dateItem.saveEx();
+
+			MPrintFormatItem amtItem = newItem(pf, "TotalLabel", 20);
+			amtItem.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			amtItem.setAD_Column_ID(orderTable.getColumn(MOrder.COLUMNNAME_GrandTotal).getAD_Column_ID());
+			amtItem.setIsCentrallyMaintained(false);
+			amtItem.setPrintName("Total:");
+			amtItem.setFormatPattern("#,##0.00");
+			amtItem.saveEx();
+
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			assertTrue(jrxml.contains("new java.text.SimpleDateFormat(\"dd MMM yyyy\", ($P{REPORT_LOCALE} != null ? $P{REPORT_LOCALE} : java.util.Locale.getDefault()))"),
+					"Affixed date formatting must use $P{REPORT_LOCALE}:\n" + jrxml);
+			assertTrue(jrxml.contains("new java.text.DecimalFormat(\"#,##0.00\", new java.text.DecimalFormatSymbols($P{REPORT_LOCALE} != null ? $P{REPORT_LOCALE} : java.util.Locale.getDefault()))"),
+					"Affixed numeric formatting must use DecimalFormatSymbols with $P{REPORT_LOCALE}:\n" + jrxml);
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
 	private void deletePrintFormat(MPrintFormat pf) {
 		if (pf == null || pf.get_ID() <= 0)
 			return;
