@@ -476,10 +476,21 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 				.append(" AND (f.IsEncrypted='Y' OR f.ObscureType IS NOT NULL))");
 		if (getAD_InfoWindow_ID() > 0)
 		{
-			sql.append(" AND (pfi.AD_InfoColumn_ID IS NULL OR pfi.AD_InfoColumn_ID NOT IN (")
-				.append("SELECT x.AD_InfoColumn_ID FROM AD_PrintFormatItem x WHERE x.AD_PrintFormat_ID=? AND x.AD_InfoColumn_ID IS NOT NULL))")
-				.append(" AND (pfi.AD_Column_ID IS NULL OR pfi.AD_Column_ID NOT IN (")
-				.append("SELECT x.AD_Column_ID FROM AD_PrintFormatItem x WHERE x.AD_PrintFormat_ID=? AND x.AD_Column_ID IS NOT NULL))");
+			// Match related sub-reports by PrintFormatType + AD_InfoRelated_ID separately from field AD_InfoColumn_ID
+			sql.append(" AND ("
+				+ "(pfi.PrintFormatType='P' AND COALESCE(pfi.AD_InfoRelated_ID,0) > 0 AND NOT EXISTS ("
+					+ "SELECT 1 FROM AD_PrintFormatItem x "
+					+ "WHERE x.AD_PrintFormat_ID=? AND x.PrintFormatType='P' AND x.AD_InfoRelated_ID=pfi.AD_InfoRelated_ID)) "
+				+ "OR (NOT (pfi.PrintFormatType='P' AND COALESCE(pfi.AD_InfoRelated_ID,0) > 0) "
+					+ "AND (pfi.AD_InfoColumn_ID IS NULL OR NOT EXISTS ("
+						+ "SELECT 1 FROM AD_PrintFormatItem x "
+						+ "WHERE x.AD_PrintFormat_ID=? "
+						+ "AND NOT (x.PrintFormatType='P' AND COALESCE(x.AD_InfoRelated_ID,0) > 0) "
+						+ "AND x.AD_InfoColumn_ID=pfi.AD_InfoColumn_ID)) "
+					+ "AND (pfi.AD_Column_ID IS NULL OR NOT EXISTS ("
+						+ "SELECT 1 FROM AD_PrintFormatItem x "
+						+ "WHERE x.AD_PrintFormat_ID=? AND x.AD_Column_ID=pfi.AD_Column_ID)))"
+				+ ")");
 		}
 		else
 		{
@@ -503,7 +514,10 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 			pstmt.setInt(1, get_ID());
 			pstmt.setInt(2, AD_PrintFormat_ID);
 			if (getAD_InfoWindow_ID() > 0)
+			{
 				pstmt.setInt(3, AD_PrintFormat_ID);
+				pstmt.setInt(4, AD_PrintFormat_ID);
+			}
 			rs = pstmt.executeQuery();
 			while (rs.next())
 			{

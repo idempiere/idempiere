@@ -1290,4 +1290,81 @@ public class InfoWindowPrintFormatTest extends AbstractTestCase {
 			Env.setContext(Env.getCtx(), Env.AD_USER_ID, origUserId);
 		}
 	}
+
+	@Test
+	public void testCopyItemsKeepsRelatedSubReportSeparateFromKeyField() throws Exception {
+		MInfoWindow bpIw = getBusinessPartnerInfoWindow();
+		List<X_AD_InfoRelated> accessible = MPrintFormat.getAccessibleInfoRelated(
+			Env.getCtx(), bpIw.getAD_InfoWindow_ID(), getTrxName());
+		assertFalse(accessible.isEmpty(), "Expected accessible AD_InfoRelated for BP Info");
+		X_AD_InfoRelated infoRel = accessible.get(0);
+
+		int parentColId = infoRel.getParentRelatedColumn_ID();
+		if (parentColId <= 0) {
+			parentColId = DB.getSQLValueEx(getTrxName(),
+				"SELECT AD_InfoColumn_ID FROM AD_InfoColumn WHERE AD_InfoWindow_ID=? AND IsKey='Y' AND IsActive='Y' ORDER BY SeqNo",
+				bpIw.getAD_InfoWindow_ID());
+		}
+		if (parentColId <= 0) {
+			parentColId = DB.getSQLValueEx(getTrxName(),
+				"SELECT AD_InfoColumn_ID FROM AD_InfoColumn WHERE AD_InfoWindow_ID=? AND IsActive='Y' ORDER BY SeqNo",
+				bpIw.getAD_InfoWindow_ID());
+		}
+		assertTrue(parentColId > 0, "Expected parent AD_InfoColumn_ID");
+
+		MPrintFormat childPf = MPrintFormat.createFromInfoWindow(
+			Env.getCtx(), infoRel.getRelatedInfo_ID(), 0, "CopyRel Child PF " + System.currentTimeMillis(), false, getTrxName());
+		MPrintFormat srcPf = MPrintFormat.createFromInfoWindow(
+			Env.getCtx(), bpIw.getAD_InfoWindow_ID(), 0, "CopyRel Src PF " + System.currentTimeMillis(), false, getTrxName());
+		MPrintFormat dstPf = MPrintFormat.createFromInfoWindow(
+			Env.getCtx(), bpIw.getAD_InfoWindow_ID(), 0, "CopyRel Dst PF " + System.currentTimeMillis(), false, getTrxName());
+		assertNotNull(childPf);
+		assertNotNull(srcPf);
+		assertNotNull(dstPf);
+
+		// Ensure BOTH src and dst contain a Field item referencing parentColId
+		int existingSrcKey = DB.getSQLValueEx(getTrxName(),
+			"SELECT COUNT(*) FROM AD_PrintFormatItem WHERE AD_PrintFormat_ID=? AND AD_InfoColumn_ID=? AND PrintFormatType='F'",
+			srcPf.getAD_PrintFormat_ID(), parentColId);
+		if (existingSrcKey == 0) {
+			MPrintFormatItem k1 = new MPrintFormatItem(Env.getCtx(), 0, getTrxName());
+			k1.setAD_PrintFormat_ID(srcPf.getAD_PrintFormat_ID());
+			k1.setName("ParentKey"); k1.setPrintName("ParentKey");
+			k1.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			k1.setAD_InfoColumn_ID(parentColId); k1.setSeqNo(900); k1.setIsPrinted(false);
+			k1.saveEx();
+		}
+		int existingDstKey = DB.getSQLValueEx(getTrxName(),
+			"SELECT COUNT(*) FROM AD_PrintFormatItem WHERE AD_PrintFormat_ID=? AND AD_InfoColumn_ID=? AND PrintFormatType='F'",
+			dstPf.getAD_PrintFormat_ID(), parentColId);
+		if (existingDstKey == 0) {
+			MPrintFormatItem k2 = new MPrintFormatItem(Env.getCtx(), 0, getTrxName());
+			k2.setAD_PrintFormat_ID(dstPf.getAD_PrintFormat_ID());
+			k2.setName("ParentKey"); k2.setPrintName("ParentKey");
+			k2.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			k2.setAD_InfoColumn_ID(parentColId); k2.setSeqNo(900); k2.setIsPrinted(false);
+			k2.saveEx();
+		}
+
+		// Add related sub-report item to srcPf carrying the same AD_InfoColumn_ID as the field item
+		MPrintFormatItem relItem = MPrintFormatItem.createFromInfoRelated(srcPf, infoRel, childPf.getAD_PrintFormat_ID(), 950);
+		if (relItem.getAD_InfoColumn_ID() != parentColId) {
+			relItem.setAD_InfoColumn_ID(parentColId);
+			relItem.saveEx();
+		}
+		assertEquals(parentColId, relItem.getAD_InfoColumn_ID(), "Related item should carry parent AD_InfoColumn_ID");
+
+		java.lang.reflect.Method copyItems = MPrintFormat.class.getDeclaredMethod("copyItems", MPrintFormat.class, MPrintFormat.class);
+		copyItems.setAccessible(true);
+		MPrintFormatItem[] copied = (MPrintFormatItem[]) copyItems.invoke(null, srcPf, dstPf);
+		assertEquals(1, copied.length,
+			"Copying items must include related sub-report even when destination already has the parent key field");
+		assertEquals(infoRel.getAD_InfoRelated_ID(), copied[0].getAD_InfoRelated_ID());
+		assertEquals(MPrintFormatItem.PRINTFORMATTYPE_PrintFormat, copied[0].getPrintFormatType());
+
+		// Second copy must now exclude the already-copied related sub-report
+		MPrintFormatItem[] copiedAgain = (MPrintFormatItem[]) copyItems.invoke(null, srcPf, dstPf);
+		assertEquals(0, copiedAgain.length,
+			"Copying items again must exclude the already-present related sub-report");
+	}
 }
