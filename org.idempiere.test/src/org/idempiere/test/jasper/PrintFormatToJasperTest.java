@@ -149,6 +149,18 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			assertTrue(subJrxml.contains("str(\"Sum\")"), "Missing Sum label in subreport summary");
 			assertTrue(jrxml.contains("<subreport"), "Missing <subreport element");
 			assertTrue(jrxml.contains("REPORT_RESOURCE_BUNDLE"), "Missing REPORT_RESOURCE_BUNDLE subreport param");
+			assertTrue(jrxml.contains("<parameter name=\"AD_USER_ID\" class=\"java.lang.Integer\""),
+					"Missing AD_USER_ID Integer parameter declaration");
+			assertTrue(jrxml.contains("<parameter name=\"AD_ROLE_ID\" class=\"java.lang.Integer\""),
+					"Missing AD_ROLE_ID Integer parameter declaration");
+			assertTrue(jrxml.contains("<subreportParameter name=\"AD_USER_ID\">"),
+					"Missing AD_USER_ID subreport forwarding");
+			assertTrue(jrxml.contains("<subreportParameter name=\"AD_ROLE_ID\">"),
+					"Missing AD_ROLE_ID subreport forwarding");
+			assertTrue(subJrxml.contains("<parameter name=\"AD_USER_ID\" class=\"java.lang.Integer\""),
+					"Missing AD_USER_ID parameter declaration in subreport");
+			assertTrue(subJrxml.contains("<parameter name=\"AD_ROLE_ID\" class=\"java.lang.Integer\""),
+					"Missing AD_ROLE_ID parameter declaration in subreport");
 
 			File zipDir = Files.createTempDirectory("pf_zip_").toFile();
 			File zipFile = result.writeOutputFile(zipDir);
