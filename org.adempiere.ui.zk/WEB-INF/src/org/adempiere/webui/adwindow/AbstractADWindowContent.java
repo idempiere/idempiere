@@ -2549,20 +2549,35 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
     @Override
     public void onNew()
     {
+    	onNew(null);
+    }
+
+    /**
+     * Create a new record on the active tab, invoking {@code callback} with
+     * {@code true} if the new record was created or {@code false} otherwise.
+     * @param callback optional completion callback receiving {@code true} on success, {@code false} on failure/rejection
+     */
+    public void onNew(final Callback<Boolean> callback)
+    {
     	final Callback<Boolean> postCallback = new Callback<Boolean>() {
 			@Override
 			public void onCallback(Boolean result) {
-				if (result) {
+				if (Boolean.TRUE.equals(result)) {
 					WindowValidatorEvent event = new WindowValidatorEvent(adwindow, WindowValidatorEventType.AFTER_NEW.getName());
-			    	WindowValidatorManager.getInstance().fireWindowValidatorEvent(event, null);
+					WindowValidatorManager.getInstance().fireWindowValidatorEvent(event,
+							callback != null ? r -> callback.onCallback(Boolean.TRUE) : null);
+				} else if (callback != null) {
+					callback.onCallback(Boolean.FALSE);
 				}
 			}
 		};
     	Callback<Boolean> preCallback = new Callback<Boolean>() {
 			@Override
 			public void onCallback(Boolean result) {
-				if (result) {
-					onNewCallback(postCallback);
+				if (Boolean.TRUE.equals(result)) {
+					doNew(postCallback);
+				} else if (callback != null) {
+					callback.onCallback(Boolean.FALSE);
 				}
 			}
 		};
@@ -2572,11 +2587,10 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
     }
     
     /**
-     * Callback after execution of WindowValidatorEventType.BEFORE_NEW.
-     * Create new record for edit by user.
-     * @param postCallback
+     * Execute record creation after {@link WindowValidatorEventType#BEFORE_NEW} succeeds.
+     * @param postCallback completion callback
      */
-    private void onNewCallback(final Callback<Boolean> postCallback)
+    private void doNew(final Callback<Boolean> postCallback)
     {
         if (!adTabbox.getSelectedGridTab().isInsertRecord())
         {

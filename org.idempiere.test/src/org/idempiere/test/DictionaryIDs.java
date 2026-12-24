@@ -871,7 +871,8 @@ public final class DictionaryIDs {
 	public enum AD_Tab {
 		USER_CONTACT(118),
 		USER_USER_MAIL(709),
-		TEST_TEST(152);
+		TEST_TEST(152),
+		SALES_ORDER_ORDER(186);
 		
 		public final int id;
 
