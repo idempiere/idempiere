@@ -332,8 +332,9 @@ public class InfoWindowReportAction implements EventListener<Event> {
 		}
 
 		SQLFragment innerFilter = infoWindowUI.getReportInnerFilter();
+		List<Object> selectedKeys = null;
 		if (chkSelectedRowsOnly.isChecked()) {
-			List<Object> selectedKeys = infoWindowUI.getReportSelectedKeys();
+			selectedKeys = infoWindowUI.getReportSelectedKeys();
 			if (!selectedKeys.isEmpty()) {
 				SQLFragment selectedFilter = buildInFilter(infoWindowUI.getKeySelectClause(), selectedKeys);
 				if (selectedFilter != null)
@@ -343,6 +344,15 @@ public class InfoWindowReportAction implements EventListener<Event> {
 
 		String tableName = MTable.getTableName(Env.getCtx(), iw.getAD_Table_ID());
 		MQuery query = new MQuery(tableName);
+		MQuery displayQuery = infoWindowUI.getReportParameterQuery(tableName);
+		if (selectedKeys != null && !selectedKeys.isEmpty()) {
+			if (displayQuery == null)
+				displayQuery = new MQuery(tableName);
+			displayQuery.addRestriction("SelectedRows", MQuery.EQUAL, selectedKeys.size(),
+				Msg.getMsg(Env.getCtx(), "Selected"), String.valueOf(selectedKeys.size()));
+		}
+		if (displayQuery != null)
+			query.setReportProcessQuery(displayQuery);
 		PrintInfo info = new PrintInfo(pf.getName(), pf.getAD_Table_ID(), 0, null);
 		info.setDescription(query.getInfo());
 

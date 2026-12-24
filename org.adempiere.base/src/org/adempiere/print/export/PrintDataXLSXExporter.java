@@ -452,7 +452,7 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 	@Override
 	protected void createParameter(Sheet sheet) {
 		if (!m_printFormat.isForm()) {
-			if (m_query != null && m_query.isActive()) {
+			if (m_query != null && (m_query.isActive() || (m_query.getReportProcessQuery() != null && m_query.getReportProcessQuery().isActive()))) {
 				int rows = m_query.getReportProcessQuery() != null ? m_query.getReportProcessQuery().getRestrictionCount() : m_query.getRestrictionCount();
 				if (rows > 0) {
 					setNoOfParameter(rows);

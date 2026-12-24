@@ -21,6 +21,7 @@
  **********************************************************************/
 package org.adempiere.webui.window;
 
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -42,7 +43,6 @@ import org.adempiere.webui.component.Window;
 import org.adempiere.webui.info.IWhereClauseEditor;
 import org.adempiere.webui.editor.WEditor;
 import org.adempiere.webui.editor.WebEditorFactory;
-import org.adempiere.webui.event.DialogEvents;
 import org.adempiere.webui.event.ValueChangeEvent;
 import org.adempiere.webui.event.ValueChangeListener;
 import org.adempiere.webui.util.ZKUpdateUtil;
@@ -50,6 +50,7 @@ import org.compiere.model.GridField;
 import org.compiere.model.GridFieldVO;
 import org.compiere.model.InfoColumnVO;
 import org.compiere.model.MInfoWindow;
+import org.compiere.model.MQuery;
 import org.compiere.model.X_AD_InfoColumn;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
@@ -62,6 +63,7 @@ import org.compiere.util.Msg;
 import org.compiere.util.Util;
 import org.idempiere.db.util.SQLFragment;
 import org.zkoss.zk.ui.Component;
+import org.zkoss.zk.ui.HtmlBasedComponent;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
@@ -93,6 +95,7 @@ public class InfoQueryCriteriaDialog extends Window implements EventListener<Eve
 
 	private boolean isCancel = true;
 	private SQLFragment infoWindowFilter = null;
+	private MQuery displayQuery = null;
 
 	/**
 	 * @param ctx context
@@ -206,6 +209,7 @@ public class InfoQueryCriteriaDialog extends Window implements EventListener<Eve
 			WEditor editor = WebEditorFactory.getEditor(field, false);
 			editor.setMandatory(ic.isMandatory());
 			editor.addValueChangeListener(this);
+			editor.fillHorizontal();
 			field.addPropertyChangeListener(editor);
 			field.setValue(field.getDefaultForPanel(), true);
 
@@ -220,6 +224,7 @@ public class InfoQueryCriteriaDialog extends Window implements EventListener<Eve
 				GridField field2 = new GridField(vo2);
 				editor2 = WebEditorFactory.getEditor(field2, false);
 				editor2.addValueChangeListener(this);
+				editor2.fillHorizontal();
 				field2.addPropertyChangeListener(editor2);
 				field2.setValue(field2.getDefaultForPanel(), true);
 			}
@@ -248,10 +253,16 @@ public class InfoQueryCriteriaDialog extends Window implements EventListener<Eve
 			}
 
 			Div valueDiv = new Div();
-			valueDiv.setStyle("display: flex; gap: 4px;");
+			valueDiv.setStyle("display: flex; gap: 4px; width: 100%;");
+			if (!(comp instanceof Checkbox) && comp instanceof HtmlBasedComponent hbc) {
+				ZKUpdateUtil.setWidth(hbc, editor2 != null ? "50%" : "100%");
+			}
 			valueDiv.appendChild(comp);
 			if (editor2 != null) {
 				Component comp2 = editor2.getComponent();
+				if (!(comp2 instanceof Checkbox) && comp2 instanceof HtmlBasedComponent hbc2) {
+					ZKUpdateUtil.setWidth(hbc2, "50%");
+				}
 				valueDiv.appendChild(comp2);
 				if (comp instanceof InputElement && comp2 instanceof InputElement) {
 					((InputElement) comp).setPlaceholder(Msg.getMsg(ctx, "From"));
@@ -328,6 +339,7 @@ public class InfoQueryCriteriaDialog extends Window implements EventListener<Eve
 			if (!validateMandatory())
 				return;
 			infoWindowFilter = buildSQLFilter();
+			displayQuery = buildDisplayQuery();
 			isCancel = false;
 			onClose();
 		}
@@ -461,6 +473,55 @@ public class InfoQueryCriteriaDialog extends Window implements EventListener<Eve
 		}
 	}
 
+	private MQuery buildDisplayQuery() {
+		MQuery query = new MQuery(infoWindow.getAD_Table_ID());
+		for (int i = 0; i < criteriaCols.size(); i++) {
+			addDisplayRestriction(ctx, query, criteriaCols.get(i), editors.get(i), editors2.get(i));
+		}
+		return query.isActive() ? query : null;
+	}
+
+	/**
+	 * Append a display-only restriction to {@code query} for a single Info Window search criterion.
+	 * @param ctx context
+	 * @param query display-only query (used for {@link MQuery#setReportProcessQuery(MQuery)})
+	 * @param ic info column definition
+	 * @param editor primary editor
+	 * @param editor2 optional range "to" editor
+	 */
+	public static void addDisplayRestriction(Properties ctx, MQuery query, InfoColumnVO ic, WEditor editor, WEditor editor2) {
+		if (query == null || ic == null || editor == null || !editor.isVisible() || editor instanceof IWhereClauseEditor)
+			return;
+		boolean isRange = editor2 != null;
+		Object v1 = editor.getValue();
+		Object v2 = isRange ? editor2.getValue() : null;
+		boolean hasV1 = v1 != null && !v1.toString().trim().isEmpty();
+		boolean hasV2 = v2 != null && !v2.toString().trim().isEmpty();
+		if (!hasV1 && !hasV2)
+			return;
+
+		String colName = ic.getColumnName();
+		String infoName = !Util.isEmpty(ic.getNameTrl(), true) ? ic.getNameTrl() : colName;
+		if (!isRange) {
+			String op = !Util.isEmpty(ic.getQueryOperator(), true) ? ic.getQueryOperator() : MQuery.EQUAL;
+			query.addRestriction(colName, op, v1, infoName, getEditorDisplay(ctx, editor, v1));
+		} else if (hasV1 && hasV2) {
+			query.addRangeRestriction(colName, v1, v2, infoName,
+				getEditorDisplay(ctx, editor, v1), getEditorDisplay(ctx, editor2, v2));
+		} else if (hasV1) {
+			query.addRestriction(colName, MQuery.GREATER_EQUAL, v1, infoName, getEditorDisplay(ctx, editor, v1));
+		} else {
+			query.addRestriction(colName, MQuery.LESS_EQUAL, v2, infoName, getEditorDisplay(ctx, editor2, v2));
+		}
+	}
+
+	private static String getEditorDisplay(Properties ctx, WEditor editor, Object value) {
+		if (value instanceof Boolean b)
+			return Msg.getMsg(ctx, b ? "Yes" : "No");
+		String display = editor.getDisplay();
+		return !Util.isEmpty(display, true) ? display : value.toString();
+	}
+
 	/**
 	 * @return true if dialog was cancelled
 	 */
@@ -475,9 +536,41 @@ public class InfoQueryCriteriaDialog extends Window implements EventListener<Eve
 		return infoWindowFilter;
 	}
 
-	@Override
-	public void onClose() {
-		super.onClose();
-		Events.postEvent(new Event(DialogEvents.ON_WINDOW_CLOSE, this));
+	/**
+	 * Copy current criteria values into {@code targetCtx} under {@code targetWindowNo}
+	 * (and {@link Env#TAB_INFO}) so {@code DataEngine} can resolve context variables
+	 * such as {@code @M_Warehouse_ID@} in Info Window column expressions.
+	 * @param targetCtx context passed to {@code DataEngine}
+	 * @param targetWindowNo window no passed to {@code DataEngine}
+	 */
+	public void applyContextValues(Properties targetCtx, int targetWindowNo) {
+		for (int i = 0; i < criteriaCols.size(); i++) {
+			InfoColumnVO ic = criteriaCols.get(i);
+			WEditor editor = editors.get(i);
+			String colName = ic.getColumnName();
+			if (Util.isEmpty(colName, true) || editor == null || editor instanceof IWhereClauseEditor)
+				continue;
+			Object val = editor.isVisible() ? editor.getValue() : null;
+			if (val == null || val.toString().trim().isEmpty()) {
+				Env.setContext(targetCtx, targetWindowNo, colName, "");
+				Env.setContext(targetCtx, targetWindowNo, Env.TAB_INFO, colName, "");
+			} else if (val instanceof Boolean b) {
+				Env.setContext(targetCtx, targetWindowNo, colName, b);
+				Env.setContext(targetCtx, targetWindowNo, Env.TAB_INFO, colName, b);
+			} else if (val instanceof Timestamp ts) {
+				Env.setContext(targetCtx, targetWindowNo, colName, ts);
+				Env.setContext(targetCtx, targetWindowNo, Env.TAB_INFO + "|" + colName, ts);
+			} else {
+				Env.setContext(targetCtx, targetWindowNo, colName, val.toString());
+				Env.setContext(targetCtx, targetWindowNo, Env.TAB_INFO, colName, val.toString());
+			}
+		}
+	}
+
+	/**
+	 * @return display-only MQuery for {@link MQuery#setReportProcessQuery(MQuery)}, or null if no criteria entered
+	 */
+	public MQuery getDisplayQuery() {
+		return displayQuery;
 	}
 }

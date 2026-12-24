@@ -1682,16 +1682,21 @@ public class ZkReportViewer extends Window implements EventListener<Event>, IRep
 					public void onEvent(Event event) throws Exception {
 						if (!infoFind.isCancel())
 						{
+							infoFind.applyContextValues(m_reportEngine.getCtx(), m_WindowNo);
+							m_reportEngine.setWindowNo(m_WindowNo);
 							m_reportEngine.setInfoWindowFilter(infoFind.getInfoWindowFilter());
-							m_reportEngine.setQuery(m_reportEngine.getQuery());
+							MQuery q = m_reportEngine.getQuery();
+							if (q != null)
+								q.setReportProcessQuery(infoFind.getDisplayQuery());
+							m_reportEngine.setQuery(q);
 							postRenderReportEvent();
 						}
 					}
 				});
 			}
 			getParent().appendChild(infoFind);
-			LayoutUtils.openHighlightedWindow(toolBar, infoFind, "after_start");
-			LayoutUtils.sameWidth(infoFind, this);
+			Component findAnchor = (bFind != null && toolbarPopup == null) ? bFind : toolBar;
+			LayoutUtils.openHighlightedWindow(findAnchor, infoFind, "after_start");
 			return;
 		}
 		String title = null; 

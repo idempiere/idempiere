@@ -1482,4 +1482,74 @@ public class InfoWindowPrintFormatTest extends AbstractTestCase {
 		assertTrue(htmlNoRel.matches("(?s).*<td[^>]*>\\s*val_ColB\\s*<div[^>]*>\\s*val_ColC\\s*</div>\\s*</td>.*"),
 			"ColC value should render in a div below ColB when no items are removed: " + htmlNoRel);
 	}
+
+	@Test
+	public void testReportProcessQueryRenderedWithEmptyOuterQuery() throws Exception {
+		MInfoWindow iw = getBusinessPartnerInfoWindow();
+		String tableName = MTable.getTableName(Env.getCtx(), iw.getAD_Table_ID());
+		MPrintFormat pf = MPrintFormat.createFromInfoWindow(
+			Env.getCtx(), iw.getAD_InfoWindow_ID(), 0, "ParamDisplay BP Info PF " + System.currentTimeMillis(), false, getTrxName());
+		assertNotNull(pf);
+
+		// Empty outer query paired with display-only reportProcessQuery (simulating Info Window search criteria)
+		MQuery outerQuery = new MQuery(tableName);
+		assertFalse(outerQuery.isActive(), "Outer MQuery should remain empty");
+		MQuery displayQuery = new MQuery(tableName);
+		displayQuery.addRestriction("Name", MQuery.LIKE, "%Joe%", "Search Name", "Joe");
+		outerQuery.setReportProcessQuery(displayQuery);
+
+		// DataEngine must NOT apply display-only reportProcessQuery to SQL
+		PrintData pdAll = new DataEngine(pf.getLanguage(), getTrxName())
+			.getPrintData(Env.getCtx(), pf, new MQuery(tableName), false, null);
+		PrintData pdWithDisplayQuery = new DataEngine(pf.getLanguage(), getTrxName())
+			.getPrintData(Env.getCtx(), pf, outerQuery, false, null);
+		assertEquals(pdAll.getRowCount(), pdWithDisplayQuery.getRowCount(),
+			"Display-only reportProcessQuery must not filter DataEngine SQL results");
+
+		PrintInfo pi = new PrintInfo(pf.getName(), pf.getAD_Table_ID(), 0, null);
+		ReportEngine re = new ReportEngine(Env.getCtx(), pf, outerQuery, pi, false, getTrxName(), 0);
+
+		// HTML renderer must render parameter table with label, operator, and display value
+		StringWriter htmlOut = new StringWriter();
+		HTMLReportRendererConfiguration htmlCfg = new HTMLReportRendererConfiguration()
+			.setLanguage(pf.getLanguage())
+			.setOutputWriter(htmlOut)
+			.setOnlyTable(false)
+			.setExport(true);
+		new HTMLReportRenderer().renderReport(re, htmlCfg);
+		String html = htmlOut.toString();
+		assertTrue(html.contains("parameter-table"), "HTML output should include parameter-table: " + html);
+		assertTrue(html.contains("Search Name") && html.contains("Joe"),
+			"HTML parameter table should include display label and value: " + html);
+
+		// XLSX export must include parameter header row
+		File xlsxFile = File.createTempFile("InfoWindowParamTest", ".xlsx");
+		try {
+			re.createXLSX(xlsxFile, pf.getLanguage());
+			try (FileInputStream fis = new FileInputStream(xlsxFile); Workbook wb = new XSSFWorkbook(fis)) {
+				Sheet sheet = wb.getSheetAt(0);
+				boolean foundLabel = false;
+				boolean foundValue = false;
+				for (Row r : sheet) {
+					if (r.getRowNum() > 2)
+						break;
+					for (Cell c : r) {
+						String text = c.toString();
+						if ("Search Name".equals(text))
+							foundLabel = true;
+						else if ("Joe".equals(text))
+							foundValue = true;
+					}
+				}
+				assertTrue(foundLabel && foundValue,
+					"XLSX export should include reportProcessQuery parameter label and value in top rows");
+			}
+		} finally {
+			xlsxFile.delete();
+		}
+
+		// LayoutEngine (PDF) must include a ParameterElement without error
+		LayoutEngine le = new LayoutEngine(pf, pdWithDisplayQuery, outerQuery, pi, getTrxName());
+		assertTrue(le.getNumberOfPages() >= 1, "LayoutEngine should render report with reportProcessQuery");
+	}
 }

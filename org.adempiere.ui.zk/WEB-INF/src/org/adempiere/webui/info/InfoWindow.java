@@ -117,6 +117,7 @@ import org.compiere.model.MAttachment;
 import org.compiere.model.MAuthorizationAccount;
 import org.compiere.model.MInfoColumn;
 import org.compiere.model.MInfoWindow;
+import org.compiere.model.MQuery;
 import org.compiere.model.MLookup;
 import org.compiere.model.MLookupFactory;
 import org.compiere.model.MLookupInfo;
@@ -3929,6 +3930,28 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 			}
 		}
 		return sql.length() > 0 ? new SQLFragment(sql.toString(), params) : null;
+	}
+
+	/**
+	 * Build a display-only {@link MQuery} representing active search criteria for report parameter headers.
+	 * @param tableName report table name
+	 * @return display-only MQuery or null when no criteria values are entered
+	 */
+	public MQuery getReportParameterQuery(String tableName) {
+		if (editors == null || editors.isEmpty())
+			return null;
+		MQuery displayQuery = new MQuery(tableName);
+		for (int i = 0; i < editors.size(); i++) {
+			WEditor editor = editors.get(i);
+			if (editor == null || editor.getGridField() == null)
+				continue;
+			InfoColumnVO ic = findInfoColumnParameter(editor.getGridField());
+			if (ic == null)
+				continue;
+			WEditor editor2 = (editors2 != null && i < editors2.size()) ? editors2.get(i) : null;
+			org.adempiere.webui.window.InfoQueryCriteriaDialog.addDisplayRestriction(infoContext, displayQuery, ic, editor, editor2);
+		}
+		return displayQuery.isActive() ? displayQuery : null;
 	}
 
 	/**

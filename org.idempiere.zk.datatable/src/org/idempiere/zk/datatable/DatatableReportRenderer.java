@@ -246,7 +246,7 @@ public class DatatableReportRenderer implements IReportRenderer<DatatableReportR
 			
 			table parameterTable = null;
 			if (!printFormat.isForm()) {
-				if (reportEngineQuery != null && reportEngineQuery.isActive()) {
+				if (reportEngineQuery != null && (reportEngineQuery.isActive() || (reportEngineQuery.getReportProcessQuery() != null && reportEngineQuery.getReportProcessQuery().isActive()))) {
 					int rows = reportEngineQuery.getReportProcessQuery() != null ? reportEngineQuery.getReportProcessQuery().getRestrictionCount() : reportEngineQuery.getRestrictionCount();
 					if (rows > 0) {
 						parameterTable = new table();

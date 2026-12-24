@@ -402,7 +402,7 @@ public class PrintDataExcelExporter extends AbstractExcelExporter
 	@Override
 	protected void createParameter(HSSFSheet sheet) {
 		if (!m_printFormat.isForm()) {
-			if (m_query != null && m_query.isActive()) {
+			if (m_query != null && (m_query.isActive() || (m_query.getReportProcessQuery() != null && m_query.getReportProcessQuery().isActive()))) {
 				int rows = m_query.getReportProcessQuery() != null ? m_query.getReportProcessQuery().getRestrictionCount() : m_query.getRestrictionCount();
 				if (rows > 0) {
 					setNoOfParameter(rows);
