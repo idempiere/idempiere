@@ -75,12 +75,12 @@ public class AttributeSetElementHandler extends AbstractElementHandler
 				}
 				if (mAttributeSet.save(getTrxName(ctx)) == true)
 				{
-					logImportDetail(ctx, impDetail, 1, mAttributeSet.getName(), mAttributeSet.get_ID(), action);
+					logImportDetail(ctx, impDetail, 1, mAttributeSet.getName(), mAttributeSet.get_ID(), mAttributeSet.get_UUID(), action);
 					element.recordId = mAttributeSet.getM_AttributeSet_ID();
 				}
 				else
 				{
-					logImportDetail(ctx, impDetail, 0, mAttributeSet.getName(), mAttributeSet.get_ID(), action);
+					logImportDetail(ctx, impDetail, 0, mAttributeSet.getName(), mAttributeSet.get_ID(), mAttributeSet.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save Attribute Set " + mAttributeSet.getName());
 				}
 			}

@@ -33,9 +33,11 @@ import org.compiere.model.MIndexColumn;
 import org.compiere.model.MMessage;
 import org.compiere.model.MPackageImpDetail;
 import org.compiere.model.MSysConfig;
+import org.compiere.model.MTable;
 import org.compiere.model.MTableIndex;
 import org.compiere.model.X_AD_Package_Imp_Detail;
 import org.compiere.process.TableIndexValidate;
+import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Trx;
 import org.xml.sax.SAXException;
@@ -77,10 +79,10 @@ public class TableIndexElementHandler extends AbstractElementHandler {
 					action = MPackageImpDetail.ACTION_INSERT;
 				}
 				if (mTableIndex.save(getTrxName(ctx)) == true) {
-					logImportDetail(ctx, impDetail, 1, mTableIndex.getName(), mTableIndex.get_ID(), action);
+					logImportDetail(ctx, impDetail, 1, mTableIndex.getName(), mTableIndex.get_ID(), mTableIndex.get_UUID(), action);
 					element.recordId = mTableIndex.getAD_TableIndex_ID();
 				} else {
-					logImportDetail(ctx, impDetail, 0, mTableIndex.getName(), mTableIndex.get_ID(), action);
+					logImportDetail(ctx, impDetail, 0, mTableIndex.getName(), mTableIndex.get_ID(), mTableIndex.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save AD_TableIndex " + mTableIndex.getName());
 				}
 			}
@@ -94,12 +96,21 @@ public class TableIndexElementHandler extends AbstractElementHandler {
 		MTableIndex mTableIndex = findPO(ctx, element);
 		if (element.skip || (element.defer && mTableIndex == null))
 			return;
+		int tableId = mTableIndex.getAD_Table_ID();
+		List<PIPOContext.PendingColumnSync> pendingColumns = ctx.pendingSyncColumns.remove(tableId);
+		if (pendingColumns != null && !pendingColumns.isEmpty()) {
+			ctx.deferredCreateTables.remove(tableId);
+			MTable table = ctx.getTable(tableId);
+			if (table != null && !table.isView()) {
+				new TableElementHandler().createPhysicalTable(ctx, table, pendingColumns);
+			}
+		}
 		int success = validateTableIndex(ctx, mTableIndex);
 		X_AD_Package_Imp_Detail dbDetail = createImportDetail(ctx, "dbIndex", MTableIndex.Table_Name, MTableIndex.Table_ID);
 		if (success == 1) {
-			logImportDetail(ctx, dbDetail, 1, mTableIndex.getName(), mTableIndex.get_ID(), MPackageImpDetail.ACTION_VALIDATE);
+			logImportDetail(ctx, dbDetail, 1, mTableIndex.getName(), mTableIndex.get_ID(), mTableIndex.get_UUID(), MPackageImpDetail.ACTION_VALIDATE);
 		} else {
-			logImportDetail(ctx, dbDetail, 0, mTableIndex.getName(), mTableIndex.get_ID(), MPackageImpDetail.ACTION_VALIDATE);
+			logImportDetail(ctx, dbDetail, 0, mTableIndex.getName(), mTableIndex.get_ID(), mTableIndex.get_UUID(), MPackageImpDetail.ACTION_VALIDATE);
 			throw new DatabaseAccessException("Failed to validate AD_TableIndex for " + mTableIndex.getName());
 		}
 	}
@@ -113,6 +124,9 @@ public class TableIndexElementHandler extends AbstractElementHandler {
 		}
 
 		try {
+			if (DB.isOracle() && ctx.packIn != null) {
+				ctx.packIn.flushDeferredWrites(trx.getTrxName());
+			}
 			TableIndexValidate.validateTableIndex(ctx.ctx, tableIndex, trx.getTrxName(), null);
 			if (MSysConfig.getBooleanValue(MSysConfig.TWOPACK_COMMIT_DDL, false)) {
 				trx.commit(true);

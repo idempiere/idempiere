@@ -80,7 +80,7 @@ public class ModificationElementHandler extends AbstractElementHandler{
 	
 				if (modification.save(getTrxName(ctx)) == true) {
 					logImportDetail(ctx, impDetail, 1, modification.getName(),
-							modification.get_ID(), action);
+							modification.get_ID(), modification.get_UUID(), action);
 	
 					element.recordId = modification.getAD_Modification_ID();
 	
@@ -88,7 +88,7 @@ public class ModificationElementHandler extends AbstractElementHandler{
 	
 				} else {
 					logImportDetail(ctx, impDetail, 0, modification.getName(),
-							modification.get_ID(), action);
+							modification.get_ID(), modification.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save Model Validator " + modification.getName());
 				}
 			}

@@ -101,27 +101,36 @@ public class GenericPOElementHandler extends AbstractElementHandler {
 			element.unresolved = notfounds.toString();
 			return;
 		}
-		String action = po.is_new() ? "New" : "Update";
-		po.saveEx();
 		boolean isMultiKey = po.get_KeyColumns().length > 1;
-		if (table.isUUIDKeyTable() || isMultiKey)
-			element.recordId = po.get_UUID();
-		else
-			element.recordId = po.get_ID();
+		if (po.is_new() || po.is_Changed()) {
+			String action = po.is_new() ? "New" : "Update";
+			po.saveEx();
+			if (po instanceof MTable)
+				ctx.tableCache.put(po.get_ID(), (MTable) po);
+			if (table.isUUIDKeyTable() || isMultiKey)
+				element.recordId = po.get_UUID();
+			else
+				element.recordId = po.get_ID();
 
-		X_AD_Package_Imp_Detail impDetail = createImportDetail(ctx, element.qName, po.get_TableName(), po.get_Table_ID());
-		if (element.recordId instanceof Integer)
-			logImportDetail(ctx, impDetail, 1, po.toString(), (Integer)element.recordId, null,                     action);
-		else if (element.recordId instanceof String)
-			logImportDetail(ctx, impDetail, 1, po.toString(), 0,                         (String)element.recordId, action);
+			X_AD_Package_Imp_Detail impDetail = createImportDetail(ctx, element.qName, po.get_TableName(), po.get_Table_ID());
+			if (element.recordId instanceof Integer)
+				logImportDetail(ctx, impDetail, 1, po.toString(), (Integer)element.recordId, po.get_UUID(),            action);
+			else if (element.recordId instanceof String)
+				logImportDetail(ctx, impDetail, 1, po.toString(), 0,                         (String)element.recordId, action);
 
-		if (   I_AD_Window.Table_Name.equals(tableName)
-			|| I_AD_Process.Table_Name.equals(tableName)
-			|| I_AD_Role.Table_Name.equals(tableName)
-			|| I_AD_Form.Table_Name.equals(tableName)
-			|| I_C_DocType.Table_Name.equals(tableName)
-			|| I_AD_InfoWindow.Table_Name.equals(tableName))
-			element.requireRoleAccessUpdate = true;
+			if (   I_AD_Window.Table_Name.equals(tableName)
+				|| I_AD_Process.Table_Name.equals(tableName)
+				|| I_AD_Role.Table_Name.equals(tableName)
+				|| I_AD_Form.Table_Name.equals(tableName)
+				|| I_C_DocType.Table_Name.equals(tableName)
+				|| I_AD_InfoWindow.Table_Name.equals(tableName))
+				element.requireRoleAccessUpdate = true;
+		} else {
+			if (table.isUUIDKeyTable() || isMultiKey)
+				element.recordId = po.get_UUID();
+			else
+				element.recordId = po.get_ID();
+		}
 	}
 
 	public void endElement(PIPOContext ctx, Element element) throws SAXException {

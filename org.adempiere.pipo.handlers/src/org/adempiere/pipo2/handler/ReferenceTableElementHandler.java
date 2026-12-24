@@ -86,7 +86,7 @@ public class ReferenceTableElementHandler extends AbstractElementHandler {
 
 				int AD_Reference_ID = refTable.getAD_Reference_ID();
 				MReference adReference = new MReference(ctx.ctx, AD_Reference_ID, getTrxName(ctx));
-				logImportDetail(ctx, impDetail, 1, adReference.getName(), refTable.getAD_Reference_ID(), action);
+				logImportDetail(ctx, impDetail, 1, adReference.getName(), refTable.getAD_Reference_ID(), refTable.get_UUID(), action);
 			}
 		} else {
 			element.skip = true;

@@ -77,10 +77,10 @@ public class ImpFormatElementHandler extends AbstractElementHandler {
 			}
 			if (mImpFormat.save(getTrxName(ctx)) == true) {
 				logImportDetail(ctx, impDetail, 1, mImpFormat.getName(), mImpFormat
-						.get_ID(), action);
+						.get_ID(), mImpFormat.get_UUID(), action);
 			} else {
 				logImportDetail(ctx, impDetail, 0, mImpFormat.getName(), mImpFormat
-						.get_ID(), action);
+						.get_ID(), mImpFormat.get_UUID(), action);
 				throw new POSaveFailedException("Failed to save Import Format " + mImpFormat.getName());
 			}
 		}

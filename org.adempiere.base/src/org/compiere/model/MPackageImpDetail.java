@@ -55,5 +55,8 @@ public class MPackageImpDetail extends X_AD_Package_Imp_Detail {
 		super(ctx, AD_Package_Imp_Detail_UU, trxName, virtualColumns);
 	}
 
-	
+	@Override
+	protected int saveNew_getID() {
+		return getAD_Package_Imp_Detail_ID();
+	}
 }

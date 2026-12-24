@@ -53,9 +53,18 @@ public class SQLStatementElementHandler extends AbstractElementHandler {
 		sql=Env.parseContext(Env.getCtx(), 0, sql, false);  // tbayen IDEMPIERE-2140
 		Savepoint savepoint = null;
 		int count = 0;
+		boolean executeForDB = DBType.equals("ALL")
+				|| (DB.isOracle() && DBType.equals("Oracle"))
+				|| (DB.isPostgreSQL() && (DBType.equals("Postgres") || DBType.equals("PostgreSQL")));
+		if (executeForDB) {
+			TableElementHandler.flushPendingTables(ctx);
+		}
+		boolean invalidateMetaDataCache = false;
 		PreparedStatement pstmt = null;
 		X_AD_Package_Imp_Detail impDetail = null;
 		impDetail = createImportDetail(ctx, element.qName, "", 0);
+		if (ctx.packIn != null)
+			ctx.packIn.flushDeferredWrites(getTrxName(ctx));
 		try {
 			// NOTE Postgres needs to commit DDL statements
 			// add a SQL command just with COMMIT if you want to simulate the Oracle behavior (commit on DDL)			
@@ -65,9 +74,11 @@ public class SQLStatementElementHandler extends AbstractElementHandler {
 
 			pstmt = DB.prepareStatement(sql, getTrxName(ctx));
 			if (DBType.equals("ALL")) {
+				invalidateMetaDataCache = true;
 				count = pstmt.executeUpdate();
 				if (log.isLoggable(Level.INFO)) log.info("Executed SQL Statement: "+ getStringValue(element, "statement") + " ReturnValue="+count);
 			} else if (DB.isOracle() == true && DBType.equals("Oracle")) {
+				invalidateMetaDataCache = true;
 				count = pstmt.executeUpdate();
 				if (log.isLoggable(Level.INFO)) log.info("Executed SQL Statement for Oracle: "+ getStringValue(element, "statement") + " ReturnValue="+count);
 			} else if (DB.isPostgreSQL()
@@ -84,6 +95,7 @@ public class SQLStatementElementHandler extends AbstractElementHandler {
 				Statement stmt = null;
 				try {
 					stmt = pstmt.getConnection().createStatement();
+					invalidateMetaDataCache = true;
 					count = stmt.executeUpdate (sql);
 					if (log.isLoggable(Level.INFO)) log.info("Executed SQL Statement for PostgreSQL: "+ getStringValue(element,"statement") + " ReturnValue="+count);
 				} finally {
@@ -114,6 +126,7 @@ public class SQLStatementElementHandler extends AbstractElementHandler {
 					//a rollback or commit have happens making the savepoint becomes invalid.
 					//rollback trx to continue
 					trx.rollback();
+					invalidateMetaDataCache = true;
 				}
 				savepoint = null;
 			}
@@ -124,6 +137,12 @@ public class SQLStatementElementHandler extends AbstractElementHandler {
 		} finally {
 			DB.close(pstmt);
 			pstmt = null;
+			if (invalidateMetaDataCache) {
+				if (ctx.metaDataCache != null)
+					ctx.metaDataCache.clear();
+				if (ctx.tableCache != null)
+					ctx.tableCache.clear();
+			}
 			if (savepoint != null) {
 				Trx trx = Trx.get(getTrxName(ctx), false);
 				try {

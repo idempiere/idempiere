@@ -67,6 +67,11 @@ public class BatchInsert<T extends PO> implements IBatchOperation<T> {
 
 	@Override
 	public void executeBatch(String trxName) {
+		executeBatch(trxName, true);
+	}
+
+	@Override
+	public void executeBatch(String trxName, boolean useSavepoint) {
 		if (m_list.isEmpty()) {
 			return;
 		}
@@ -94,7 +99,9 @@ public class BatchInsert<T extends PO> implements IBatchOperation<T> {
 
 		Savepoint savepoint = null;
 		boolean allSuccess = true;
+		boolean rolledBack = false;
 		Connection conn = null;
+		Object deferredChangeLogFrame = null;
 
 		boolean crossTenantSafeSet = false;
 		try {
@@ -105,8 +112,14 @@ public class BatchInsert<T extends PO> implements IBatchOperation<T> {
 				}
 			}
 			conn = trx.getConnection(true);
-			if (!internalTrx) {
+			if (!internalTrx && !MChangeLog.class.isAssignableFrom(type)) {
+				PO.flushDeferredChangeLogBatchIfNeeded(localTrxName);
+			}
+			if (!internalTrx && useSavepoint) {
 				savepoint = trx.setSavepoint(null);
+			}
+			if (!internalTrx && !MChangeLog.class.isAssignableFrom(type)) {
+				deferredChangeLogFrame = PO.beginDeferredChangeLogFrame(localTrxName);
 			}
 
 			MSession session = null;
@@ -214,7 +227,7 @@ public class BatchInsert<T extends PO> implements IBatchOperation<T> {
 
 			// insert change logs
 			if (allSuccess && !changeLogBatch.isEmpty()) {				
-				changeLogBatch.executeBatch(localTrxName);
+				changeLogBatch.executeBatch(localTrxName, false);
 			}
 
 			if (allSuccess) {
@@ -234,14 +247,18 @@ public class BatchInsert<T extends PO> implements IBatchOperation<T> {
 				}
 			} else {
 				rollback(trx, internalTrx, savepoint);
+				rolledBack = true;
 				throwSaveError();
 			}
 		} catch (Exception e) {
 			s_log.log(Level.SEVERE, "executeBatch", e);
+			if (!rolledBack) {
+				rollback(trx, internalTrx, savepoint);
+				rolledBack = true;
+			}
 			if (e instanceof BatchInsertException bie)
 				throw bie;
 
-			rollback(trx, internalTrx, savepoint);
 			if (e instanceof RuntimeException runtimeException)
 				throw runtimeException;
 			else if (e instanceof SQLException sqlException)
@@ -256,7 +273,25 @@ public class BatchInsert<T extends PO> implements IBatchOperation<T> {
 				if (crossTenantSafeSet) 
 					PO.clearCrossTenantSafe();
 			}
+			PO.endDeferredChangeLogFrame(deferredChangeLogFrame, allSuccess && !rolledBack);
 		}
+	}
+
+	/**
+	 * Append all pending POs from another batch into this batch.
+	 * @param other source batch
+	 */
+	void addAll(BatchInsert<T> other) {
+		if (other != null && !other.m_list.isEmpty()) {
+			m_list.addAll(other.m_list);
+		}
+	}
+
+	/**
+	 * @return pending POs in this batch
+	 */
+	List<T> getPOList() {
+		return m_list;
 	}
 
 	@Override

@@ -60,14 +60,23 @@ public class SQLMandatoryElementHandler extends AbstractElementHandler {
 			sql = sql.substring(0, sql.length() - 1);
 		sql = Env.parseContext(Env.getCtx(), 0, sql, false);
 		int count = 0;
+		boolean executeForDB = DBType.equals("ALL")
+				|| (DB.isOracle() && DBType.equals("Oracle"))
+				|| (DB.isPostgreSQL() && (DBType.equals("Postgres") || DBType.equals("PostgreSQL")));
+		if (executeForDB) {
+			TableElementHandler.flushPendingTables(ctx);
+		}
+		boolean invalidateMetaDataCache = false;
 		PreparedStatement pstmt = null;
 		X_AD_Package_Imp_Detail impDetail = createImportDetail(ctx, element.qName, "", 0);
 		try {
 			pstmt = DB.prepareStatement(sql, getTrxName(ctx));
 			if (DBType.equals("ALL")) {
+				invalidateMetaDataCache = true;
 				count = pstmt.executeUpdate();
 				if (log.isLoggable(Level.INFO)) log.info("Executed SQL Mandatory: "+ getStringValue(element, "statement") + " ReturnValue="+count);
 			} else if (DB.isOracle() && DBType.equals("Oracle")) {
+				invalidateMetaDataCache = true;
 				count = pstmt.executeUpdate();
 				if (log.isLoggable(Level.INFO)) log.info("Executed SQL Mandatory for Oracle: "+ getStringValue(element, "statement") + " ReturnValue="+count);
 			} else if (DB.isPostgreSQL()
@@ -83,6 +92,7 @@ public class SQLMandatoryElementHandler extends AbstractElementHandler {
 				Statement stmt = null;
 				try {
 					stmt = pstmt.getConnection().createStatement();
+					invalidateMetaDataCache = true;
 					count = stmt.executeUpdate (sql);
 					if (log.isLoggable(Level.INFO)) log.info("Executed SQL Mandatory for PostgreSQL: "+ getStringValue(element,"statement") + " ReturnValue="+count);
 				} finally {
@@ -110,6 +120,12 @@ public class SQLMandatoryElementHandler extends AbstractElementHandler {
 		} finally {
 			DB.close(pstmt);
 			pstmt = null;
+			if (invalidateMetaDataCache) {
+				if (ctx.metaDataCache != null)
+					ctx.metaDataCache.clear();
+				if (ctx.tableCache != null)
+					ctx.tableCache.clear();
+			}
 		}
 	}
 

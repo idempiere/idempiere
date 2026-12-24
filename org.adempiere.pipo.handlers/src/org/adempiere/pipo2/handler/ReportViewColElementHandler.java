@@ -71,10 +71,10 @@ public class ReportViewColElementHandler extends AbstractElementHandler {
 				}
 				if (mReportviewCol.save(getTrxName(ctx)) == true) {
 					logImportDetail(ctx, impDetail, 1, "" + mReportviewCol.getAD_ReportView_ID(),
-							mReportviewCol.get_ID(), action);
+							mReportviewCol.get_ID(), mReportviewCol.get_UUID(), action);
 				} else {
 					logImportDetail(ctx, impDetail, 0, "" + mReportviewCol.getAD_ReportView_ID(),
-							mReportviewCol.get_ID(),action);
+							mReportviewCol.get_ID(), mReportviewCol.get_UUID(),action);
 					throw new POSaveFailedException("Failed to save ReportViewCol");
 				}
 			}

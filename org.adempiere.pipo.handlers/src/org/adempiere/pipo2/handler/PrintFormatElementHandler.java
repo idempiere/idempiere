@@ -81,11 +81,11 @@ public class PrintFormatElementHandler extends AbstractElementHandler {
 			}
 			if (mPrintFormat.save(getTrxName(ctx)) == true) {
 				logImportDetail(ctx, impDetail, 1, mPrintFormat.getName(),
-						mPrintFormat.get_ID(), action);
+						mPrintFormat.get_ID(), mPrintFormat.get_UUID(), action);
 				element.recordId = mPrintFormat.getAD_PrintFormat_ID();
 			} else {
 				logImportDetail(ctx, impDetail, 0, mPrintFormat.getName(),
-						mPrintFormat.get_ID(), action);
+						mPrintFormat.get_ID(), mPrintFormat.get_UUID(), action);
 				throw new POSaveFailedException("Failed to save Print Format " + mPrintFormat.getName());
 			}
 		}

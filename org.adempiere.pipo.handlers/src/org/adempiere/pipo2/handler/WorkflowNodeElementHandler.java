@@ -84,12 +84,12 @@ public class WorkflowNodeElementHandler extends AbstractElementHandler {
 				if (mWFNode.save(getTrxName(ctx)) == true) {
 					log.info("m_WFNode save success");
 					logImportDetail(ctx, impDetail, 1, mWFNode.getName(), mWFNode
-							.get_ID(), action);
+							.get_ID(), mWFNode.get_UUID(), action);
 					element.recordId = mWFNode.get_ID();
 				} else {
 					log.info("m_WFNode save failure");
 					logImportDetail(ctx, impDetail, 0, mWFNode.getName(), mWFNode
-							.get_ID(), action);
+							.get_ID(), mWFNode.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save WorkflowNode " + mWFNode.getName());
 				}
 			}

@@ -68,10 +68,10 @@ public class PrintPaperElementHandler extends AbstractElementHandler {
 			}
 			if (printPaper.save(getTrxName(ctx)) == true) {
 				logImportDetail(ctx, impDetail, 1, printPaper.getName(),
-						printPaper.get_ID(), action);
+						printPaper.get_ID(), printPaper.get_UUID(), action);
 			} else {
 				logImportDetail(ctx, impDetail, 0, printPaper.getName(),
-						printPaper.get_ID(), action);
+						printPaper.get_ID(), printPaper.get_UUID(), action);
 				throw new POSaveFailedException("Failed to save PrintPaper " + printPaper.getName());
 			}
 		}

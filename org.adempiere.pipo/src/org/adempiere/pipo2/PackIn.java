@@ -17,8 +17,6 @@
 
 package org.adempiere.pipo2;
 
-import java.io.BufferedInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -38,12 +36,15 @@ import javax.xml.parsers.SAXParser;
 import javax.xml.parsers.SAXParserFactory;
 
 import org.adempiere.exceptions.AdempiereException;
+import org.compiere.model.BatchInsert;
 import org.compiere.model.MSysConfig;
 import org.compiere.model.PO;
+import org.compiere.model.X_AD_Package_Imp_Backup;
 import org.compiere.model.X_AD_Package_Imp_Detail;
 import org.compiere.model.X_AD_Package_Imp_Proc;
 import org.compiere.util.CLogger;
 import org.compiere.util.Trx;
+import org.compiere.util.TrxEventListener;
 
 /**
  * IntPackIn Tool.
@@ -68,6 +69,7 @@ public class PackIn {
 	private int adPackageImpId = 0;
 
 	private List<X_AD_Package_Imp_Detail> importDetails;
+	private List<X_AD_Package_Imp_Backup> importBackups;
 	private boolean success = false;
 
 	public PackIn() {
@@ -148,6 +150,72 @@ public class PackIn {
 	public void addImportDetail(X_AD_Package_Imp_Detail importDetail) {
 		importDetails.add(importDetail);
 	}
+
+	public void addImportBackup(X_AD_Package_Imp_Backup importBackup) {
+		importBackups.add(importBackup);
+	}
+
+	private void saveImportDetails(String trxName) {
+		if (importDetails != null && !importDetails.isEmpty()) {
+			BatchInsert<X_AD_Package_Imp_Detail> detailBatch = new BatchInsert<>(X_AD_Package_Imp_Detail.class);
+			for (X_AD_Package_Imp_Detail importDetail : importDetails) {
+				if (importDetail.is_new()) {
+					detailBatch.add(importDetail);
+				} else if (importDetail.is_Changed()) {
+					importDetail.saveEx();
+				}
+			}
+			if (!detailBatch.isEmpty()) {
+				detailBatch.executeBatch(trxName);
+			}
+			importDetails.clear();
+		}
+		if (importBackups != null && !importBackups.isEmpty()) {
+			BatchInsert<X_AD_Package_Imp_Backup> backupBatch = new BatchInsert<>(X_AD_Package_Imp_Backup.class);
+			for (X_AD_Package_Imp_Backup importBackup : importBackups) {
+				if (importBackup.is_new()) {
+					backupBatch.add(importBackup);
+				} else if (importBackup.is_Changed()) {
+					importBackup.saveEx();
+				}
+			}
+			if (!backupBatch.isEmpty()) {
+				backupBatch.executeBatch(trxName);
+			}
+			importBackups.clear();
+		}
+	}
+
+	/**
+	 * Flush any buffered import details, backups and deferred change logs into the given transaction.
+	 * Safe to call multiple times (e.g. before intermediate DDL commits).
+	 * @param trxName transaction name
+	 */
+	public void flushDeferredWrites(String trxName) {
+		saveImportDetails(trxName);
+		PO.flushDeferredChangeLogBatch();
+	}
+
+	private TrxEventListener createBeforeCommitFlushListener() {
+		return new TrxEventListener() {
+			@Override
+			public void beforeCommit(Trx trx) {
+				flushDeferredWrites(trx.getTrxName());
+			}
+
+			@Override
+			public void afterCommit(Trx trx, boolean success) {
+			}
+
+			@Override
+			public void afterRollback(Trx trx, boolean success) {
+			}
+
+			@Override
+			public void afterClose(Trx trx) {
+			}
+		};
+	}
 	
 	/**
 	 *
@@ -159,14 +227,24 @@ public class PackIn {
 	public String importXML(InputStream input, Properties ctx, String trxName) {
 		PackInHandler handler = new PackInHandler();
 		this.handler = handler;
+		Trx trx = null;
+		TrxEventListener flushListener = null;
 		try {
 			log.info("starting");
-			// clear cache of previous runs
-			IDFinder.clearIDCache();
+			// initialize per-import caches
+			IDFinder.initIDCache();
+			POFinder.initUUIDCache(ctx, trxName);
+			PO.beginDeferredChangeLogBatch(trxName);
 			importDetails = new ArrayList<X_AD_Package_Imp_Detail>();
+			importBackups = new ArrayList<X_AD_Package_Imp_Backup>();
 
 			PIPOContext context = new PIPOContext();
 			context.trx = Trx.get(trxName, true);
+			trx = context.trx;
+			if (trx != null) {
+				flushListener = createBeforeCommitFlushListener();
+				trx.addTrxEventListener(flushListener);
+			}
 			context.packIn = this;
 			context.ctx = ctx;
 			context.ctx.setProperty("isHandleTranslations", MSysConfig.getValue(MSysConfig.TWOPACK_HANDLE_TRANSLATIONS));
@@ -177,9 +255,7 @@ public class PackIn {
 			String msg = "Start Parser";
 			log.info(msg);
 			parser.parse(input, handler);
-			for (PO importDetail : importDetails) {
-				importDetail.saveEx();
-			}
+			flushDeferredWrites(trxName);
 			msg = "End Parser";
 			log.info(msg);
 			msg = "Processed="+handler.getElementsProcessed()+" Un-Resolved="+handler.getUnresolvedCount();
@@ -192,6 +268,13 @@ public class PackIn {
 			getNotifier().addException(e);
 			handler.markImportFailed();
 			throw new RuntimeException(e.getLocalizedMessage(), e);
+		} finally {
+			if (trx != null && flushListener != null) {
+				trx.removeTrxEventListener(flushListener);
+			}
+			PO.endDeferredChangeLogBatch(false);
+			IDFinder.clearIDCache();
+			POFinder.clearUUIDCache();
 		}
 	}
 
@@ -204,13 +287,23 @@ public class PackIn {
 	public String importDataPack(InputStream input, Properties ctx, String trxName, String format) {
 		PackInHandler handler = new PackInHandler();
 		this.handler = handler;
+		Trx trx = null;
+		TrxEventListener flushListener = null;
 		try {
 			log.info("starting data pack import, format=" + format);
-			IDFinder.clearIDCache();
+			IDFinder.initIDCache();
+			POFinder.initUUIDCache(ctx, trxName);
+			PO.beginDeferredChangeLogBatch(trxName);
 			importDetails = new ArrayList<X_AD_Package_Imp_Detail>();
+			importBackups = new ArrayList<X_AD_Package_Imp_Backup>();
 
 			PIPOContext context = new PIPOContext();
 			context.trx = Trx.get(trxName, true);
+			trx = context.trx;
+			if (trx != null) {
+				flushListener = createBeforeCommitFlushListener();
+				trx.addTrxEventListener(flushListener);
+			}
 			context.packIn = this;
 			context.ctx = ctx;
 			context.ctx.setProperty("isHandleTranslations", MSysConfig.getValue(MSysConfig.TWOPACK_HANDLE_TRANSLATIONS));
@@ -220,9 +313,7 @@ public class PackIn {
 			DataPackInReader reader = new DataPackInReader(handler, format);
 			reader.read(input);
 
-			for (PO importDetail : importDetails) {
-				importDetail.saveEx();
-			}
+			flushDeferredWrites(trxName);
 			String msg = "Processed=" + handler.getElementsProcessed()
 					+ " Un-Resolved=" + handler.getUnresolvedCount();
 			getNotifier().addStatusLine(msg);
@@ -234,6 +325,13 @@ public class PackIn {
 			getNotifier().addException(e);
 			handler.markImportFailed();
 			throw new RuntimeException(e.getLocalizedMessage(), e);
+		} finally {
+			if (trx != null && flushListener != null) {
+				trx.removeTrxEventListener(flushListener);
+			}
+			PO.endDeferredChangeLogBatch(false);
+			IDFinder.clearIDCache();
+			POFinder.clearUUIDCache();
 		}
 	}
 
@@ -254,36 +352,10 @@ public class PackIn {
 	}
 
 	public byte[] readBlob(String fileName) throws IOException {
-		byte[] data = null;
 		File file = new File(m_packageDirectory+File.separator+"blobs"+File.separator, fileName);
-		FileInputStream fis = null;
-		BufferedInputStream bis = null;
-		try {
-			fis = new FileInputStream(file);
-			bis = new BufferedInputStream(fis);
-			ByteArrayOutputStream baos = new ByteArrayOutputStream();
-			while (true) {
-				int b = bis.read();
-				if (b == -1)
-					break;
-				else
-					baos.write(b);
-			}
-			data = baos.toByteArray();
-		} finally {
-			if (fis != null) {
-				try {
-					fis.close();
-				} catch (IOException e) {}
-			}
-			if (bis != null) {
-				try {
-					bis.close();
-				} catch (Exception e) {}
-				bis = null;
-			}
+		try (FileInputStream fis = new FileInputStream(file)) {
+			return fis.readAllBytes();
 		}
-		return data;
 	}
 
 	public File[] readFilesFromBlob(String fileName) throws IOException {
@@ -302,9 +374,8 @@ public class PackIn {
 				FileOutputStream fout = new FileOutputStream(file);
 				InputStream in = zf.getInputStream(ze);
 				) {
-				for (int c = in.read(); c != -1; c = in.read()) {
-					fout.write(c);
-				}}
+					in.transferTo(fout);
+				}
 				files.add(file);
 			}
 			retValue = new File[files.size()];	

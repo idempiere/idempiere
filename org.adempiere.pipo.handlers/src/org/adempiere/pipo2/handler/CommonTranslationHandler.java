@@ -64,30 +64,8 @@ public class CommonTranslationHandler extends AbstractElementHandler implements 
 
 		if (log.isLoggable(Level.INFO)) log.info(elementValue+" "+getStringValue(element, "Name"));
 
-		if(isRecordExists(elementValue, parentID, language, ctx)){
-			updateTranslation(elementValue, parentID, ctx, element);
-		}else{
+		if (updateTranslation(elementValue, parentID, language, ctx, element) == 0) {
 			insertTranslation(elementValue, parentID, ctx, element);
-		}
-	}
-
-
-	private boolean isRecordExists(String tableName, Object parentID,
-			String language, PIPOContext ctx) {
-
-		String parentTableName = tableName.substring(0, tableName.length()-4);
-		MTable parentTable = MTable.get(ctx.ctx, parentTableName);
-		StringBuilder sql = new StringBuilder()
-				.append("SELECT AD_Client_ID FROM ")
-				.append(tableName)
-				.append(" WHERE ")
-				.append(parentTable.getKeyColumns()[0])
-				.append(" = ? AND AD_Language = ?");
-
-		if(DB.getSQLValue(getTrxName(ctx), sql.toString(), parentID, language) == -1){
-			return false;
-		}else{
-			return true;
 		}
 	}
 
@@ -145,7 +123,7 @@ public class CommonTranslationHandler extends AbstractElementHandler implements 
 	}
 
 
-	private void updateTranslation(String tableName, Object parentID,
+	private int updateTranslation(String tableName, Object parentID, String language,
 			PIPOContext ctx, Element element) throws SAXException{
 		String parentTableName = tableName.substring(0, tableName.length()-4);
 		MTable parentTable = MTable.get(ctx.ctx, parentTableName);
@@ -158,15 +136,9 @@ public class CommonTranslationHandler extends AbstractElementHandler implements 
 			sql.append(columnName).append("=?,");
 		}
 		sql.deleteCharAt(sql.length() - 1); // remove last comma
-		sql.append(" WHERE AD_Language=")
-			.append(DB.TO_STRING(getStringValue(element, "AD_Language")))
-			.append(" AND ")
+		sql.append(" WHERE AD_Language=? AND ")
 			.append(parentTable.getKeyColumns()[0])
-			.append("=");
-		if (parentID instanceof Integer)
-			sql.append((Integer)parentID);
-		else
-			sql.append(DB.TO_STRING(parentID.toString()));
+			.append("=?");
 
 		PreparedStatement pstm = null;
 		try {
@@ -184,10 +156,14 @@ public class CommonTranslationHandler extends AbstractElementHandler implements 
 
 				pstm.setString(i, value);
 			}
+			pstm.setString(++i, language);
+			pstm.setObject(++i, parentID);
 
-			if(pstm.executeUpdate()<0){
+			int count = pstm.executeUpdate();
+			if (count < 0) {
 				throw new SAXException();
 			}
+			return count;
 		} catch (Exception e) {
 			throw new DBException(e);
 		} finally {

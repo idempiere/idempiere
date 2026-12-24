@@ -83,10 +83,10 @@ public class InfoRelatedElementHandler extends AbstractElementHandler {
 					action = MPackageImpDetail.ACTION_INSERT;
 				}
 				if (mInfoRelated.save(getTrxName(ctx)) == true) {
-					logImportDetail(ctx, impDetail, 1, mInfoRelated.toString(), mInfoRelated.get_ID(), action);
+					logImportDetail(ctx, impDetail, 1, mInfoRelated.toString(), mInfoRelated.get_ID(), mInfoRelated.get_UUID(), action);
 					element.recordId = mInfoRelated.get_ID();
 				} else {
-					logImportDetail(ctx, impDetail, 0, mInfoRelated.toString(), mInfoRelated.get_ID(), action);
+					logImportDetail(ctx, impDetail, 0, mInfoRelated.toString(), mInfoRelated.get_ID(), mInfoRelated.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save InfoRelated " + mInfoRelated.toString());
 				}
 			}

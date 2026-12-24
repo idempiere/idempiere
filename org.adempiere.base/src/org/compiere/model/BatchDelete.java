@@ -69,6 +69,11 @@ public class BatchDelete<T extends PO> implements IBatchOperation<T> {
 
 	@Override
 	public void executeBatch(String trxName) {
+		executeBatch(trxName, true);
+	}
+
+	@Override
+	public void executeBatch(String trxName, boolean useSavepoint) {
 		if (m_list.isEmpty()) {
 			return;
 		}
@@ -94,13 +99,21 @@ public class BatchDelete<T extends PO> implements IBatchOperation<T> {
 
 		Savepoint savepoint = null;
 		boolean allSuccess = true;
+		boolean rolledBack = false;
 		Connection conn = null;
+		Object deferredChangeLogFrame = null;
 
 		// follow BatchInsert logic for save error and throwing of exception
 		try {
 			conn = trx.getConnection(true);
 			if (!internalTrx) {
+				PO.flushDeferredChangeLogBatchIfNeeded(localTrxName);
+			}
+			if (!internalTrx && useSavepoint) {
 				savepoint = trx.setSavepoint(null);
+			}
+			if (!internalTrx) {
+				deferredChangeLogFrame = PO.beginDeferredChangeLogFrame(localTrxName);
 			}
 
 			List<String> preDeleteStatements = new ArrayList<>();
@@ -187,6 +200,7 @@ public class BatchDelete<T extends PO> implements IBatchOperation<T> {
 
 			if (!allSuccess) {
 				rollback(trx, internalTrx, savepoint);
+				rolledBack = true;
 				throwSaveError();
 			}
 
@@ -195,7 +209,7 @@ public class BatchDelete<T extends PO> implements IBatchOperation<T> {
 				BatchDelete<PO> batchDelete = new BatchDelete<>(PO.class);
 				for (PO po : preDeletes)
 					batchDelete.add(po);
-				batchDelete.executeBatch(localTrxName);
+				batchDelete.executeBatch(localTrxName, false);
 			}
 
 			// 3. Process updates (mostly from setRecordNull)
@@ -204,7 +218,7 @@ public class BatchDelete<T extends PO> implements IBatchOperation<T> {
 				for(PO po : updates) {
 					batchUpdate.add(po);
 				}
-				batchUpdate.executeBatch(localTrxName);
+				batchUpdate.executeBatch(localTrxName, false);
 			}
 
 			// 4. Execute pre delete statements (delete translations, trees, etc)
@@ -229,6 +243,7 @@ public class BatchDelete<T extends PO> implements IBatchOperation<T> {
 				s_log.log(Level.SEVERE, "Failed to execute pre delete statements", e);
 				allSuccess = false;
 				rollback(trx, internalTrx, savepoint);
+				rolledBack = true;
 				throw new DBException(e);
 			} finally {
 				DB.close(stmt);
@@ -236,6 +251,7 @@ public class BatchDelete<T extends PO> implements IBatchOperation<T> {
 
 			if (!allSuccess) {
 				rollback(trx, internalTrx, savepoint);
+				rolledBack = true;
 				throwSaveError();
 			}
 
@@ -309,7 +325,7 @@ public class BatchDelete<T extends PO> implements IBatchOperation<T> {
 					}
 				}
 				if (!changeLogBatch.isEmpty()) {
-					changeLogBatch.executeBatch(trx.getTrxName());
+					changeLogBatch.executeBatch(trx.getTrxName(), false);
 				}
 			}
 
@@ -369,14 +385,18 @@ public class BatchDelete<T extends PO> implements IBatchOperation<T> {
 				}
 			} else {
 				rollback(trx, internalTrx, savepoint);
+				rolledBack = true;
 				throwSaveError();
 			}
 		} catch (Exception e) {
 			s_log.log(Level.SEVERE, "executeBatch", e);
+			if (!rolledBack) {
+				rollback(trx, internalTrx, savepoint);
+				rolledBack = true;
+			}
 			if (e instanceof BatchDeleteException batchDeleteException)
 				throw batchDeleteException;
 			
-			rollback(trx, internalTrx, savepoint);
 			if (e instanceof RuntimeException runtimeException)
 				throw runtimeException;
 			else if (e instanceof SQLException sqlException)
@@ -384,6 +404,9 @@ public class BatchDelete<T extends PO> implements IBatchOperation<T> {
 			else
 				throw new AdempiereException(e);
 		} finally {
+			if (deferredChangeLogFrame != null) {
+				PO.endDeferredChangeLogFrame(deferredChangeLogFrame, allSuccess && !rolledBack);
+			}
 			if (internalTrx) {
 				trx.close();
 			}

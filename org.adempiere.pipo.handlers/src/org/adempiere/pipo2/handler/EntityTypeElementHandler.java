@@ -89,7 +89,7 @@ public class EntityTypeElementHandler extends AbstractElementHandler{
 	
 				if (m_EntityType.save(getTrxName(ctx)) == true) {
 					logImportDetail(ctx, impDetail, 1, m_EntityType.getName(),
-							m_EntityType.get_ID(), action);
+							m_EntityType.get_ID(), m_EntityType.get_UUID(), action);
 	
 					element.recordId = m_EntityType.getAD_EntityType_ID();
 	
@@ -97,7 +97,7 @@ public class EntityTypeElementHandler extends AbstractElementHandler{
 	
 				} else {
 					logImportDetail(ctx, impDetail, 0, m_EntityType.getName(),
-							m_EntityType.get_ID(), action);
+							m_EntityType.get_ID(), m_EntityType.get_UUID(), action);
 					throw new POSaveFailedException("Failed to save Entity Type " + m_EntityType.getName());
 				}
 			}

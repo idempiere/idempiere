@@ -68,6 +68,11 @@ public class BatchUpdate<T extends PO> implements IBatchOperation<T> {
 
 	@Override
 	public void executeBatch(String trxName) {
+		executeBatch(trxName, true);
+	}
+
+	@Override
+	public void executeBatch(String trxName, boolean useSavepoint) {
 		if (m_list.isEmpty()) {
 			return;
 		}
@@ -96,12 +101,20 @@ public class BatchUpdate<T extends PO> implements IBatchOperation<T> {
 
 		Savepoint savepoint = null;
 		boolean allSuccess = true;
+		boolean rolledBack = false;
 		Connection conn = null;
+		Object deferredChangeLogFrame = null;
 
 		try {
 			conn = trx.getConnection(true);
 			if (!internalTrx) {
+				PO.flushDeferredChangeLogBatchIfNeeded(localTrxName);
+			}
+			if (!internalTrx && useSavepoint) {
 				savepoint = trx.setSavepoint(null);
+			}
+			if (!internalTrx) {
+				deferredChangeLogFrame = PO.beginDeferredChangeLogFrame(localTrxName);
 			}
 
 			String sql = null;
@@ -171,7 +184,7 @@ public class BatchUpdate<T extends PO> implements IBatchOperation<T> {
 
 			// insert change logs
 			if (allSuccess && !changeLogBatch.isEmpty()) {				
-				changeLogBatch.executeBatch(localTrxName);
+				changeLogBatch.executeBatch(localTrxName, false);
 			}
 
 			List <T> allProcessed = new ArrayList<>();
@@ -230,14 +243,18 @@ public class BatchUpdate<T extends PO> implements IBatchOperation<T> {
 				}
 			} else {
 				rollback(trx, internalTrx, savepoint);
+				rolledBack = true;
 				throwSaveError();
 			}
 		} catch (Exception e) {
 			s_log.log(Level.SEVERE, "executeBatch", e);
+			if (!rolledBack) {
+				rollback(trx, internalTrx, savepoint);
+				rolledBack = true;
+			}
 			if (e instanceof BatchUpdateException batchUpdateException)
 				throw batchUpdateException;
 
-			rollback(trx, internalTrx, savepoint);
 			if (e instanceof RuntimeException runtimeException)
 				throw runtimeException;
 			else if (e instanceof SQLException sqlException)
@@ -245,6 +262,9 @@ public class BatchUpdate<T extends PO> implements IBatchOperation<T> {
 			else
 				throw new AdempiereException(e);
 		} finally {
+			if (deferredChangeLogFrame != null) {
+				PO.endDeferredChangeLogFrame(deferredChangeLogFrame, allSuccess && !rolledBack);
+			}
 			if (internalTrx) {
 				trx.close();
 			}

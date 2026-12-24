@@ -22,9 +22,11 @@
 package org.idempiere.test.model;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
+import java.sql.Savepoint;
 import java.util.List;
 
 import org.compiere.dbPort.Convert;
@@ -42,6 +44,7 @@ import org.compiere.model.Query;
 import org.compiere.util.CacheMgt;
 import org.compiere.util.Env;
 import org.compiere.util.Ini;
+import org.compiere.util.Trx;
 import org.compiere.util.Util;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
@@ -231,6 +234,92 @@ public class BatchOperationTest extends AbstractTestCase {
 				table.saveEx();
 				CacheMgt.get().reset(MTable.Table_Name, MNote.Table_ID);
 			}
+		}
+	}
+
+	/**
+	 * Test executeBatch(trxName, false) skips nested savepoints and leaves rollback to caller.
+	 */
+	@Test
+	public void testBatchOperationsWithoutSavepoint() throws Exception {
+		MSession.create(Env.getCtx());
+		try (MockedStatic<MSysConfig> msConfigMock = Mockito.mockStatic(MSysConfig.class, Mockito.CALLS_REAL_METHODS);
+			 MockedStatic<MChangeLog> changeLogMock = Mockito.mockStatic(MChangeLog.class, Mockito.CALLS_REAL_METHODS)) {
+			msConfigMock.when(() -> MSysConfig.getValue(MSysConfig.SYSTEM_INSERT_CHANGELOG, "N", getAD_Client_ID())).thenReturn("Y");
+			changeLogMock.when(() -> MChangeLog.isLogged(MNote.Table_ID)).thenReturn(true);
+
+			// 1. Insert, update, delete with useSavepoint=false
+			BatchInsert<MNote> insertBatch = new BatchInsert<>(MNote.class);
+			for (int i = 0; i < 3; i++) {
+				MNote note = new MNote(Env.getCtx(), 0, getTrxName());
+				note.setAD_Table_ID(MUser.Table_ID);
+				note.setRecord_ID(DictionaryIDs.AD_User.GARDEN_USER.id);
+				note.setTextMsg("org.idempiere.test.model.BatchOperationTest.noSP: " + i);
+				note.setAD_Message_ID(125);
+				insertBatch.add(note);
+			}
+			insertBatch.executeBatch(getTrxName(), false);
+
+			List<MNote> notes = new Query(Env.getCtx(), MNote.Table_Name,
+					"TextMsg LIKE 'org.idempiere.test.model.BatchOperationTest.noSP:%' AND AD_Client_ID=?", getTrxName())
+					.setParameters(getAD_Client_ID())
+					.list();
+			assertEquals(3, notes.size(), "Should have inserted 3 notes without savepoint");
+
+			BatchUpdate<MNote> updateBatch = new BatchUpdate<>(MNote.class);
+			for (MNote note : notes) {
+				note.setTextMsg(note.getTextMsg() + " Updated");
+				updateBatch.add(note);
+			}
+			updateBatch.executeBatch(getTrxName(), false);
+
+			long updatedCount = new Query(Env.getCtx(), MNote.Table_Name,
+					"TextMsg LIKE 'org.idempiere.test.model.BatchOperationTest.noSP:% Updated' AND AD_Client_ID=?", getTrxName())
+					.setParameters(getAD_Client_ID())
+					.count();
+			assertEquals(3, updatedCount, "Should have updated 3 notes without savepoint");
+
+			BatchDelete<MNote> deleteBatch = new BatchDelete<>(MNote.class);
+			for (MNote note : notes) {
+				deleteBatch.add(note);
+			}
+			deleteBatch.executeBatch(getTrxName(), false);
+
+			long remainingCount = new Query(Env.getCtx(), MNote.Table_Name,
+					"TextMsg LIKE 'org.idempiere.test.model.BatchOperationTest.noSP:%' AND AD_Client_ID=?", getTrxName())
+					.setParameters(getAD_Client_ID())
+					.count();
+			assertEquals(0, remainingCount, "Should have deleted 3 notes without savepoint");
+
+			// 2. Failure with useSavepoint=false delegates rollback to caller's outer savepoint
+			Trx trx = Trx.get(getTrxName(), false);
+			Savepoint sp = trx.setSavepoint(null);
+			BatchInsert<MNote> failingBatch = new BatchInsert<>(MNote.class);
+			MNote valid = new MNote(Env.getCtx(), 0, getTrxName());
+			valid.setAD_Table_ID(MUser.Table_ID);
+			valid.setRecord_ID(DictionaryIDs.AD_User.GARDEN_USER.id);
+			valid.setTextMsg("org.idempiere.test.model.BatchOperationTest.noSP.fail");
+			valid.setAD_Message_ID(125);
+			failingBatch.add(valid);
+
+			MNote invalid = new MNote(Env.getCtx(), 0, getTrxName());
+			invalid.setAD_Table_ID(MUser.Table_ID);
+			invalid.setRecord_ID(DictionaryIDs.AD_User.GARDEN_USER.id);
+			invalid.setTextMsg("org.idempiere.test.model.BatchOperationTest.noSP.fail");
+			invalid.setAD_Message_ID(-1);
+			failingBatch.add(invalid);
+
+			assertThrows(RuntimeException.class, () -> failingBatch.executeBatch(getTrxName(), false),
+					"Failing batch insert without savepoint should throw");
+			trx.rollback(sp);
+
+			long leakedCount = new Query(Env.getCtx(), MNote.Table_Name,
+					"TextMsg='org.idempiere.test.model.BatchOperationTest.noSP.fail' AND AD_Client_ID=?", getTrxName())
+					.setParameters(getAD_Client_ID())
+					.count();
+			assertEquals(0, leakedCount, "Outer savepoint rollback should undo failed batch insert");
+		} finally {
+			rollback();
 		}
 	}
 }

@@ -26,8 +26,10 @@ import java.text.DecimalFormat;
 import java.text.NumberFormat;
 import java.text.SimpleDateFormat;
 import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.Hashtable;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Properties;
 
 import org.adempiere.exceptions.DBException;
@@ -1067,6 +1069,27 @@ public class MColumn extends X_AD_Column implements ImmutablePOSupport
 	 */
 	public static String getForeignKeyConstraintSql(DatabaseMetaData md, String catalog, String schema, String tableName, MTable table, MColumn column, boolean isNoTable) throws Exception
 	{
+		return getForeignKeyConstraintSql(md, catalog, schema, tableName, table, column, isNoTable, null, null);
+	}
+
+	/**
+	 * Get SQL statements to create or update the foreign key constraint for a column,
+	 * optionally using caller-provided caches for JDBC {@link DatabaseMetaData} lookups.
+	 * @param md database metadata
+	 * @param catalog catalog
+	 * @param schema schema
+	 * @param tableName table name
+	 * @param table table model
+	 * @param column column model
+	 * @param isNoTable true if table does not exist yet
+	 * @param importedKeysCache optional cache mapping normalized tableName -> (pkTableNameLower -> (fkNameLower -> DatabaseKey))
+	 * @param primaryKeyCache optional cache mapping primaryTableNameLower -> DatabaseKey (null value cached if no PK)
+	 * @return SQL statements separated by {@link DB#SQLSTATEMENT_SEPARATOR}, or empty/null
+	 * @throws Exception
+	 */
+	public static String getForeignKeyConstraintSql(DatabaseMetaData md, String catalog, String schema, String tableName, MTable table, MColumn column, boolean isNoTable,
+			Map<String, Map<String, Map<String, DatabaseKey>>> importedKeysCache, Map<String, DatabaseKey> primaryKeyCache) throws Exception
+	{
 		StringBuilder fkConstraintSql = new StringBuilder();
 
 		if (!column.isKey() && !column.getColumnName().equals(PO.getUUIDColumnName(table.getTableName())) && !column.isVirtualColumn())
@@ -1092,32 +1115,70 @@ public class MColumn extends X_AD_Column implements ImmutablePOSupport
 					}
 
 					if (!isNoTable) {
-						ResultSet rs = null;
-						try {
-							rs = md.getCrossReference(catalog, schema, referenceTableName, catalog, schema, tableName);
-							while (rs.next())
-							{
-								String dbFKName = rs.getString("FK_NAME");
-								if (dbFKName == null)
-									continue;
-
-								String dbFKTable = rs.getString("FKTABLE_NAME");
-								short deleteRule = rs.getShort("DELETE_RULE");
-
-								String key = dbFKName.toLowerCase();
-								DatabaseKey dbForeignKey = htForeignKeys.get(key);
-								if (dbForeignKey == null)
-									dbForeignKey = new DatabaseKey(dbFKName, dbFKTable, new String[30], deleteRule);
-
-								String columnName = rs.getString("FKCOLUMN_NAME");
-								int pos = (rs.getShort("KEY_SEQ"));
-								if (pos > 0)
-									dbForeignKey.getKeyColumns()[pos-1] = columnName;
-
-								htForeignKeys.put(key, dbForeignKey);
+						if (importedKeysCache != null) {
+							Map<String, Map<String, DatabaseKey>> tableFKs = importedKeysCache.get(tableName);
+							if (tableFKs == null) {
+								tableFKs = new HashMap<>();
+								ResultSet rs = null;
+								try {
+									rs = md.getImportedKeys(catalog, schema, tableName);
+									while (rs.next()) {
+										String dbFKName = rs.getString("FK_NAME");
+										String pkTable = rs.getString("PKTABLE_NAME");
+										if (dbFKName == null || pkTable == null)
+											continue;
+										String dbFKTable = rs.getString("FKTABLE_NAME");
+										short deleteRule = rs.getShort("DELETE_RULE");
+										String pkKey = pkTable.toLowerCase(Locale.ROOT);
+										Map<String, DatabaseKey> pkMap = tableFKs.computeIfAbsent(pkKey, k -> new HashMap<>());
+										String fkKey = dbFKName.toLowerCase(Locale.ROOT);
+										DatabaseKey dbForeignKey = pkMap.get(fkKey);
+										if (dbForeignKey == null) {
+											dbForeignKey = new DatabaseKey(dbFKName, dbFKTable, new String[30], deleteRule);
+											pkMap.put(fkKey, dbForeignKey);
+										}
+										String columnName = rs.getString("FKCOLUMN_NAME");
+										int pos = rs.getShort("KEY_SEQ");
+										if (pos > 0)
+											dbForeignKey.getKeyColumns()[pos - 1] = columnName;
+									}
+								} finally {
+									DB.close(rs);
+								}
+								importedKeysCache.put(tableName, tableFKs);
 							}
-						} finally {
-							DB.close(rs);  rs = null;
+							Map<String, DatabaseKey> matchingFKs = tableFKs.get(referenceTableName.toLowerCase(Locale.ROOT));
+							if (matchingFKs != null) {
+								htForeignKeys.putAll(matchingFKs);
+							}
+						} else {
+							ResultSet rs = null;
+							try {
+								rs = md.getCrossReference(catalog, schema, referenceTableName, catalog, schema, tableName);
+								while (rs.next())
+								{
+									String dbFKName = rs.getString("FK_NAME");
+									if (dbFKName == null)
+										continue;
+
+									String dbFKTable = rs.getString("FKTABLE_NAME");
+									short deleteRule = rs.getShort("DELETE_RULE");
+
+									String key = dbFKName.toLowerCase();
+									DatabaseKey dbForeignKey = htForeignKeys.get(key);
+									if (dbForeignKey == null)
+										dbForeignKey = new DatabaseKey(dbFKName, dbFKTable, new String[30], deleteRule);
+
+									String columnName = rs.getString("FKCOLUMN_NAME");
+									int pos = (rs.getShort("KEY_SEQ"));
+									if (pos > 0)
+										dbForeignKey.getKeyColumns()[pos-1] = columnName;
+
+									htForeignKeys.put(key, dbForeignKey);
+								}
+							} finally {
+								DB.close(rs);  rs = null;
+							}
 						}
 					}
 
@@ -1143,7 +1204,7 @@ public class MColumn extends X_AD_Column implements ImmutablePOSupport
 							if (column.getColumnName().endsWith("_UU")) {
 								uuidKey = PO.getUUIDColumnName(referenceTableName);
 							} else {
-								primaryKey = MColumn.getPrimaryKey(md, referenceTableName);
+								primaryKey = getPrimaryKeyCached(md, referenceTableName, primaryKeyCache);
 							}
 
 							if (primaryKey != null || uuidKey != null)
@@ -1233,7 +1294,7 @@ public class MColumn extends X_AD_Column implements ImmutablePOSupport
 
 					if (!modified)
 					{
-						String fkConstraint = getForeignKeyConstraint(md, table, column);
+						String fkConstraint = getForeignKeyConstraint(md, table, column, primaryKeyCache);
 						if (fkConstraint != null && fkConstraint.length() > 0)
 						{
 							fkConstraintSql.append(DB.SQLSTATEMENT_SEPARATOR);
@@ -1246,6 +1307,18 @@ public class MColumn extends X_AD_Column implements ImmutablePOSupport
 			}
 		}
 		return fkConstraintSql.toString();
+	}
+
+	private static DatabaseKey getPrimaryKeyCached(DatabaseMetaData md, String primaryTableName, Map<String, DatabaseKey> primaryKeyCache) throws Exception
+	{
+		if (primaryKeyCache == null)
+			return MColumn.getPrimaryKey(md, primaryTableName);
+		String key = primaryTableName.toLowerCase(Locale.ROOT);
+		if (primaryKeyCache.containsKey(key))
+			return primaryKeyCache.get(key);
+		DatabaseKey pk = MColumn.getPrimaryKey(md, primaryTableName);
+		primaryKeyCache.put(key, pk);
+		return pk;
 	}
 
 	/**
@@ -1288,6 +1361,8 @@ public class MColumn extends X_AD_Column implements ImmutablePOSupport
 					primaryKey.getKeyColumns()[pos-1] = primaryKeyColumn;
 			}
 		} catch (Exception e) {
+			// ignore
+		} finally {
 			DB.close(rs);  rs = null;
 		}
 		return primaryKey;
@@ -1301,6 +1376,19 @@ public class MColumn extends X_AD_Column implements ImmutablePOSupport
 	 * @throws Exception
 	 */
 	public static String getForeignKeyConstraint(DatabaseMetaData md, MTable table, MColumn column) throws Exception 
+	{
+		return getForeignKeyConstraint(md, table, column, null);
+	}
+
+	/**
+	 * @param md
+	 * @param table
+	 * @param column
+	 * @param primaryKeyCache optional cache mapping primaryTableNameLower -> DatabaseKey
+	 * @return Foreign key constraint clause
+	 * @throws Exception
+	 */
+	private static String getForeignKeyConstraint(DatabaseMetaData md, MTable table, MColumn column, Map<String, DatabaseKey> primaryKeyCache) throws Exception 
 	{		
 		if (!column.isKey() && !column.getColumnName().equals(PO.getUUIDColumnName(table.getTableName())))
 		{
@@ -1322,7 +1410,7 @@ public class MColumn extends X_AD_Column implements ImmutablePOSupport
 					if (column.getColumnName().endsWith("_UU")) {
 						uuidKey = PO.getUUIDColumnName(referenceTableName);
 					} else {
-						primaryKey = MColumn.getPrimaryKey(md, referenceTableName);
+						primaryKey = getPrimaryKeyCached(md, referenceTableName, primaryKeyCache);
 					}
 					
 					if (primaryKey != null || uuidKey != null)
