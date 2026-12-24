@@ -414,16 +414,27 @@ public class InfoWindowReportAction implements EventListener<Event> {
 			tabPanel.getLinkedTab().setSelected(true);
 	}
 
+	private void restorePopup() {
+		if (winReport != null && anchorButton.getPage() != null) {
+			winReport.setVisible(true);
+			Popup popup = LayoutUtils.findPopup(anchorButton);
+			if (popup != null && winReport.getParent() != popup)
+				popup.appendChild(winReport);
+			LayoutUtils.openPopupWindow(anchorButton, winReport, "before_end");
+			winReport.setFocus(true);
+		}
+	}
+
 	private void export(ReportEngine re) {
+		File inputFile = null;
 		try {
 			ListItem li = cboExportType.getSelectedItem();
 			if (li == null || li.getValue() == null) {
-				Dialog.error(0, "FileInvalidExtension");
+				Dialog.error(0, "FileInvalidExtension", null, result -> restorePopup());
 				return;
 			}
 			String ext = li.getValue().toString();
 			byte[] data = null;
-			File inputFile = null;
 
 			if ("pdf".equals(ext)) {
 				data = re.createPDFData();
@@ -458,17 +469,24 @@ public class InfoWindowReportAction implements EventListener<Event> {
 				inputFile = File.createTempFile("Export", ".xlsx");
 				re.createXLSX(inputFile, re.getPrintFormat().getLanguage());
 			} else {
-				Dialog.error(0, "FileInvalidExtension");
+				Dialog.error(0, "FileInvalidExtension", null, result -> restorePopup());
 				return;
 			}
 
-			winReport.onClose();
+			String fileName = re.getPrintFormat().getName() + "." + ext;
 			AMedia media = data != null
-				? new AMedia(re.getPrintFormat().getName() + "." + ext, null, "application/octet-stream", data)
-				: new AMedia(re.getPrintFormat().getName() + "." + ext, null, "application/octet-stream", inputFile, true);
-			Filedownload.save(media, re.getPrintFormat().getName() + "." + ext);
+				? new AMedia(fileName, null, "application/octet-stream", data)
+				: new AMedia(fileName, null, "application/octet-stream", inputFile, true);
+			Filedownload.save(media, fileName);
+			winReport.onClose();
 		} catch (Exception e) {
+			if (inputFile != null && inputFile.exists())
+				inputFile.delete();
 			log.log(Level.SEVERE, "Failed to export InfoWindow report.", e);
+			String msg = e.getLocalizedMessage();
+			if (Util.isEmpty(msg, true))
+				msg = e.getClass().getSimpleName();
+			Dialog.error(0, "Error", msg, result -> restorePopup());
 		}
 	}
 }
