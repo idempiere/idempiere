@@ -338,12 +338,31 @@ class PrintFormatQueryBuilder {
 
 		// WHERE clause
 		List<String> whereParts = new ArrayList<String>();
-		if (isSubreport && !Util.isEmpty(filterColName, true)) {
-			whereParts.add(queryTableName + "." + filterColName + " = $P{" + filterColName + "}");
-		} else if (format.isForm() && !Util.isEmpty(filterColName, true)) {
+		if (isSubreport) {
+			if (!Util.isEmpty(filterColName, true)) {
+				whereParts.add(queryTableName + "." + filterColName + " = $P{" + filterColName + "}");
+			}
+		} else if (format.isForm()) {
+			if (Util.isEmpty(filterColName, true)) {
+				throw new IllegalStateException("Cannot resolve key column for form Print Format '"
+						+ format.getName() + "' (table " + baseTableName + ")");
+			}
 			whereParts.add(queryTableName + "." + filterColName + " = $P{RECORD_ID}");
-		} else if (!format.isForm() && table.getColumn("AD_Client_ID") != null) {
-			whereParts.add(queryTableName + ".AD_Client_ID = $P{AD_CLIENT_ID}");
+		}
+
+		if (table.getColumn("AD_Client_ID") != null) {
+			String accessLevel = table.getAccessLevel();
+			if (MTable.ACCESSLEVEL_SystemOnly.equals(accessLevel)
+					|| MTable.ACCESSLEVEL_SystemPlusClient.equals(accessLevel)
+					|| MTable.ACCESSLEVEL_All.equals(accessLevel)) {
+				whereParts.add(queryTableName + ".AD_Client_ID IN (0, $P{AD_CLIENT_ID})");
+			} else {
+				whereParts.add(queryTableName + ".AD_Client_ID = $P{AD_CLIENT_ID}");
+			}
+		}
+
+		if (table.getColumn("AD_Org_ID") != null) {
+			whereParts.add(buildRoleOrgAccessPredicate(queryTableName));
 		}
 
 		if (useTranslationView) {
@@ -486,6 +505,25 @@ class PrintFormatQueryBuilder {
 			}
 		}
 		return String.join(", ", orderClauses);
+	}
+
+	private String buildRoleOrgAccessPredicate(String queryTableName) {
+		return "(" + queryTableName + ".AD_Org_ID = 0"
+				+ " OR EXISTS (SELECT 1 FROM AD_Role r"
+				+ " WHERE r.AD_Role_ID = $P{AD_ROLE_ID} AND r.IsActive = 'Y'"
+				+ " AND (r.IsAccessAllOrgs = 'Y'"
+				+ " OR (r.IsUseUserOrgAccess = 'N' AND EXISTS ("
+				+ "SELECT 1 FROM AD_Role_OrgAccess oa"
+				+ " WHERE oa.AD_Role_ID = r.AD_Role_ID"
+				+ " AND oa.AD_Org_ID = " + queryTableName + ".AD_Org_ID"
+				+ " AND oa.AD_Client_ID = $P{AD_CLIENT_ID}"
+				+ " AND oa.IsActive = 'Y'))"
+				+ " OR (r.IsUseUserOrgAccess = 'Y' AND EXISTS ("
+				+ "SELECT 1 FROM AD_User_OrgAccess uo"
+				+ " WHERE uo.AD_User_ID = $P{AD_USER_ID}"
+				+ " AND uo.AD_Org_ID = " + queryTableName + ".AD_Org_ID"
+				+ " AND uo.AD_Client_ID = $P{AD_CLIENT_ID}"
+				+ " AND uo.IsActive = 'Y')))))";
 	}
 
 	private MColumn resolveFormKeyColumn(MTable table) {

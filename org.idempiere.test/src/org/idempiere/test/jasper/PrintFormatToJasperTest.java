@@ -24,6 +24,7 @@ package org.idempiere.test.jasper;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
@@ -1134,6 +1135,55 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		} finally {
 			rollback();
 			deletePrintFormat(pf);
+		}
+	}
+
+	@Test
+	public void testClientAndRoleOrgAccessFilteringAndUnresolvedFormKey() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat unkeyedForm = null;
+		try {
+			// 1. Form + child subreport must both enforce AD_Client_ID and role/org access
+			MPrintFormat orderHeader = new MPrintFormat(ctx, PF_ORDER_HEADER_TEMPLATE, trxName);
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, orderHeader, trxName);
+
+			String mainJrxml = result.getMainJrxml();
+			assertTrue(mainJrxml.contains("C_Order_Header_v.AD_Client_ID = $P{AD_CLIENT_ID}"),
+					"Form query must enforce AD_Client_ID filtering:\n" + mainJrxml);
+			assertTrue(mainJrxml.contains("AD_Role_OrgAccess") && mainJrxml.contains("AD_User_OrgAccess")
+					&& mainJrxml.contains("r.AD_Role_ID = $P{AD_ROLE_ID}"),
+					"Form query must enforce role/org access filtering:\n" + mainJrxml);
+
+			String subJrxml = result.getSubreportJrxmls().values().iterator().next();
+			assertTrue(subJrxml.contains("C_Order_LineTax_v.AD_Client_ID = $P{AD_CLIENT_ID}"),
+					"Subreport query must enforce AD_Client_ID filtering:\n" + subJrxml);
+			assertTrue(subJrxml.contains("AD_Role_OrgAccess") && subJrxml.contains("r.AD_Role_ID = $P{AD_ROLE_ID}"),
+					"Subreport query must enforce role/org access filtering:\n" + subJrxml);
+
+			// 2. Form on a table/view without a resolvable key column must fail instead of emitting unfiltered SQL
+			MTable rvFactAcct = MTable.get(ctx, "RV_Fact_Acct", trxName);
+			assertNotNull(rvFactAcct, "RV_Fact_Acct table must exist");
+			unkeyedForm = new MPrintFormat(ctx, 0, trxName);
+			unkeyedForm.setName("Test Unkeyed Form " + System.nanoTime());
+			unkeyedForm.setAD_Table_ID(rvFactAcct.getAD_Table_ID());
+			unkeyedForm.setAD_PrintPaper_ID(100);
+			unkeyedForm.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			unkeyedForm.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			unkeyedForm.setIsForm(true);
+			unkeyedForm.setIsTableBased(false);
+			unkeyedForm.setIsStandardHeaderFooter(false);
+			unkeyedForm.saveEx();
+
+			final MPrintFormat targetForm = unkeyedForm;
+			IllegalStateException ex = assertThrows(IllegalStateException.class,
+					() -> converter.convert(ctx, targetForm, trxName),
+					"Form without resolvable key column must fail conversion clearly");
+			assertTrue(ex.getMessage().contains("Cannot resolve key column"), ex.getMessage());
+		} finally {
+			rollback();
+			deletePrintFormat(unkeyedForm);
 		}
 	}
 
