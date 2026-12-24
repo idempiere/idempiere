@@ -374,15 +374,12 @@ class PrintFormatQueryBuilder {
 		}
 
 		X_AD_ReportView_Col rvCol = rvColByColumnId.get(Integer.valueOf(column.getAD_Column_ID()));
-		boolean isGroupFunc = rvCol != null && rvCol.isGroupFunction() && !Util.isEmpty(rvCol.getFunctionColumn(), true);
+		boolean isGroupFunc = rvCol != null && rvCol.isGroupFunction();
+		String fnCol = rvCol != null ? rvCol.getFunctionColumn() : null;
 		String columnSql = column.getColumnSQL();
-		String selectExpr;
-		String groupExpr = null;
-
-		if (isGroupFunc) {
-			String fnExpr = rvCol.getFunctionColumn().trim();
-			selectExpr = fnExpr + " AS " + colName;
-		} else if (!Util.isEmpty(columnSql, true)) {
+		String baseExpr;
+		boolean isVirtual = !Util.isEmpty(columnSql, true);
+		if (isVirtual) {
 			String cleaned = columnSql.trim();
 			if (cleaned.startsWith(MColumn.VIRTUAL_SEARCH_COLUMN_PREFIX)) {
 				cleaned = cleaned.substring(MColumn.VIRTUAL_SEARCH_COLUMN_PREFIX.length()).trim();
@@ -391,11 +388,23 @@ class PrintFormatQueryBuilder {
 				cleaned = "NULL";
 			}
 			cleaned = replaceContextParams(cleaned);
-			selectExpr = "(" + cleaned + ") AS " + colName;
-			groupExpr = "(" + cleaned + ")";
+			baseExpr = "(" + cleaned + ")";
 		} else {
-			selectExpr = TABLE_ALIAS + "." + colName;
-			groupExpr = TABLE_ALIAS + "." + colName;
+			baseExpr = TABLE_ALIAS + "." + colName;
+		}
+
+		String selectExpr;
+		String groupExpr;
+		if (!Util.isEmpty(fnCol, true)) {
+			String fnExpr = replaceContextParams(fnCol.trim()).replace("@", baseExpr);
+			selectExpr = fnExpr + " AS " + colName;
+			groupExpr = isGroupFunc ? null : fnExpr;
+		} else if (isVirtual) {
+			selectExpr = baseExpr + " AS " + colName;
+			groupExpr = isGroupFunc ? null : baseExpr;
+		} else {
+			selectExpr = baseExpr;
+			groupExpr = isGroupFunc ? null : baseExpr;
 		}
 
 		int displayType = column.getAD_Reference_ID();

@@ -45,8 +45,10 @@ import org.compiere.model.MAttachment;
 import org.compiere.model.MColumn;
 import org.compiere.model.MOrder;
 import org.compiere.model.MProcess;
+import org.compiere.model.MReportView;
 import org.compiere.model.MTable;
 import org.compiere.model.PO;
+import org.compiere.model.X_AD_ReportView_Col;
 import org.compiere.print.MPrintFormat;
 import org.compiere.print.MPrintFormatItem;
 import org.compiere.process.ProcessInfo;
@@ -706,6 +708,69 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			String totalBlock = jrxml.substring(totalStart, totalEnd);
 			assertTrue(totalBlock.contains("evaluationTime=\"Report\"") && totalBlock.contains("$V{PAGE_NUMBER}"),
 					"Standalone @*PageCount@ textField must use evaluationTime=\"Report\":\n" + totalBlock);
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+		}
+	}
+
+	@Test
+	public void testReportViewFunctionColumnExpansion() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MPrintFormat pf = null;
+		try {
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+
+			MReportView rv = new MReportView(ctx, 0, trxName);
+			rv.setName("Test RV FunctionColumn " + System.nanoTime());
+			rv.setAD_Table_ID(orderTable.getAD_Table_ID());
+			rv.saveEx();
+
+			// Non-group function override: UPPER(@) with IsGroupFunction=N
+			X_AD_ReportView_Col rvDocNo = new X_AD_ReportView_Col(ctx, 0, trxName);
+			rvDocNo.setAD_ReportView_ID(rv.getAD_ReportView_ID());
+			rvDocNo.setAD_Column_ID(orderTable.getColumn(MOrder.COLUMNNAME_DocumentNo).getAD_Column_ID());
+			rvDocNo.setFunctionColumn("UPPER(@)");
+			rvDocNo.setIsGroupFunction(false);
+			rvDocNo.saveEx();
+
+			// Group function override: SUM(@) with IsGroupFunction=Y
+			X_AD_ReportView_Col rvTotal = new X_AD_ReportView_Col(ctx, 0, trxName);
+			rvTotal.setAD_ReportView_ID(rv.getAD_ReportView_ID());
+			rvTotal.setAD_Column_ID(orderTable.getColumn(MOrder.COLUMNNAME_GrandTotal).getAD_Column_ID());
+			rvTotal.setFunctionColumn("SUM(@)");
+			rvTotal.setIsGroupFunction(true);
+			rvTotal.saveEx();
+
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test RV PF " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_ReportView_ID(rv.getAD_ReportView_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(false);
+			pf.setIsTableBased(true);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_DocumentNo, 10, false, false, false, false, false, false, false, false, null);
+			addColumnItem(pf, orderTable, MOrder.COLUMNNAME_GrandTotal, 20, false, false, false, false, false, false, false, false, null);
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			assertTrue(jrxml.contains("SUM(t.GrandTotal) AS GrandTotal"),
+					"Group FunctionColumn @ placeholder must expand to t.GrandTotal:\n" + jrxml);
+			assertTrue(jrxml.contains("UPPER(t.DocumentNo) AS DocumentNo"),
+					"Non-group FunctionColumn override must expand @ to t.DocumentNo:\n" + jrxml);
+			assertFalse(jrxml.contains("SUM(@)") || jrxml.contains("UPPER(@)"),
+					"Unexpanded @ placeholder must not appear in SQL:\n" + jrxml);
+			assertTrue(jrxml.contains("GROUP BY UPPER(t.DocumentNo)"),
+					"Non-group FunctionColumn expression must appear in GROUP BY:\n" + jrxml);
 		} finally {
 			rollback();
 			deletePrintFormat(pf);
