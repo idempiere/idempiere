@@ -1552,4 +1552,94 @@ public class InfoWindowPrintFormatTest extends AbstractTestCase {
 		LayoutEngine le = new LayoutEngine(pf, pdWithDisplayQuery, outerQuery, pi, getTrxName());
 		assertTrue(le.getNumberOfPages() >= 1, "LayoutEngine should render report with reportProcessQuery");
 	}
+
+	@Test
+	public void testUpdateExistingInfoWindowFormatWithRelatedIsIdempotentAndAtomic() {
+		MInfoWindow bpIw = getBusinessPartnerInfoWindow();
+		List<X_AD_InfoRelated> accessible = MPrintFormat.getAccessibleInfoRelated(
+			Env.getCtx(), bpIw.getAD_InfoWindow_ID(), getTrxName());
+		assertFalse(accessible.isEmpty(), "Expected at least one accessible AD_InfoRelated on Business Partner Info");
+		X_AD_InfoRelated infoRel = accessible.get(0);
+		int relId = infoRel.getAD_InfoRelated_ID();
+
+		// Ensure child format exists for the related info window
+		List<KeyNamePair> existingChild = MPrintFormat.getAccessiblePrintFormatsForInfoWindow(
+			infoRel.getRelatedInfo_ID(), getTrxName(), true);
+		if (existingChild.isEmpty()) {
+			MPrintFormat childPf = MPrintFormat.createFromInfoWindow(
+				Env.getCtx(), infoRel.getRelatedInfo_ID(), 0, "Idem Child PF " + System.currentTimeMillis(), false, getTrxName());
+			assertNotNull(childPf);
+		}
+
+		// Create initial format with the related sub-report (passing duplicate relId in same call)
+		MPrintFormat pf = MPrintFormat.createFromInfoWindow(
+			Env.getCtx(), bpIw.getAD_InfoWindow_ID(), 0, "Idem Parent PF " + System.currentTimeMillis(),
+			false, new int[] { relId, relId }, getTrxName());
+		assertNotNull(pf);
+		int initialCount = pf.getAllItems().length;
+		int initialRelCount = 0;
+		MPrintFormatItem customizedField = null;
+		for (MPrintFormatItem item : pf.getAllItems()) {
+			if (item.isTypePrintFormat() && item.getAD_InfoRelated_ID() == relId)
+				initialRelCount++;
+			if (customizedField == null && item.isPrinted() && item.isTypeField())
+				customizedField = item;
+		}
+		assertEquals(1, initialRelCount, "Duplicate AD_InfoRelated_ID in same call must produce only one sub-report item");
+		assertNotNull(customizedField, "Expected a printed field item");
+
+		// Customize an existing header item to verify re-running does NOT re-layout/overwrite it
+		customizedField.setMaxWidth(123);
+		customizedField.setXSpace(42);
+		customizedField.setPrintName("CustomLabel");
+		customizedField.saveEx();
+
+		// Re-run createFromInfoWindow on the existing format with the same related ID
+		MPrintFormat updated = MPrintFormat.createFromInfoWindow(
+			Env.getCtx(), bpIw.getAD_InfoWindow_ID(), pf.getAD_PrintFormat_ID(), pf.getName(),
+			false, new int[] { relId }, getTrxName());
+		assertNotNull(updated);
+		MPrintFormatItem[] afterItems = updated.getAllItems();
+		assertEquals(initialCount, afterItems.length,
+			"Re-running createFromInfoWindow with existing AD_InfoRelated_ID must not duplicate divider/title/sub-report items");
+		int afterRelCount = 0;
+		MPrintFormatItem reloadedField = null;
+		for (MPrintFormatItem item : afterItems) {
+			if (item.isTypePrintFormat() && item.getAD_InfoRelated_ID() == relId)
+				afterRelCount++;
+			if (item.getAD_PrintFormatItem_ID() == customizedField.getAD_PrintFormatItem_ID())
+				reloadedField = item;
+		}
+		assertEquals(1, afterRelCount, "Expected exactly one related sub-report item after idempotent update");
+		assertNotNull(reloadedField);
+		assertEquals(123, reloadedField.getMaxWidth(), "Existing header item MaxWidth must not be overwritten");
+		assertEquals(42, reloadedField.getXSpace(), "Existing header item XSpace must not be overwritten");
+		assertEquals("CustomLabel", reloadedField.getPrintName(), "Existing header item PrintName must not be overwritten");
+
+		// Create a tabular existing format and verify savepoint rollback leaves it untouched when validation fails
+		MPrintFormat tabPf = MPrintFormat.createFromInfoWindow(
+			Env.getCtx(), bpIw.getAD_InfoWindow_ID(), 0, "Atomic Tab PF " + System.currentTimeMillis(),
+			false, null, getTrxName());
+		assertNotNull(tabPf);
+		assertFalse(tabPf.isForm());
+		int tabInitialItemCount = tabPf.getAllItems().length;
+		String originalName = tabPf.getName();
+
+		try (MockedStatic<DataEngine> mockedDe = Mockito.mockStatic(DataEngine.class, Mockito.CALLS_REAL_METHODS)) {
+			mockedDe.when(() -> DataEngine.validateInfoWindowPrintFormat(
+				Mockito.any(), Mockito.any(), Mockito.any(), Mockito.anyInt(), Mockito.any()))
+				.thenReturn("Simulated SQL validation failure");
+			AdempiereException ex = assertThrows(AdempiereException.class, () ->
+				MPrintFormat.createFromInfoWindow(
+					Env.getCtx(), bpIw.getAD_InfoWindow_ID(), tabPf.getAD_PrintFormat_ID(), "ShouldRollback",
+					false, new int[] { relId }, getTrxName()));
+			assertTrue(ex.getMessage().contains("Simulated SQL validation failure"));
+		}
+
+		MPrintFormat reloadedTabPf = new MPrintFormat(Env.getCtx(), tabPf.getAD_PrintFormat_ID(), getTrxName());
+		assertFalse(reloadedTabPf.isForm(), "Failed update must roll back IsForm change on existing format");
+		assertEquals(originalName, reloadedTabPf.getName(), "Failed update must roll back Name change on existing format");
+		assertEquals(tabInitialItemCount, reloadedTabPf.getAllItems().length,
+			"Failed update must roll back appended related items on existing format");
+	}
 }

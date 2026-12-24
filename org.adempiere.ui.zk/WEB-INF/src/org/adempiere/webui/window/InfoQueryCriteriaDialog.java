@@ -46,12 +46,14 @@ import org.adempiere.webui.editor.WebEditorFactory;
 import org.adempiere.webui.event.ValueChangeEvent;
 import org.adempiere.webui.event.ValueChangeListener;
 import org.adempiere.webui.util.ZKUpdateUtil;
+import org.compiere.model.AccessSqlParser.TableInfo;
 import org.compiere.model.GridField;
 import org.compiere.model.GridFieldVO;
 import org.compiere.model.InfoColumnVO;
 import org.compiere.model.MInfoWindow;
 import org.compiere.model.MQuery;
 import org.compiere.model.X_AD_InfoColumn;
+import org.compiere.print.MPrintFormat;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.DefaultEvaluatee;
@@ -111,8 +113,13 @@ public class InfoQueryCriteriaDialog extends Window implements EventListener<Eve
 		initUI();
 	}
 
+	private static InfoColumnVO[] getAccessibleInfoColumns(Properties ctx, MInfoWindow infoWindow) {
+		TableInfo[] tableInfos = MPrintFormat.getInfoWindowTableInfos(ctx, infoWindow);
+		return InfoColumnVO.create(ctx, infoWindow.getInfoColumns(tableInfos));
+	}
+
 	/**
-	 * Check whether the given Info Window has at least one active query criteria column.
+	 * Check whether the given Info Window has at least one accessible, active query criteria column.
 	 * @param ctx context
 	 * @param infoWindow info window
 	 * @return true if query criteria columns exist
@@ -120,7 +127,7 @@ public class InfoQueryCriteriaDialog extends Window implements EventListener<Eve
 	public static boolean hasQueryCriteria(Properties ctx, MInfoWindow infoWindow) {
 		if (infoWindow == null)
 			return false;
-		InfoColumnVO[] cols = InfoColumnVO.create(ctx, infoWindow.getInfoColumns());
+		InfoColumnVO[] cols = getAccessibleInfoColumns(ctx, infoWindow);
 		for (InfoColumnVO vo : cols) {
 			if (vo.isQueryCriteria())
 				return true;
@@ -129,7 +136,7 @@ public class InfoQueryCriteriaDialog extends Window implements EventListener<Eve
 	}
 
 	private void initCriteriaColumns() {
-		InfoColumnVO[] allCols = InfoColumnVO.create(ctx, infoWindow.getInfoColumns());
+		InfoColumnVO[] allCols = getAccessibleInfoColumns(ctx, infoWindow);
 		for (InfoColumnVO vo : allCols) {
 			if (vo.isQueryCriteria())
 				criteriaCols.add(vo);

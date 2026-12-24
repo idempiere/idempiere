@@ -19,6 +19,7 @@ package org.compiere.print;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -58,6 +59,7 @@ import org.compiere.util.Env;
 import org.compiere.util.KeyNamePair;
 import org.compiere.util.Language;
 import org.compiere.util.Msg;
+import org.compiere.util.Trx;
 import org.compiere.util.Util;
 import org.idempiere.cache.ImmutablePOCache;
 import org.idempiere.cache.ImmutablePOSupport;
@@ -294,7 +296,13 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 	 * 	@param iw info window
 	 * 	@return TableInfo array (never null)
 	 */
-	static TableInfo[] getInfoWindowTableInfos(Properties ctx, MInfoWindow iw)
+	/**
+	 * Parse {@link TableInfo} entries from an Info Window FROM clause (honoring {@link MUserDefInfo} overrides).
+	 * @param ctx context
+	 * @param iw info window
+	 * @return parsed table infos (never null)
+	 */
+	public static TableInfo[] getInfoWindowTableInfos(Properties ctx, MInfoWindow iw)
 	{
 		if (iw == null)
 			return new TableInfo[0];
@@ -1122,162 +1130,258 @@ public class MPrintFormat extends X_AD_PrintFormat implements ImmutablePOSupport
 		int AD_Client_ID = Env.getAD_Client_ID(ctx);
 		if (s_log.isLoggable(Level.INFO)) s_log.info("AD_InfoWindow_ID=" + AD_InfoWindow_ID + " - AD_Client_ID=" + AD_Client_ID + " - " + reportName);
 
-		MInfoWindow iw = loadInfoWindow(ctx, AD_InfoWindow_ID, trxName);
-		if (iw == null)
-		{
-			s_log.log(Level.SEVERE, "Not found: AD_InfoWindow_ID=" + AD_InfoWindow_ID);
-			return null;
-		}
-		String configErr = DataEngine.validateInfoWindowConfiguration(ctx, iw, 0);
-		if (configErr != null)
-			throw new AdempiereException(configErr);
-
+		boolean localTrx = Util.isEmpty(trxName, true);
+		String workTrxName = localTrx ? Trx.createTrxName("IWPF") : trxName;
+		Trx trx = Trx.get(workTrxName, localTrx);
+		Savepoint savepoint = null;
+		MPrintFormat pf = null;
 		boolean isNew = AD_PrintFormat_ID <= 0;
-		boolean includeRelated = infoRelatedIds != null && infoRelatedIds.length > 0;
-		MPrintFormat pf = new MPrintFormat(ctx, AD_PrintFormat_ID, trxName);
-		pf.setIsUseInfoWindow(true);
-		pf.setAD_InfoWindow_ID(AD_InfoWindow_ID);
-		pf.setAD_ReportView_ID(0);
-		pf.setAD_Table_ID(iw.getAD_Table_ID());
-		if (includeRelated)
-		{
-			pf.setIsForm(true);
-			pf.setIsBreakPagePerRecord(true);
-		}
-
-		String sql = "SELECT "
-			+ " COALESCE (cpc.AD_PrintColor_ID, pc.AD_PrintColor_ID) AS AD_PrintColor_ID,"
-			+ " COALESCE (cpf.AD_PrintFont_ID, pf.AD_PrintFont_ID) AS AD_PrintFont_ID,"
-			+ " COALESCE (cpp.AD_PrintPaper_ID, pp.AD_PrintPaper_ID) AS AD_PrintPaper_ID "
-			+ "FROM AD_Client c"
-			+ " LEFT OUTER JOIN AD_PrintColor cpc ON (cpc.AD_Client_ID=c.AD_Client_ID AND cpc.IsDefault='Y')"
-			+ " LEFT OUTER JOIN AD_PrintFont cpf ON (cpf.AD_Client_ID=c.AD_Client_ID AND cpf.IsDefault='Y')"
-			+ " LEFT OUTER JOIN AD_PrintPaper cpp ON (cpp.AD_Client_ID=c.AD_Client_ID AND cpp.IsDefault='Y'),"
-			+ " AD_PrintColor pc, AD_PrintFont pf, AD_PrintPaper pp "
-			+ "WHERE c.AD_Client_ID=?"
-			+ " AND pc.IsDefault='Y' AND pf.IsDefault='Y' AND pp.IsDefault='Y'";
-		PreparedStatement pstmt = null;
-		ResultSet rs = null;
-		boolean error = true;
 		try
 		{
-			pstmt = DB.prepareStatement(sql, trxName);
-			pstmt.setInt(1, AD_Client_ID);
-			rs = pstmt.executeQuery();
-			if (rs.next())
+			if (!localTrx && trx != null)
 			{
-				String basename = reportName;
-				if (Util.isEmpty(basename, true))
-					basename = iw.get_Translation(MInfoWindow.COLUMNNAME_Name);
-				if (Util.isEmpty(basename, true))
-					basename = iw.getName();
-				setUniqueName(AD_Client_ID, pf, basename);
-				pf.setAD_PrintColor_ID(rs.getInt(1));
-				pf.setAD_PrintFont_ID(rs.getInt(2));
-				pf.setAD_PrintPaper_ID(rs.getInt(3));
-				error = false;
+				try
+				{
+					savepoint = trx.setSavepoint(null);
+				}
+				catch (SQLException se)
+				{
+					s_log.log(Level.WARNING, "Could not create savepoint for createFromInfoWindow", se);
+				}
 			}
-			else
-				s_log.log(Level.SEVERE, "No default print settings found for AD_Client_ID=" + AD_Client_ID);
-		}
-		catch (SQLException e)
-		{
-			s_log.log(Level.SEVERE, sql, e);
-		}
-		finally
-		{
-			DB.close(rs, pstmt);
-		}
-		if (error)
-			return null;
 
-		pf.saveEx();
-		try
-		{
+			MInfoWindow iw = loadInfoWindow(ctx, AD_InfoWindow_ID, workTrxName);
+			if (iw == null)
+			{
+				s_log.log(Level.SEVERE, "Not found: AD_InfoWindow_ID=" + AD_InfoWindow_ID);
+				return null;
+			}
+			String configErr = DataEngine.validateInfoWindowConfiguration(ctx, iw, 0);
+			if (configErr != null)
+				throw new AdempiereException(configErr);
+
+			boolean includeRelated = infoRelatedIds != null && infoRelatedIds.length > 0;
+			pf = new MPrintFormat(ctx, AD_PrintFormat_ID, workTrxName);
+			pf.setIsUseInfoWindow(true);
+			pf.setAD_InfoWindow_ID(AD_InfoWindow_ID);
+			pf.setAD_ReportView_ID(0);
+			pf.setAD_Table_ID(iw.getAD_Table_ID());
+			if (isNew && includeRelated)
+			{
+				pf.setIsForm(true);
+				pf.setIsBreakPagePerRecord(true);
+			}
+
+			String sql = "SELECT "
+				+ " COALESCE (cpc.AD_PrintColor_ID, pc.AD_PrintColor_ID) AS AD_PrintColor_ID,"
+				+ " COALESCE (cpf.AD_PrintFont_ID, pf.AD_PrintFont_ID) AS AD_PrintFont_ID,"
+				+ " COALESCE (cpp.AD_PrintPaper_ID, pp.AD_PrintPaper_ID) AS AD_PrintPaper_ID "
+				+ "FROM AD_Client c"
+				+ " LEFT OUTER JOIN AD_PrintColor cpc ON (cpc.AD_Client_ID=c.AD_Client_ID AND cpc.IsDefault='Y')"
+				+ " LEFT OUTER JOIN AD_PrintFont cpf ON (cpf.AD_Client_ID=c.AD_Client_ID AND cpf.IsDefault='Y')"
+				+ " LEFT OUTER JOIN AD_PrintPaper cpp ON (cpp.AD_Client_ID=c.AD_Client_ID AND cpp.IsDefault='Y'),"
+				+ " AD_PrintColor pc, AD_PrintFont pf, AD_PrintPaper pp "
+				+ "WHERE c.AD_Client_ID=?"
+				+ " AND pc.IsDefault='Y' AND pf.IsDefault='Y' AND pp.IsDefault='Y'";
+			PreparedStatement pstmt = null;
+			ResultSet rs = null;
+			boolean error = true;
+			try
+			{
+				pstmt = DB.prepareStatement(sql, workTrxName);
+				pstmt.setInt(1, AD_Client_ID);
+				rs = pstmt.executeQuery();
+				if (rs.next())
+				{
+					String basename = reportName;
+					if (Util.isEmpty(basename, true))
+						basename = iw.get_Translation(MInfoWindow.COLUMNNAME_Name);
+					if (Util.isEmpty(basename, true))
+						basename = iw.getName();
+					setUniqueName(AD_Client_ID, pf, basename);
+					pf.setAD_PrintColor_ID(rs.getInt(1));
+					pf.setAD_PrintFont_ID(rs.getInt(2));
+					pf.setAD_PrintPaper_ID(rs.getInt(3));
+					error = false;
+				}
+				else
+					s_log.log(Level.SEVERE, "No default print settings found for AD_Client_ID=" + AD_Client_ID);
+			}
+			catch (SQLException e)
+			{
+				s_log.log(Level.SEVERE, sql, e);
+			}
+			finally
+			{
+				DB.close(rs, pstmt);
+			}
+			if (error)
+				return null;
+
+			pf.saveEx();
 			MPrintFormatItem[] createdBaseItems = createItemsFromInfoWindow(ctx, pf, iw, allColumns);
 			MPrintFormatItem[] baseItems = isNew ? createdBaseItems : pf.getAllItems();
-			if (includeRelated)
-		{
-			// Arrange header fields into a clean 2-column grid (250 + 15 + 250 = 515pt fits Letter & A4 portrait)
-			int headerColIdx = 0;
+			Set<Integer> createdItemIds = new HashSet<Integer>();
+			for (MPrintFormatItem ci : createdBaseItems)
+				createdItemIds.add(ci.getAD_PrintFormatItem_ID());
+			Set<Integer> existingRelatedIds = new HashSet<Integer>();
 			int nextSeqNo = 1;
 			for (MPrintFormatItem item : baseItems)
 			{
 				if (item.getSeqNo() >= nextSeqNo)
 					nextSeqNo = item.getSeqNo() + 1;
-				if (!item.isPrinted())
-					continue;
-				if (item.isTypeField())
-				{
-					boolean leftCol = (headerColIdx % 2 == 0);
-					String pName = item.getPrintName();
-					if (!Util.isEmpty(pName, true) && !pName.trim().endsWith(":"))
-						item.setPrintName(pName.trim() + ":");
-					item.setPrintNameSuffix(null);
-					item.setFieldAlignmentType(MPrintFormatItem.FIELDALIGNMENTTYPE_LeadingLeft);
-					item.setIsRelativePosition(true);
-					item.setIsNextLine(leftCol);
-					item.setIsSetNLPosition(leftCol);
-					item.setXSpace(leftCol ? 0 : 15);
-					item.setYSpace(leftCol ? 4 : 0);
-					item.setMaxWidth(250);
-					item.setIsFixedWidth(true);
-					item.saveEx();
-					headerColIdx++;
-				}
-				else
-				{
-					item.setIsRelativePosition(true);
-					item.setIsNextLine(true);
-					item.setIsSetNLPosition(true);
-					item.setXSpace(0);
-					item.setYSpace(4);
-					item.saveEx();
-					headerColIdx = 0;
-				}
+				if (item.isTypePrintFormat() && item.getAD_InfoRelated_ID() > 0)
+					existingRelatedIds.add(item.getAD_InfoRelated_ID());
 			}
-			List<MPrintFormatItem> allItems = new ArrayList<MPrintFormatItem>(Arrays.asList(baseItems));
-			MRole role = MRole.getDefault(ctx, false);
-			for (int relId : infoRelatedIds)
+
+			List<X_AD_InfoRelated> newRelatedInfos = new ArrayList<X_AD_InfoRelated>();
+			List<Integer> newChildPfIds = new ArrayList<Integer>();
+			if (includeRelated)
 			{
-				if (relId <= 0)
-					continue;
-				X_AD_InfoRelated infoRel = new X_AD_InfoRelated(ctx, relId, trxName);
-				if (infoRel.get_ID() != relId || !infoRel.isActive()
-					|| infoRel.getAD_InfoWindow_ID() != AD_InfoWindow_ID
-					|| infoRel.getRelatedInfo_ID() <= 0 || infoRel.getRelatedColumn_ID() <= 0)
-					continue;
-				Boolean relAccess = role.getInfoAccess(infoRel.getRelatedInfo_ID());
-				if (relAccess == null || !relAccess.booleanValue())
-					continue;
-				List<KeyNamePair> childFormats = getAccessiblePrintFormatsForInfoWindow(infoRel.getRelatedInfo_ID(), trxName, true);
-				if (childFormats.isEmpty())
-					continue;
-				int childPfId = childFormats.get(0).getKey();
-				String relName = infoRel.get_Translation(X_AD_InfoRelated.COLUMNNAME_Name);
-				if (Util.isEmpty(relName, true))
-					relName = infoRel.getName();
-				allItems.add(MPrintFormatItem.createFormDividerLine(pf, relName + " Line", nextSeqNo++, 10));
-				allItems.add(MPrintFormatItem.createFormSectionTitle(pf, relName, nextSeqNo++, 6));
-				allItems.add(MPrintFormatItem.createFromInfoRelated(pf, infoRel, childPfId, nextSeqNo++));
+				MRole role = MRole.getDefault(ctx, false);
+				Set<Integer> seenRelIds = new HashSet<Integer>(existingRelatedIds);
+				for (int relId : infoRelatedIds)
+				{
+					if (relId <= 0 || !seenRelIds.add(relId))
+						continue;
+					X_AD_InfoRelated infoRel = new X_AD_InfoRelated(ctx, relId, workTrxName);
+					if (infoRel.get_ID() != relId || !infoRel.isActive()
+						|| infoRel.getAD_InfoWindow_ID() != AD_InfoWindow_ID
+						|| infoRel.getRelatedInfo_ID() <= 0 || infoRel.getRelatedColumn_ID() <= 0)
+						continue;
+					Boolean relAccess = role.getInfoAccess(infoRel.getRelatedInfo_ID());
+					if (relAccess == null || !relAccess.booleanValue())
+						continue;
+					List<KeyNamePair> childFormats = getAccessiblePrintFormatsForInfoWindow(infoRel.getRelatedInfo_ID(), workTrxName, true);
+					if (childFormats.isEmpty())
+						continue;
+					newRelatedInfos.add(infoRel);
+					newChildPfIds.add(childFormats.get(0).getKey());
+				}
 			}
-			pf.setItems(allItems.toArray(new MPrintFormatItem[0]));
-		}
+
+			if (!newRelatedInfos.isEmpty())
+			{
+				if (!pf.isForm())
+				{
+					pf.setIsForm(true);
+					pf.setIsBreakPagePerRecord(true);
+					pf.saveEx();
+				}
+				// Arrange newly created header fields into a clean 2-column grid (250 + 15 + 250 = 515pt fits Letter & A4 portrait).
+				// Avoid re-laying-out already configured items when updating an existing format.
+				int headerColIdx = 0;
+				for (MPrintFormatItem item : baseItems)
+				{
+					if (!isNew && !createdItemIds.contains(item.getAD_PrintFormatItem_ID()))
+						continue;
+					if (!item.isPrinted())
+						continue;
+					if (item.isTypeField())
+					{
+						boolean leftCol = (headerColIdx % 2 == 0);
+						String pName = item.getPrintName();
+						if (!Util.isEmpty(pName, true) && !pName.trim().endsWith(":"))
+							item.setPrintName(pName.trim() + ":");
+						item.setPrintNameSuffix(null);
+						item.setFieldAlignmentType(MPrintFormatItem.FIELDALIGNMENTTYPE_LeadingLeft);
+						item.setIsRelativePosition(true);
+						item.setIsNextLine(leftCol);
+						item.setIsSetNLPosition(leftCol);
+						item.setXSpace(leftCol ? 0 : 15);
+						item.setYSpace(leftCol ? 4 : 0);
+						item.setMaxWidth(250);
+						item.setIsFixedWidth(true);
+						item.saveEx();
+						headerColIdx++;
+					}
+					else
+					{
+						item.setIsRelativePosition(true);
+						item.setIsNextLine(true);
+						item.setIsSetNLPosition(true);
+						item.setXSpace(0);
+						item.setYSpace(4);
+						item.saveEx();
+						headerColIdx = 0;
+					}
+				}
+				List<MPrintFormatItem> allItems = new ArrayList<MPrintFormatItem>(Arrays.asList(baseItems));
+				for (int i = 0; i < newRelatedInfos.size(); i++)
+				{
+					X_AD_InfoRelated infoRel = newRelatedInfos.get(i);
+					int childPfId = newChildPfIds.get(i);
+					String relName = infoRel.get_Translation(X_AD_InfoRelated.COLUMNNAME_Name);
+					if (Util.isEmpty(relName, true))
+						relName = infoRel.getName();
+					allItems.add(MPrintFormatItem.createFormDividerLine(pf, relName + " Line", nextSeqNo++, 10));
+					allItems.add(MPrintFormatItem.createFormSectionTitle(pf, relName, nextSeqNo++, 6));
+					allItems.add(MPrintFormatItem.createFromInfoRelated(pf, infoRel, childPfId, nextSeqNo++));
+				}
+				pf.setItems(allItems.toArray(new MPrintFormatItem[0]));
+			}
 			else
 			{
 				pf.setItems(baseItems);
 			}
-			String validationErr = DataEngine.validateInfoWindowPrintFormat(ctx, pf, iw, 0, trxName);
+
+			String validationErr = DataEngine.validateInfoWindowPrintFormat(ctx, pf, iw, 0, workTrxName);
 			if (validationErr != null)
 				throw new AdempiereException(validationErr);
+
+			if (localTrx && trx != null)
+			{
+				try
+				{
+					trx.commit(true);
+				}
+				catch (SQLException se)
+				{
+					throw new AdempiereException(se);
+				}
+				pf = new MPrintFormat(ctx, pf.getAD_PrintFormat_ID(), null);
+			}
+			else if (savepoint != null)
+			{
+				try
+				{
+					trx.releaseSavepoint(savepoint);
+				}
+				catch (SQLException se)
+				{
+					s_log.log(Level.FINE, "Could not release savepoint", se);
+				}
+			}
+			return pf;
 		}
 		catch (RuntimeException ex)
 		{
-			if (isNew)
-				pf.deleteEx(true, trxName);
+			if (localTrx && trx != null)
+			{
+				trx.rollback();
+			}
+			else if (savepoint != null)
+			{
+				try
+				{
+					trx.rollback(savepoint);
+				}
+				catch (SQLException se)
+				{
+					s_log.log(Level.WARNING, "Could not rollback to savepoint", se);
+				}
+			}
+			else if (isNew && pf != null && pf.get_ID() > 0)
+			{
+				pf.deleteEx(true, workTrxName);
+			}
 			throw ex;
 		}
-		return pf;
+		finally
+		{
+			if (localTrx && trx != null)
+				trx.close();
+		}
 	}	//	createFromInfoWindow
 
 	/**

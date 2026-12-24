@@ -3946,7 +3946,7 @@ public class InfoWindow extends InfoPanel implements ValueChangeListener, EventL
 			if (editor == null || editor.getGridField() == null)
 				continue;
 			InfoColumnVO ic = findInfoColumnParameter(editor.getGridField());
-			if (ic == null)
+			if (ic == null || (ic.getAD_InfoColumn() != null && !ic.getAD_InfoColumn().isColumnAccess(tableInfos)))
 				continue;
 			WEditor editor2 = (editors2 != null && i < editors2.size()) ? editors2.get(i) : null;
 			org.adempiere.webui.window.InfoQueryCriteriaDialog.addDisplayRestriction(infoContext, displayQuery, ic, editor, editor2);
