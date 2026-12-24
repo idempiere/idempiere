@@ -669,6 +669,16 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			pf.setIsStandardHeaderFooter(false);
 			pf.saveEx();
 
+			// Include DocumentNo field so @DocumentNo@ resolves in tokenized text labels
+			MPrintFormatItem docNoField = newItem(pf, "DocumentNoField", 5);
+			docNoField.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Field);
+			docNoField.setAD_Column_ID(orderTable.getColumn("DocumentNo").getAD_Column_ID());
+			docNoField.setIsCentrallyMaintained(false);
+			docNoField.setPrintName("");
+			docNoField.setMaxWidth(100);
+			docNoField.setIsNextLine(true);
+			docNoField.saveEx();
+
 			// Combined "@*Page@ of @*PageCount@" must split into NOW + Report textFields
 			MPrintFormatItem combined = newItem(pf, "PageOfPages", 10);
 			combined.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
@@ -686,6 +696,16 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			totalOnly.setMaxWidth(100);
 			totalOnly.setIsNextLine(true);
 			totalOnly.saveEx();
+
+			// Immediate tokens on BOTH sides of @*PageCount@ must split into 3 segments:
+			// NOW ("Page @*Page@ of ") + Report ("@*PageCount@") + NOW (" - @DocumentNo@")
+			MPrintFormatItem bothSides = newItem(pf, "PageOfPagesDocNo", 30);
+			bothSides.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			bothSides.setIsCentrallyMaintained(false);
+			bothSides.setPrintName("Page @*Page@ of @*PageCount@ - @DocumentNo@");
+			bothSides.setMaxWidth(220);
+			bothSides.setIsNextLine(true);
+			bothSides.saveEx();
 
 			pf.reloadItems();
 
@@ -715,6 +735,34 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			String totalBlock = extractTextFieldBlock(jrxml, totalIdx);
 			assertTrue(totalBlock.contains("evaluationTime=\"Report\"") && totalBlock.contains("$V{PAGE_NUMBER}"),
 					"Standalone @*PageCount@ textField must use evaluationTime=\"Report\":\n" + totalBlock);
+
+			// Both sides: "Page @*Page@ of @*PageCount@ - @DocumentNo@" -> 3 textFields (NOW, Report, NOW)
+			int pagePrefixIdx = jrxml.indexOf("\"Page \"");
+			assertTrue(pagePrefixIdx > 0, "Missing 3-segment leading NOW textField in JRXML:\n" + jrxml);
+			String seg1Block = extractTextFieldBlock(jrxml, pagePrefixIdx);
+			assertFalse(seg1Block.contains("evaluationTime=\"Report\""),
+					"Leading @*Page@ segment must use immediate evaluation:\n" + seg1Block);
+			assertTrue(seg1Block.contains("$V{PAGE_NUMBER}") && seg1Block.contains("\" of \""),
+					"Leading segment must contain @*Page@ and ' of ':\n" + seg1Block);
+
+			int seg1End = jrxml.indexOf("</textField>", pagePrefixIdx);
+			int seg2Start = jrxml.indexOf("<textField", seg1End);
+			int seg2End = jrxml.indexOf("</textField>", seg2Start);
+			assertTrue(seg2Start > 0 && seg2End > seg2Start, "Missing middle report-time @*PageCount@ textField");
+			String seg2Block = jrxml.substring(seg2Start, seg2End);
+			assertTrue(seg2Block.contains("evaluationTime=\"Report\"") && seg2Block.contains("$V{PAGE_NUMBER}"),
+					"Middle @*PageCount@ segment must use evaluationTime=\"Report\":\n" + seg2Block);
+			assertFalse(seg2Block.contains("\"Page \""),
+					"Middle @*PageCount@ segment must not absorb leading @*Page@:\n" + seg2Block);
+
+			int seg3Start = jrxml.indexOf("<textField", seg2End);
+			int seg3End = jrxml.indexOf("</textField>", seg3Start);
+			assertTrue(seg3Start > 0 && seg3End > seg3Start, "Missing trailing immediate @DocumentNo@ textField");
+			String seg3Block = jrxml.substring(seg3Start, seg3End);
+			assertFalse(seg3Block.contains("evaluationTime=\"Report\""),
+					"Trailing @DocumentNo@ segment must use immediate evaluation:\n" + seg3Block);
+			assertTrue(seg3Block.contains("$F{DocumentNo}"),
+					"Trailing segment must render @DocumentNo@:\n" + seg3Block);
 		} finally {
 			rollback();
 			deletePrintFormat(pf);

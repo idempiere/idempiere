@@ -53,41 +53,44 @@ class PrintFormatExpressionBuilder {
 	private static final Pattern NUMERIC_LITERAL = Pattern.compile("^-?\\d+(?:\\.\\d+)?$");
 
 	/**
+	 * A single contiguous segment of a {@link LabelExpression} with its own evaluation timing.
+	 */
+	static final class LabelSegment {
+		final String expression;
+		final boolean reportTime;
+		final int estimatedChars;
+
+		LabelSegment(String expression, boolean reportTime, int estimatedChars) {
+			this.expression = expression;
+			this.reportTime = reportTime;
+			this.estimatedChars = Math.max(1, estimatedChars);
+		}
+	}
+
+	/**
 	 * Result of building a label expression that may require report-time evaluation
-	 * for {@code @*PageCount@} (either as a single report-evaluated field or split into
-	 * an immediate text field and a companion report-evaluated text field).
+	 * for {@code @*PageCount@} (either as a single text field or split into adjacent
+	 * immediate and report-evaluated text fields).
 	 */
 	static final class LabelExpression {
-		final String nowExpression;
-		final String reportExpression;
-		final boolean reportFirst;
-		final int reportExtraChars;
+		final List<LabelSegment> segments;
 
-		private LabelExpression(String nowExpression, String reportExpression, boolean reportFirst, int reportExtraChars) {
-			this.nowExpression = nowExpression;
-			this.reportExpression = reportExpression;
-			this.reportFirst = reportFirst;
-			this.reportExtraChars = reportExtraChars;
+		private LabelExpression(List<LabelSegment> segments) {
+			this.segments = segments;
 		}
 
-		static LabelExpression nowOnly(String expr) {
-			return new LabelExpression(expr, null, false, 0);
+		static LabelExpression single(String expr, boolean reportTime, int estimatedChars) {
+			List<LabelSegment> list = new ArrayList<LabelSegment>(1);
+			list.add(new LabelSegment(expr, reportTime, estimatedChars));
+			return new LabelExpression(list);
 		}
 
-		static LabelExpression reportOnly(String expr) {
-			return new LabelExpression(null, expr, false, 0);
-		}
-
-		static LabelExpression split(String nowExpr, String reportExpr, boolean reportFirst, int reportExtraChars) {
-			return new LabelExpression(nowExpr, reportExpr, reportFirst, reportExtraChars);
-		}
-
-		boolean hasReportExpression() {
-			return reportExpression != null;
+		static LabelExpression of(List<LabelSegment> segments) {
+			return new LabelExpression(segments);
 		}
 
 		boolean isSplit() {
-			return nowExpression != null && reportExpression != null;
+			return segments.size() > 1;
 		}
 	}
 
@@ -116,43 +119,103 @@ class PrintFormatExpressionBuilder {
 	}
 
 	/**
-	 * Build label expression parts, separating {@code @*PageCount@} into a report-time
-	 * component so it evaluates to total pages rather than the current page number.
+	 * Build label expression parts, separating {@code @*PageCount@} into report-time
+	 * segment(s) so it evaluates to total pages while immediate tokens (such as {@code @*Page@}
+	 * or field references) on either or both sides still evaluate at current-page time.
 	 */
 	LabelExpression buildLabelExpressionParts(MPrintFormatItem item, MColumn column, Language lang,
 			QueryResult queryResult, String reportTitle) {
 		String printName = normalizeLabelTemplate(item, lang);
 		Matcher pcMatcher = PAGE_COUNT_TOKEN_PATTERN.matcher(printName);
-		if (!pcMatcher.find()) {
-			return LabelExpression.nowOnly(buildLabelExpression(item, column, lang, queryResult, reportTitle));
+		List<int[]> pcRanges = new ArrayList<int[]>();
+		while (pcMatcher.find()) {
+			pcRanges.add(new int[] { pcMatcher.start(), pcMatcher.end() });
+		}
+		if (pcRanges.isEmpty()) {
+			return LabelExpression.single(
+					buildLabelExpression(item, column, lang, queryResult, reportTitle),
+					false, printName.length());
 		}
 
-		int pcStart = pcMatcher.start();
-		int pcEnd = pcMatcher.end();
-		boolean hasImmediateBefore = containsImmediateToken(printName.substring(0, pcStart), queryResult);
-		boolean hasImmediateAfter = containsImmediateToken(printName.substring(pcEnd), queryResult);
+		if (pcRanges.size() == 1) {
+			int pcStart = pcRanges.get(0)[0];
+			int pcEnd = pcRanges.get(0)[1];
+			String before = printName.substring(0, pcStart);
+			String after = printName.substring(pcEnd);
+			boolean hasImmediateBefore = containsImmediateToken(before, queryResult);
+			boolean hasImmediateAfter = containsImmediateToken(after, queryResult);
 
-		if (!hasImmediateBefore && !hasImmediateAfter) {
-			return LabelExpression.reportOnly(buildTokenizedExpression(printName, lang, queryResult, reportTitle, true));
+			if (!hasImmediateBefore && !hasImmediateAfter) {
+				return LabelExpression.single(
+						buildTokenizedExpression(printName, lang, queryResult, reportTitle, true),
+						true, estimateRenderedChars(printName));
+			}
+
+			if (hasImmediateBefore && !hasImmediateAfter) {
+				String reportTemplate = printName.substring(pcStart);
+				List<LabelSegment> segs = new ArrayList<LabelSegment>(2);
+				segs.add(new LabelSegment(
+						buildTokenizedExpression(before, lang, queryResult, reportTitle, false),
+						false, estimateRenderedChars(before)));
+				segs.add(new LabelSegment(
+						buildTokenizedExpression(reportTemplate, lang, queryResult, reportTitle, true),
+						true, estimateRenderedChars(reportTemplate)));
+				return LabelExpression.of(segs);
+			}
+
+			if (!hasImmediateBefore && hasImmediateAfter) {
+				String reportTemplate = printName.substring(0, pcEnd);
+				List<LabelSegment> segs = new ArrayList<LabelSegment>(2);
+				segs.add(new LabelSegment(
+						buildTokenizedExpression(reportTemplate, lang, queryResult, reportTitle, true),
+						true, estimateRenderedChars(reportTemplate)));
+				segs.add(new LabelSegment(
+						buildTokenizedExpression(after, lang, queryResult, reportTitle, false),
+						false, estimateRenderedChars(after)));
+				return LabelExpression.of(segs);
+			}
 		}
 
-		if (hasImmediateBefore && !hasImmediateAfter) {
-			String nowTemplate = printName.substring(0, pcStart);
-			String reportTemplate = printName.substring(pcStart);
-			int extraChars = Math.max(0, reportTemplate.length() - (pcEnd - pcStart));
-			return LabelExpression.split(
-					buildTokenizedExpression(nowTemplate, lang, queryResult, reportTitle, false),
-					buildTokenizedExpression(reportTemplate, lang, queryResult, reportTitle, true),
-					false, extraChars);
+		// Immediate tokens on both sides of @*PageCount@ (or multiple @*PageCount@ occurrences):
+		// isolate each @*PageCount@ token into its own report-time segment.
+		if (!containsImmediateToken(printName, queryResult)) {
+			return LabelExpression.single(
+					buildTokenizedExpression(printName, lang, queryResult, reportTitle, true),
+					true, estimateRenderedChars(printName));
 		}
 
-		// @*PageCount@ precedes an immediate token (e.g. "@*PageCount@ / @*Page@")
-		String reportTemplate = printName.substring(0, pcEnd);
-		String nowTemplate = printName.substring(pcEnd);
-		return LabelExpression.split(
-				buildTokenizedExpression(nowTemplate, lang, queryResult, reportTitle, false),
-				buildTokenizedExpression(reportTemplate, lang, queryResult, reportTitle, true),
-				true, pcStart);
+		List<LabelSegment> segs = new ArrayList<LabelSegment>(pcRanges.size() * 2 + 1);
+		int cursor = 0;
+		for (int[] range : pcRanges) {
+			if (range[0] > cursor) {
+				String nowPart = printName.substring(cursor, range[0]);
+				segs.add(new LabelSegment(
+						buildTokenizedExpression(nowPart, lang, queryResult, reportTitle, false),
+						false, estimateRenderedChars(nowPart)));
+			}
+			String pcPart = printName.substring(range[0], range[1]);
+			segs.add(new LabelSegment(
+					buildTokenizedExpression(pcPart, lang, queryResult, reportTitle, true),
+					true, 3));
+			cursor = range[1];
+		}
+		if (cursor < printName.length()) {
+			String tailPart = printName.substring(cursor);
+			segs.add(new LabelSegment(
+					buildTokenizedExpression(tailPart, lang, queryResult, reportTitle, false),
+					false, estimateRenderedChars(tailPart)));
+		}
+		return LabelExpression.of(segs);
+	}
+
+	private int estimateRenderedChars(String template) {
+		if (template == null || template.isEmpty()) {
+			return 1;
+		}
+		// Replace @*Page@ / @*PageCount@ with ~3 chars and other @Tokens@ with ~8 chars for width proportioning
+		String approx = PAGE_COUNT_TOKEN_PATTERN.matcher(template).replaceAll("999");
+		approx = TOKEN_PATTERN.matcher(approx).replaceAll("12345678");
+		return Math.max(1, approx.length());
 	}
 
 	/**

@@ -31,6 +31,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -776,9 +777,9 @@ public class PrintFormatToJasperConverter {
 			hdr.setHorizontalTextAlign(mapAlignment(primary, fi));
 			applyItemColorsAndFont(hdr, primary);
 			LabelExpression hdrExpr = exprBuilder.buildLabelExpressionParts(primary, mcol, lang, queryResult, reportTitle);
-			JRDesignTextField hdrCompanion = applyLabelExpression(hdr, primary, hdrExpr);
+			List<JRDesignTextField> hdrCompanions = applyLabelExpression(hdr, primary, hdrExpr);
 			colHeader.addElement(hdr);
-			if (hdrCompanion != null) {
+			for (JRDesignTextField hdrCompanion : hdrCompanions) {
 				hdrCompanion.setStretchType(StretchTypeEnum.CONTAINER_HEIGHT);
 				colHeader.addElement(hdrCompanion);
 			}
@@ -859,7 +860,7 @@ public class PrintFormatToJasperConverter {
 				tfEl.setHorizontalTextAlign(mapAlignment(item, fi));
 				applyItemColorsAndFont(tfEl, item);
 
-				JRDesignTextField tfCompanion = null;
+				List<JRDesignTextField> tfCompanions = Collections.emptyList();
 				if (fi != null) {
 					String valExpr = (isBelowItem || item.isSuppressNull())
 							? exprBuilder.buildCollapsibleFieldValueExpression(fi, queryResult.getTableName())
@@ -873,7 +874,7 @@ public class PrintFormatToJasperConverter {
 					}
 				} else if (MPrintFormatItem.PRINTFORMATTYPE_Text.equals(item.getPrintFormatType())) {
 					LabelExpression lblExpr = exprBuilder.buildLabelExpressionParts(item, null, lang, queryResult, reportTitle);
-					tfCompanion = applyLabelExpression(tfEl, item, lblExpr);
+					tfCompanions = applyLabelExpression(tfEl, item, lblExpr);
 				} else {
 					tfEl.setExpression(newExpr(isBelowItem ? "null" : "\"\""));
 				}
@@ -883,7 +884,7 @@ public class PrintFormatToJasperConverter {
 				}
 
 				detailBand.addElement(tfEl);
-				if (tfCompanion != null) {
+				for (JRDesignTextField tfCompanion : tfCompanions) {
 					tfCompanion.setStretchType(StretchTypeEnum.NO_STRETCH);
 					tfCompanion.setPrintRepeatedValues(!item.isSuppressRepeats());
 					if (isBelowItem) {
@@ -1490,7 +1491,7 @@ public class PrintFormatToJasperConverter {
 			}
 
 			JRDesignElement element = null;
-			JRDesignElement extraElement = null;
+			List<JRDesignTextField> extraElements = Collections.emptyList();
 			boolean stretches = false;
 			String pft = item.getPrintFormatType();
 
@@ -1517,7 +1518,7 @@ public class PrintFormatToJasperConverter {
 				textEl.setHorizontalTextAlign(mapAlignmentString(alignment, fi));
 				applyItemColorsAndFont(textEl, item);
 				LabelExpression lblExpr = exprBuilder.buildLabelExpressionParts(item, null, lang, queryResult, reportTitle);
-				extraElement = applyLabelExpression(textEl, item, lblExpr);
+				extraElements = applyLabelExpression(textEl, item, lblExpr);
 				element = textEl;
 				stretches = !item.isHeightOneLine();
 			} else if (fi != null) {
@@ -1562,7 +1563,7 @@ public class PrintFormatToJasperConverter {
 					element.setPrintWhenExpression(newExpr(printWhen));
 				}
 				band.addElement(element);
-				if (extraElement != null) {
+				for (JRDesignTextField extraElement : extraElements) {
 					if (hasStretchingAbove) {
 						extraElement.setPositionType(PositionTypeEnum.FLOAT);
 					}
@@ -2038,56 +2039,76 @@ public class PrintFormatToJasperConverter {
 
 	/**
 	 * Apply a {@link LabelExpression} to {@code primaryEl}. When the label mixes immediate
-	 * tokens (such as {@code @*Page@}) with {@code @*PageCount@}, splits the element width
-	 * and returns a companion text field configured with {@link EvaluationTimeEnum#REPORT}
-	 * for the total-page portion.
+	 * tokens (such as {@code @*Page@} or field tokens) with {@code @*PageCount@}, splits
+	 * the element width across adjacent text fields so each {@code @*PageCount@} segment
+	 * uses {@link EvaluationTimeEnum#REPORT} while immediate segments evaluate at NOW time.
 	 */
-	private JRDesignTextField applyLabelExpression(JRDesignTextField primaryEl, MPrintFormatItem item,
+	private List<JRDesignTextField> applyLabelExpression(JRDesignTextField primaryEl, MPrintFormatItem item,
 			LabelExpression labelExpr) {
-		if (!labelExpr.hasReportExpression()) {
-			primaryEl.setExpression(newExpr(labelExpr.nowExpression));
-			return null;
+		List<PrintFormatExpressionBuilder.LabelSegment> segs = labelExpr.segments;
+		if (segs.size() == 1) {
+			PrintFormatExpressionBuilder.LabelSegment only = segs.get(0);
+			if (only.reportTime) {
+				primaryEl.setEvaluationTime(EvaluationTimeEnum.REPORT);
+			}
+			primaryEl.setExpression(newExpr(only.expression));
+			return Collections.emptyList();
 		}
-		if (!labelExpr.isSplit()) {
-			primaryEl.setEvaluationTime(EvaluationTimeEnum.REPORT);
-			primaryEl.setExpression(newExpr(labelExpr.reportExpression));
-			return null;
+
+		int count = segs.size();
+		int totalWidth = Math.max(count, primaryEl.getWidth());
+		int[] widths = new int[count];
+		int totalChars = 0;
+		for (PrintFormatExpressionBuilder.LabelSegment seg : segs) {
+			totalChars += seg.estimatedChars;
+		}
+		int usedWidth = 0;
+		for (int i = 0; i < count; i++) {
+			int remainingSlots = count - 1 - i;
+			if (i == count - 1) {
+				widths[i] = Math.max(1, totalWidth - usedWidth);
+			} else {
+				int proportional = (int) Math.round((double) totalWidth * segs.get(i).estimatedChars / Math.max(1, totalChars));
+				int minW = segs.get(i).reportTime ? Math.min(20, totalWidth / count) : 1;
+				int maxW = Math.max(1, totalWidth - usedWidth - remainingSlots);
+				widths[i] = Math.max(minW, Math.min(proportional, maxW));
+				usedWidth += widths[i];
+			}
 		}
 
-		int totalWidth = Math.max(2, primaryEl.getWidth());
-		int reportWidth = Math.min(Math.max(20, labelExpr.reportExtraChars * 6 + 20), Math.max(1, totalWidth / 2));
-		int nowWidth = Math.max(1, totalWidth - reportWidth);
-
-		JRDesignTextField companion = new JRDesignTextField();
-		companion.setY(primaryEl.getY());
-		companion.setHeight(primaryEl.getHeight());
-		companion.setStyle(primaryEl.getStyle());
-		companion.setTextAdjust(primaryEl.getTextAdjust());
-		companion.setBlankWhenNull(primaryEl.isBlankWhenNull());
-		applyItemColorsAndFont(companion, item);
-
-		if (labelExpr.reportFirst) {
-			primaryEl.setWidth(reportWidth);
-			primaryEl.setHorizontalTextAlign(HorizontalTextAlignEnum.RIGHT);
-			primaryEl.setEvaluationTime(EvaluationTimeEnum.REPORT);
-			primaryEl.setExpression(newExpr(labelExpr.reportExpression));
-
-			companion.setX(primaryEl.getX() + reportWidth);
-			companion.setWidth(nowWidth);
-			companion.setHorizontalTextAlign(HorizontalTextAlignEnum.LEFT);
-			companion.setExpression(newExpr(labelExpr.nowExpression));
-		} else {
-			primaryEl.setWidth(nowWidth);
-			primaryEl.setHorizontalTextAlign(HorizontalTextAlignEnum.RIGHT);
-			primaryEl.setExpression(newExpr(labelExpr.nowExpression));
-
-			companion.setX(primaryEl.getX() + nowWidth);
-			companion.setWidth(reportWidth);
-			companion.setHorizontalTextAlign(HorizontalTextAlignEnum.LEFT);
-			companion.setEvaluationTime(EvaluationTimeEnum.REPORT);
-			companion.setExpression(newExpr(labelExpr.reportExpression));
+		List<JRDesignTextField> companions = new ArrayList<JRDesignTextField>(count - 1);
+		int cursorX = primaryEl.getX();
+		for (int i = 0; i < count; i++) {
+			PrintFormatExpressionBuilder.LabelSegment seg = segs.get(i);
+			JRDesignTextField tf;
+			if (i == 0) {
+				tf = primaryEl;
+			} else {
+				tf = new JRDesignTextField();
+				tf.setY(primaryEl.getY());
+				tf.setHeight(primaryEl.getHeight());
+				tf.setStyle(primaryEl.getStyle());
+				tf.setTextAdjust(primaryEl.getTextAdjust());
+				tf.setBlankWhenNull(primaryEl.isBlankWhenNull());
+				applyItemColorsAndFont(tf, item);
+				companions.add(tf);
+			}
+			tf.setX(cursorX);
+			tf.setWidth(widths[i]);
+			cursorX += widths[i];
+			if (i == 0) {
+				tf.setHorizontalTextAlign(HorizontalTextAlignEnum.RIGHT);
+			} else if (i == count - 1) {
+				tf.setHorizontalTextAlign(HorizontalTextAlignEnum.LEFT);
+			} else {
+				tf.setHorizontalTextAlign(HorizontalTextAlignEnum.CENTER);
+			}
+			if (seg.reportTime) {
+				tf.setEvaluationTime(EvaluationTimeEnum.REPORT);
+			}
+			tf.setExpression(newExpr(seg.expression));
 		}
-		return companion;
+		return companions;
 	}
 
 	private Color getItemColor(MPrintFormatItem item) {
