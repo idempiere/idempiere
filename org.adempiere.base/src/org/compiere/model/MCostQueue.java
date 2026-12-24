@@ -20,6 +20,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Properties;
 import java.util.logging.Level;
@@ -27,6 +28,7 @@ import java.util.logging.Level;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
+import org.compiere.util.TimeUtil;
 import org.compiere.util.Util;
 
 /**
@@ -52,10 +54,40 @@ public class MCostQueue extends X_M_CostQueue
 	 *	@param M_CostElement_ID cost element
 	 *	@param trxName transaction
 	 *	@return cost queue or null
+	 *	@deprecated use {@link #get(MProduct, int, MAcctSchema, int, int, Timestamp, int, String)}
 	 */
+	@Deprecated
 	public static MCostQueue get (MProduct product, int M_AttributeSetInstance_ID,
 		MAcctSchema as, int AD_Org_ID, int M_CostElement_ID, String trxName)
 	{
+		return get(product, M_AttributeSetInstance_ID, as, AD_Org_ID, M_CostElement_ID, null, 0, trxName);
+	}	//	get
+
+	/**
+	 * 	Get/Create Cost Queue Record.<br/>
+	 * 	- With attribute set instance: the queue record of the ASI (cost layer = ASI).<br/>
+	 * 	- Without attribute set instance and with cost detail: the queue record created by the cost detail,
+	 * 	  i.e. each cost detail has its own cost layer, ordered by account date and cost detail
+	 * 	  (tie breaker for the same account date).<br/>
+	 * 	- Without attribute set instance and without cost detail: the queue record of the account date,
+	 * 	  or the latest queue record if there is no account date.<br/>
+	 * 	CostingLevel is not validated.
+	 *	@param product product
+	 *	@param M_AttributeSetInstance_ID asi
+	 *	@param as accounting schema
+	 *	@param AD_Org_ID org
+	 *	@param M_CostElement_ID cost element
+	 *	@param dateAcct account date of the cost layer
+	 *	@param M_CostDetail_ID cost detail that creates the cost layer (used only if M_AttributeSetInstance_ID is 0)
+	 *	@param trxName transaction
+	 *	@return cost queue or null
+	 */
+	public static MCostQueue get (MProduct product, int M_AttributeSetInstance_ID,
+		MAcctSchema as, int AD_Org_ID, int M_CostElement_ID, Timestamp dateAcct, int M_CostDetail_ID, String trxName)
+	{
+		Timestamp layerDate = dateAcct != null ? TimeUtil.getDay(dateAcct) : null;
+		boolean isCostDetailLayer = M_AttributeSetInstance_ID == 0 && M_CostDetail_ID > 0;
+		boolean isDateLayer = M_AttributeSetInstance_ID == 0 && !isCostDetailLayer && layerDate != null;
 		MCostQueue costQ = null;
 		String sql = "SELECT * FROM M_CostQueue "
 			+ "WHERE AD_Client_ID=? AND AD_Org_ID=?"
@@ -63,6 +95,12 @@ public class MCostQueue extends X_M_CostQueue
 			+ " AND M_AttributeSetInstance_ID=?"
 			+ " AND M_CostType_ID=? AND C_AcctSchema_ID=?"
 			+ " AND M_CostElement_ID=?";
+		if (isCostDetailLayer)
+			sql += " AND M_CostDetail_ID=?";
+		else if (isDateLayer)
+			sql += " AND DateAcct=? ORDER BY M_CostQueue_ID DESC";
+		else if (M_AttributeSetInstance_ID == 0)
+			sql += " ORDER BY DateAcct DESC, M_CostQueue_ID DESC";
 		PreparedStatement pstmt = null;
 		ResultSet rs = null;
 		try
@@ -75,6 +113,10 @@ public class MCostQueue extends X_M_CostQueue
 			pstmt.setInt (5, as.getM_CostType_ID());
 			pstmt.setInt (6, as.getC_AcctSchema_ID());
 			pstmt.setInt (7, M_CostElement_ID);
+			if (isCostDetailLayer)
+				pstmt.setInt (8, M_CostDetail_ID);
+			else if (isDateLayer)
+				pstmt.setTimestamp (8, layerDate);
 			rs = pstmt.executeQuery ();
 			if (rs.next ())
 				costQ = new MCostQueue (product.getCtx(), rs, trxName); 
@@ -91,10 +133,40 @@ public class MCostQueue extends X_M_CostQueue
 		}
 		//	New
 		if (costQ == null)
+		{
 			costQ = new MCostQueue (product, M_AttributeSetInstance_ID,
 				as, AD_Org_ID, M_CostElement_ID, trxName);
+			if (layerDate != null)
+				costQ.setDateAcct(layerDate);
+			if (isCostDetailLayer)
+				costQ.setM_CostDetail_ID(M_CostDetail_ID);
+		}
 		return costQ;
 	}	//	get
+
+	/**
+	 * 	Get the cost queue record (cost layer) created by a cost detail, without attribute set instance
+	 *	@param product product
+	 *	@param as accounting schema
+	 *	@param AD_Org_ID org
+	 *	@param M_CostElement_ID cost element
+	 *	@param M_CostDetail_ID cost detail
+	 *	@param trxName transaction
+	 *	@return cost queue or null if not found
+	 */
+	public static MCostQueue getByCostDetail (MProduct product, MAcctSchema as, int AD_Org_ID,
+		int M_CostElement_ID, int M_CostDetail_ID, String trxName)
+	{
+		if (M_CostDetail_ID <= 0)
+			return null;
+		String where = "AD_Client_ID=? AND AD_Org_ID=? AND M_Product_ID=? AND M_AttributeSetInstance_ID=0"
+			+ " AND M_CostType_ID=? AND C_AcctSchema_ID=? AND M_CostElement_ID=? AND M_CostDetail_ID=?";
+		return new Query(product.getCtx(), Table_Name, where, trxName)
+			.setParameters(product.getAD_Client_ID(), AD_Org_ID, product.getM_Product_ID(),
+				as.getM_CostType_ID(), as.getC_AcctSchema_ID(), M_CostElement_ID, M_CostDetail_ID)
+			.setOrderBy(COLUMNNAME_M_CostQueue_ID)
+			.first();
+	}	//	getByCostDetail
 
 	/**
 	 * 	Get Cost Queue Records in Lifo/Fifo order
@@ -117,10 +189,13 @@ public class MCostQueue extends X_M_CostQueue
 			.append(" AND M_CostElement_ID=?");
 		if (M_ASI_ID != 0)
 			sql.append(" AND M_AttributeSetInstance_ID=?");
+		String direction = ce.isFifo() ? "" : " DESC";
+		//	Same account date: cost detail is the tie breaker (records without cost detail first)
 		sql.append(" AND CurrentQty<>0 ")
-			.append("ORDER BY M_AttributeSetInstance_ID ");
-		if (!ce.isFifo())
-			sql.append("DESC");
+			.append("ORDER BY DateAcct").append(direction)
+			.append(", COALESCE(M_CostDetail_ID,0)").append(direction)
+			.append(", M_AttributeSetInstance_ID").append(direction)
+			.append(", M_CostQueue_ID").append(direction);
 		PreparedStatement pstmt = null;
 		ResultSet rs = null;
 		try
@@ -343,6 +418,7 @@ public class MCostQueue extends X_M_CostQueue
 	private void setInitialDefaults() {
 		setCurrentCostPrice (Env.ZERO);
 		setCurrentQty (Env.ZERO);
+		setDateAcct (TimeUtil.getDay(System.currentTimeMillis()));
 	}
 
 	/**
