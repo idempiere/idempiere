@@ -42,6 +42,7 @@ import org.compiere.model.X_AD_ReportView_Col;
 import org.compiere.print.MPrintFormat;
 import org.compiere.print.MPrintFormatItem;
 import org.compiere.util.CLogger;
+import org.compiere.util.DB;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Util;
 
@@ -182,7 +183,17 @@ class PrintFormatQueryBuilder {
 		if (table == null || table.get_ID() <= 0) {
 			throw new IllegalArgumentException("Table not found for Print Format: " + format.getName());
 		}
-		String tableName = table.getTableName();
+		String baseTableName = table.getTableName();
+		String queryTableName = baseTableName;
+		boolean useTranslationView = false;
+		Pattern translateTablePattern = null;
+		if (format.isTranslationView() && baseTableName.toLowerCase().endsWith("_v")) {
+			if (DB.isTableOrViewExists(baseTableName + "t")) {
+				queryTableName = baseTableName + "t";
+				useTranslationView = true;
+				translateTablePattern = Pattern.compile("\\b" + Pattern.quote(baseTableName) + "\\b", Pattern.CASE_INSENSITIVE);
+			}
+		}
 
 		Map<Integer, X_AD_ReportView_Col> rvColByColumnId = new HashMap<Integer, X_AD_ReportView_Col>();
 		if (reportView != null && reportView.get_ID() > 0) {
@@ -250,7 +261,8 @@ class PrintFormatQueryBuilder {
 			if (!needed)
 				continue;
 
-			FieldInfo fi = addColumnField(column, rvColByColumnId, fieldsByName, fieldByColumnName, groupByExpressions);
+			FieldInfo fi = addColumnField(column, rvColByColumnId, fieldsByName, fieldByColumnName, groupByExpressions,
+					translateTablePattern, queryTableName);
 			if (fi != null) {
 				fieldByItemId.put(Integer.valueOf(item.getAD_PrintFormatItem_ID()), fi);
 				if (fi.isGroupFunction()) {
@@ -264,7 +276,8 @@ class PrintFormatQueryBuilder {
 			if (!fieldByColumnName.containsKey(logicColUpper)) {
 				MColumn column = findColumnIgnoreCase(table, logicColUpper);
 				if (column != null) {
-					FieldInfo fi = addColumnField(column, rvColByColumnId, fieldsByName, fieldByColumnName, groupByExpressions);
+					FieldInfo fi = addColumnField(column, rvColByColumnId, fieldsByName, fieldByColumnName, groupByExpressions,
+							translateTablePattern, queryTableName);
 					if (fi != null && fi.isGroupFunction()) {
 						hasGroupFunction = true;
 					}
@@ -279,7 +292,8 @@ class PrintFormatQueryBuilder {
 			filterColName = joinColumnName;
 			MColumn joinCol = table.getColumn(joinColumnName);
 			if (joinCol != null) {
-				FieldInfo fi = addColumnField(joinCol, rvColByColumnId, fieldsByName, fieldByColumnName, groupByExpressions);
+				FieldInfo fi = addColumnField(joinCol, rvColByColumnId, fieldsByName, fieldByColumnName, groupByExpressions,
+						translateTablePattern, queryTableName);
 				if (fi != null) {
 					filterColClass = fi.getValueClass();
 				}
@@ -288,7 +302,8 @@ class PrintFormatQueryBuilder {
 			MColumn keyCol = resolveFormKeyColumn(table);
 			if (keyCol != null) {
 				filterColName = keyCol.getColumnName();
-				FieldInfo fi = addColumnField(keyCol, rvColByColumnId, fieldsByName, fieldByColumnName, groupByExpressions);
+				FieldInfo fi = addColumnField(keyCol, rvColByColumnId, fieldsByName, fieldByColumnName, groupByExpressions,
+						translateTablePattern, queryTableName);
 				if (fi != null) {
 					filterColClass = fi.getValueClass();
 				}
@@ -302,7 +317,8 @@ class PrintFormatQueryBuilder {
 				fallback = table.getColumns(false)[0];
 			}
 			if (fallback != null) {
-				addColumnField(fallback, rvColByColumnId, fieldsByName, fieldByColumnName, groupByExpressions);
+				addColumnField(fallback, rvColByColumnId, fieldsByName, fieldByColumnName, groupByExpressions,
+						translateTablePattern, queryTableName);
 			}
 		}
 
@@ -315,7 +331,7 @@ class PrintFormatQueryBuilder {
 			}
 			sql.append(fields.get(i).getSelectExpression());
 		}
-		sql.append("\nFROM ").append(tableName).append(" ").append(TABLE_ALIAS);
+		sql.append("\nFROM ").append(queryTableName).append(" ").append(TABLE_ALIAS);
 
 		// WHERE clause
 		List<String> whereParts = new ArrayList<String>();
@@ -325,6 +341,10 @@ class PrintFormatQueryBuilder {
 			whereParts.add(TABLE_ALIAS + "." + filterColName + " = $P{RECORD_ID}");
 		} else if (!format.isForm() && table.getColumn("AD_Client_ID") != null) {
 			whereParts.add(TABLE_ALIAS + ".AD_Client_ID = $P{AD_CLIENT_ID}");
+		}
+
+		if (useTranslationView) {
+			whereParts.add(TABLE_ALIAS + ".AD_Language = $P{CURRENT_LANG}");
 		}
 
 		if (reportView != null && !Util.isEmpty(reportView.getWhereClause(), true)) {
@@ -359,13 +379,13 @@ class PrintFormatQueryBuilder {
 			sql.append("\nORDER BY ").append(orderBy);
 		}
 
-		return new QueryResult(tableName, sql.toString(), filterColName, filterColClass,
+		return new QueryResult(baseTableName, sql.toString(), filterColName, filterColClass,
 				fields, fieldByItemId, fieldByColumnName);
 	}
 
 	private FieldInfo addColumnField(MColumn column, Map<Integer, X_AD_ReportView_Col> rvColByColumnId,
 			Map<String, FieldInfo> fieldsByName, Map<String, FieldInfo> fieldByColumnName,
-			List<String> groupByExpressions) {
+			List<String> groupByExpressions, Pattern translateTablePattern, String queryTableName) {
 		String colName = column.getColumnName();
 		String upper = colName.toUpperCase();
 		FieldInfo existing = fieldByColumnName.get(upper);
@@ -388,6 +408,9 @@ class PrintFormatQueryBuilder {
 				cleaned = "NULL";
 			}
 			cleaned = replaceContextParams(cleaned);
+			if (translateTablePattern != null) {
+				cleaned = translateTablePattern.matcher(cleaned).replaceAll(queryTableName);
+			}
 			baseExpr = "(" + cleaned + ")";
 		} else {
 			baseExpr = TABLE_ALIAS + "." + colName;

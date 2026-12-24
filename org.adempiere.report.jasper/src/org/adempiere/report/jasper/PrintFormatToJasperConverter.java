@@ -215,14 +215,18 @@ public class PrintFormatToJasperConverter {
 	private static final class ConversionContext {
 		final Properties ctx;
 		final String trxName;
+		final Language rootLanguage;
+		final boolean translationView;
 		final Map<String, String> subreportJrxmls = new LinkedHashMap<String, String>();
 		final Map<String, byte[]> resources = new LinkedHashMap<String, byte[]>();
 		final Set<String> usedFileNames = new HashSet<String>();
 		final Set<Integer> activeFormatIds = new HashSet<Integer>();
 
-		ConversionContext(Properties ctx, String trxName) {
+		ConversionContext(Properties ctx, String trxName, MPrintFormat rootFormat) {
 			this.ctx = ctx;
 			this.trxName = trxName;
+			this.rootLanguage = rootFormat != null ? rootFormat.getLanguage() : null;
+			this.translationView = rootFormat != null && rootFormat.isTranslationView();
 		}
 
 		String allocateUniqueFileName(String rawBase, String ext) {
@@ -249,7 +253,7 @@ public class PrintFormatToJasperConverter {
 		if (format == null || format.get_ID() <= 0) {
 			throw new IllegalArgumentException("Valid MPrintFormat is required");
 		}
-		ConversionContext convCtx = new ConversionContext(ctx, trxName);
+		ConversionContext convCtx = new ConversionContext(ctx, trxName, format);
 		String mainFileName = convCtx.allocateUniqueFileName(format.getName(), ".jrxml");
 		JasperDesign design = buildDesignInternal(convCtx, format, false, null, null);
 		String mainJrxml = writeJrxml(design);
@@ -268,7 +272,7 @@ public class PrintFormatToJasperConverter {
 		if (format == null || format.get_ID() <= 0) {
 			throw new IllegalArgumentException("Valid MPrintFormat is required");
 		}
-		ConversionContext convCtx = new ConversionContext(ctx, trxName);
+		ConversionContext convCtx = new ConversionContext(ctx, trxName, format);
 		return buildDesignInternal(convCtx, format, false, null, null);
 	}
 
@@ -1919,6 +1923,12 @@ public class PrintFormatToJasperConverter {
 		if (childFormat.get_ID() <= 0) {
 			log.warning("Included Print Format not found: AD_PrintFormatChild_ID=" + childId);
 			return null;
+		}
+		if (convCtx.rootLanguage != null) {
+			childFormat.setLanguage(convCtx.rootLanguage);
+		}
+		if (convCtx.translationView && convCtx.rootLanguage != null) {
+			childFormat.setTranslationLanguage(convCtx.rootLanguage);
 		}
 
 		String joinColName = joinFieldInfo != null ? joinFieldInfo.getFieldName() : null;

@@ -54,6 +54,7 @@ import org.compiere.print.MPrintFormatItem;
 import org.compiere.process.ProcessInfo;
 import org.compiere.process.ProcessInfoParameter;
 import org.compiere.util.Env;
+import org.compiere.util.Language;
 import org.compiere.util.Trx;
 import org.idempiere.test.AbstractTestCase;
 import org.junit.jupiter.api.Test;
@@ -938,6 +939,37 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		} finally {
 			rollback();
 			deletePrintFormat(pf);
+		}
+	}
+
+	@Test
+	public void testTranslationViewResolvedForParentAndChildSubreport() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		try {
+			MPrintFormat orderHeader = new MPrintFormat(ctx, PF_ORDER_HEADER_TEMPLATE, trxName);
+			assertTrue(orderHeader.get_ID() > 0, "Order_Header template print format not found");
+			Language nonBaseLang = Language.getLanguage("es_MX");
+			orderHeader.setTranslationLanguage(nonBaseLang);
+			assertTrue(orderHeader.isTranslationView(), "Translation view must be enabled for non-base language");
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, orderHeader, trxName);
+
+			String mainJrxml = result.getMainJrxml();
+			assertTrue(mainJrxml.contains("FROM C_Order_Header_vt t"),
+					"Parent query must switch to C_Order_Header_vt:\n" + mainJrxml);
+			assertTrue(mainJrxml.contains("t.AD_Language = $P{CURRENT_LANG}"),
+					"Parent query must filter by AD_Language = $P{CURRENT_LANG}:\n" + mainJrxml);
+
+			assertFalse(result.getSubreportJrxmls().isEmpty(), "Expected Order_LineTax child subreport");
+			String subJrxml = result.getSubreportJrxmls().values().iterator().next();
+			assertTrue(subJrxml.contains("FROM C_Order_LineTax_vt t"),
+					"Child subreport query must switch to C_Order_LineTax_vt:\n" + subJrxml);
+			assertTrue(subJrxml.contains("t.AD_Language = $P{CURRENT_LANG}"),
+					"Child subreport query must filter by AD_Language = $P{CURRENT_LANG}:\n" + subJrxml);
+		} finally {
+			rollback();
 		}
 	}
 
