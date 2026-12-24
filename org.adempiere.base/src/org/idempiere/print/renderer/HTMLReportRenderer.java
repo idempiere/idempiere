@@ -56,6 +56,7 @@ import org.apache.ecs.xhtml.*;
 import org.compiere.model.AttachmentData;
 import org.compiere.model.MAttachment;
 import org.compiere.model.MColumn;
+import org.compiere.model.MInfoColumn;
 import org.compiere.model.MImage;
 import org.compiere.model.MQuery;
 import org.compiere.model.MRole;
@@ -175,12 +176,25 @@ public class HTMLReportRenderer implements IReportRenderer<HTMLReportRendererCon
 			//collect column to print
 			List<Object> columns = new ArrayList<>();
 			List<InstanceAttributeData> asiElements = new ArrayList<>();
+			// Map original 0-based printed column index to filtered index when related-info items are removed
+			Map<Integer, Integer> belowColumnIndexMap = new HashMap<>();
 			int columnCount = 0;
+			int printedColIndex = 0;
+			int removedRelatedCount = 0;
 			for (int col = 0; col < printFormat.getItemCount(); col++)
 			{
 				MPrintFormatItem item = printFormat.getItem(col);
 				if (item.isPrinted())
 				{
+					// Related info sub-reports are rendered in Form layouts (PDF/XLSX/XLS), not as raw parent key columns in flat HTML tables
+					if (item.isTypePrintFormat() && item.getAD_InfoRelated_ID() > 0)
+					{
+						printedColIndex++;
+						removedRelatedCount++;
+						continue;
+					}
+					belowColumnIndexMap.put(printedColIndex, printedColIndex - removedRelatedCount);
+					printedColIndex++;
 					if (item.isTypeField() && item.isPrintInstanceAttributes())
 					{
 						InstanceAttributeData asiElement = new InstanceAttributeData(item, columnCount);
@@ -217,7 +231,7 @@ public class HTMLReportRenderer implements IReportRenderer<HTMLReportRendererCon
 			
 			table parameterTable = null;
 			if (!printFormat.isForm()) {
-				if (reportEngineQuery != null && reportEngineQuery.isActive()) {
+				if (reportEngineQuery != null && (reportEngineQuery.isActive() || (reportEngineQuery.getReportProcessQuery() != null && reportEngineQuery.getReportProcessQuery().isActive()))) {
 					int rows = reportEngineQuery.getReportProcessQuery() != null ? reportEngineQuery.getReportProcessQuery().getRestrictionCount() : reportEngineQuery.getRestrictionCount();
 					if (rows > 0) {
 						parameterTable = new table();
@@ -293,7 +307,7 @@ public class HTMLReportRenderer implements IReportRenderer<HTMLReportRendererCon
 						item = ((InstanceAttributeColumn) colobj).getPrintFormatItem();
 					if(item != null)
 					{
-						if (item.isNextLine() && item.getBelowColumn() >= 1)
+						if (getRemappedBelowColumn(item, belowColumnIndexMap, removedRelatedCount) >= 0)
 							continue;
 						printColIndex++;
 						addCssInfo(printFormat, item, printColIndex, mapCssInfo);
@@ -422,10 +436,11 @@ public class HTMLReportRenderer implements IReportRenderer<HTMLReportRendererCon
 				
 				if (item != null)
 				{
-					if (item.isNextLine() && item.getBelowColumn() >= 1)
+					int belowColumn = getRemappedBelowColumn(item, belowColumnIndexMap, removedRelatedCount);
+					if (belowColumn >= 0)
 					{
 						//Column that is set BelowColumn, must be added to header column.
-						headerColumnSet.add(item.getBelowColumn()-1);
+						headerColumnSet.add(belowColumn);
 					}else {
 						headerColumnSet.add(col);
 					}
@@ -452,10 +467,10 @@ public class HTMLReportRenderer implements IReportRenderer<HTMLReportRendererCon
 				
 				if (item != null)
 				{
-					if (item.isNextLine() && item.getBelowColumn() >= 1)
+					int belowColumn = getRemappedBelowColumn(item, belowColumnIndexMap, removedRelatedCount);
+					if (belowColumn >= 0)
 					{
 						//Get display order of header column from value of BelowColumn.
-						int belowColumn = item.getBelowColumn()-1;
 						int i = 0;
 						for(Integer headerCol : headerColumnSet)
 						{
@@ -530,7 +545,7 @@ public class HTMLReportRenderer implements IReportRenderer<HTMLReportRendererCon
 					}
 					if (item != null)
 					{
-						if (item.isNextLine() && item.getBelowColumn() >= 1 && !headerColumnSet.contains(col))
+						if (getRemappedBelowColumn(item, belowColumnIndexMap, removedRelatedCount) >= 0 && !headerColumnSet.contains(col))
 							continue;
 						
 						printColIndex++;
@@ -551,6 +566,14 @@ public class HTMLReportRenderer implements IReportRenderer<HTMLReportRendererCon
 										th.setClass(cssPrefix + "-number");
 									}
 								}
+								else if (item.getAD_InfoColumn_ID() > 0)
+								{
+									MInfoColumn ic = new MInfoColumn(Env.getCtx(), item.getAD_InfoColumn_ID(), null);
+									if (ic.get_ID() > 0 && DisplayType.isNumeric(ic.getAD_Reference_ID()))
+									{
+										th.setClass(cssPrefix + "-number");
+									}
+								}
 							}
 							if (item.isSuppressNull()) 
 							{
@@ -563,7 +586,7 @@ public class HTMLReportRenderer implements IReportRenderer<HTMLReportRendererCon
 							td td = new td();
 							tr.addElement(td);
 							tdMap.put(printColIndex, td);
-							if (item.isNextLine() && item.getBelowColumn() >= 1 && headerColumnSet.contains(col))
+							if (getRemappedBelowColumn(item, belowColumnIndexMap, removedRelatedCount) >= 0 && headerColumnSet.contains(col))
 							{
 								;//This case need not to print here, will print with belowColumnMap.
 							}else {
@@ -726,7 +749,7 @@ public class HTMLReportRenderer implements IReportRenderer<HTMLReportRendererCon
 			else if (pde.getColumnName().endsWith("_ID") && extension != null && !isExport)
 			{
 				boolean isZoom = false;
-				if (item.getColumnName().equals("Record_ID")) {
+				if ("Record_ID".equals(item.getColumnName())) {
 					Object tablePDE = printData.getNode("AD_Table_ID");
 					if (tablePDE != null && tablePDE instanceof PrintDataElement) {
 						int tableID = -1;
@@ -1313,6 +1336,25 @@ public class HTMLReportRenderer implements IReportRenderer<HTMLReportRendererCon
 		public String getCssSelector(){
 			return String.format(CSS_SELECTOR_TEMPLATE, index + 1);
 		}
+	}
+
+	/**
+	 * Remap a 1-based {@code BelowColumn} value to a 0-based index in the filtered column list.
+	 * Preserves the original {@code BelowColumn - 1} behavior when no related-info items were removed.
+	 * @param item print format item
+	 * @param belowColumnIndexMap map from original 0-based printed column index to filtered index
+	 * @param removedRelatedCount number of related-info items removed
+	 * @return 0-based target column index, or -1 if not set or target item was removed
+	 */
+	private static int getRemappedBelowColumn(MPrintFormatItem item, Map<Integer, Integer> belowColumnIndexMap, int removedRelatedCount)
+	{
+		if (!item.isNextLine() || item.getBelowColumn() < 1)
+			return -1;
+		int origBelowColumn = item.getBelowColumn() - 1;
+		if (removedRelatedCount == 0)
+			return origBelowColumn;
+		Integer mapped = belowColumnIndexMap.get(origBelowColumn);
+		return mapped != null ? mapped.intValue() : -1;
 	}
 
 	@Override

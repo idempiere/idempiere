@@ -39,6 +39,8 @@ public class MPrintFormatProcess extends SvrProcess
 	private BigDecimal	m_AD_PrintFormat_ID;
 	/** Table	                */
 	private BigDecimal	m_AD_Table_ID;
+	/** Info Window             */
+	private BigDecimal	m_AD_InfoWindow_ID;
 
 	/**
 	 *  Prepare - get Parameters.
@@ -56,6 +58,8 @@ public class MPrintFormatProcess extends SvrProcess
 				m_AD_PrintFormat_ID = ((BigDecimal)para[i].getParameter());
 			else if (name.equals("AD_Table_ID"))
 				m_AD_Table_ID = ((BigDecimal)para[i].getParameter());
+			else if (name.equals("AD_InfoWindow_ID"))
+				m_AD_InfoWindow_ID = ((BigDecimal)para[i].getParameter());
 			else
 				MProcessPara.validateUnknownParameter(getProcessInfo().getAD_Process_ID(), para[i]);
 		}
@@ -73,7 +77,16 @@ public class MPrintFormatProcess extends SvrProcess
 	@Override
 	protected String doIt() throws Exception
 	{
-		if (m_AD_Table_ID != null && m_AD_Table_ID.intValue() > 0)
+		if (m_AD_InfoWindow_ID != null && m_AD_InfoWindow_ID.intValue() > 0)
+		{
+			if (log.isLoggable(Level.INFO)) log.info("Create from AD_InfoWindow_ID=" + m_AD_InfoWindow_ID);
+			MPrintFormat pf = MPrintFormat.createFromInfoWindow(getCtx(), m_AD_InfoWindow_ID.intValue(), getRecord_ID(), null, false, get_TrxName());
+			if (pf == null)
+				throw new Exception(MSG_InvalidArguments);
+			addLog(m_AD_InfoWindow_ID.intValue(), null, new BigDecimal(pf.getItemCount()), pf.getName());
+			return pf.getName() + " #" + pf.getItemCount();
+		}
+		else if (m_AD_Table_ID != null && m_AD_Table_ID.intValue() > 0)
 		{
 			if (log.isLoggable(Level.INFO)) log.info("Create from AD_Table_ID=" + m_AD_Table_ID);
 			MPrintFormat pf = MPrintFormat.createFromTable(getCtx(), m_AD_Table_ID.intValue(), getRecord_ID());

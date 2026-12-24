@@ -413,6 +413,7 @@ public class StringElement extends PrintElement
 		float yPen = 0f;
 		float height = 0f;
 		float width = 0f;
+		boolean checkAfterText = false;
 		//	for all lines
 		for (int i = 0; i < m_string_paper.length; i++)
 		{
@@ -548,6 +549,13 @@ public class StringElement extends PrintElement
 							layout = layout.getJustifiedLayout(p_maxWidth);
 							fastDraw = false;
 						}
+						if (m_check != null && MPrintFormatItem.FIELDALIGNMENTTYPE_LeadingLeft.equals(p_FieldAlignmentType) && layout.isLeftToRight())
+						{
+							checkAfterText = true;
+							float advance = (xPen - xPos) + layout.getAdvance();
+							if (width < advance)
+								width = advance;
+						}
 						if (fastDraw)
 						{
 							g2D.setFont(m_font);
@@ -563,7 +571,8 @@ public class StringElement extends PrintElement
 						height += lineHeight;
 					}
 				}
-				width = p_maxWidth;
+				if (!checkAfterText)
+					width = p_maxWidth;
 			}	//	size limits
 		}	//	for all strings
 		if (m_check != null)

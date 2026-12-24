@@ -24,9 +24,11 @@ import java.sql.Timestamp;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.logging.Level;
 
 import org.compiere.util.CLogger;
@@ -68,10 +70,38 @@ public class MQuery implements Serializable, Cloneable
 	 */
 	static public MQuery get (Properties ctx, int AD_PInstance_ID, String TableName)
 	{
-		if (s_log.isLoggable(Level.INFO)) s_log.info("AD_PInstance_ID=" + AD_PInstance_ID + ", TableName=" + TableName);
+		return get(ctx, AD_PInstance_ID, TableName, 0);
+	}
+
+	/**
+	 *	Create new Query for report (optionally matching parameters against Info Window columns)
+	 *	@param ctx context
+	 *  @param AD_PInstance_ID process instance for report
+	 *  @param TableName table name
+	 *  @param AD_InfoWindow_ID info window ID or 0
+	 *  @return MQuery
+	 */
+	static public MQuery get (Properties ctx, int AD_PInstance_ID, String TableName, int AD_InfoWindow_ID)
+	{
+		if (s_log.isLoggable(Level.INFO)) s_log.info("AD_PInstance_ID=" + AD_PInstance_ID + ", TableName=" + TableName + ", AD_InfoWindow_ID=" + AD_InfoWindow_ID);
 		MQuery reportQuery = new MQuery(TableName);
 		//	Temporary Tables - add qualifier (not displayed)
 		MTable table =  MTable.get(ctx, TableName);
+		Set<String> infoColumnNames = null;
+		if (AD_InfoWindow_ID > 0)
+		{
+			MInfoWindow iw = MInfoWindow.getInfoWindow(AD_InfoWindow_ID);
+			if (iw != null)
+			{
+				infoColumnNames = new HashSet<String>();
+				AccessSqlParser.TableInfo[] tableInfos = org.compiere.print.MPrintFormat.getInfoWindowTableInfos(ctx, iw);
+				for (MInfoColumn ic : iw.getInfoColumns(tableInfos))
+				{
+					if (!Util.isEmpty(ic.getColumnName(), true))
+						infoColumnNames.add(ic.getColumnName().toUpperCase());
+				}
+			}
+		}
 		if (TableName.startsWith("T_"))
 		{
 			reportQuery.addRestriction(new SQLFragment(TableName + ".AD_PInstance_ID=?", List.of(AD_PInstance_ID)));
@@ -175,12 +205,13 @@ public class MQuery implements Serializable, Cloneable
 					+ ", Not Clause=" + isNotClause);
 				//
 				//custom query or column not exists - render as report parameters
-				if (!Util.isEmpty(P_Query) || (table != null && table.getColumn(ParameterName) == null))
+				boolean isInfoColumn = infoColumnNames != null && infoColumnNames.contains(ParameterName.toUpperCase());
+				if (!Util.isEmpty(P_Query) || (!isInfoColumn && table != null && table.getColumn(ParameterName) == null))
 				{
 					query = reportQuery.getReportProcessQuery();
 				}
 
-				if (table != null && table.getColumn(ParameterName) != null) {
+				if (!isInfoColumn && table != null && table.getColumn(ParameterName) != null) {
 					MColumn column = table.getColumn(ParameterName);
 					if (column != null && !Util.isEmpty(column.getColumnSQL()))
 						ParameterName = column.getColumnSQL();
@@ -1175,6 +1206,17 @@ public class MQuery implements Serializable, Cloneable
 	 * @return WhereClause record with where clause and parameters
 	 */
 	public SQLFragment getSQLFilter(boolean fullyQualified) {
+		return getSQLFilter(fullyQualified, null);
+	} // getWhereClause
+
+	/**
+	 * Create the resulting Query WHERE Clause, optionally omitting restrictions at the given indices.
+	 * 
+	 * @param fullyQualified fully qualified Table.ColumnName
+	 * @param excludeIndices optional set of restriction indices to omit (for example, already pushed down)
+	 * @return WhereClause record with where clause and parameters
+	 */
+	public SQLFragment getSQLFilter(boolean fullyQualified, Set<Integer> excludeIndices) {
 		List<Object> parameters = new ArrayList<>();
 		int currentDepth = 0;
 		boolean qualified = fullyQualified;
@@ -1185,11 +1227,17 @@ public class MQuery implements Serializable, Cloneable
 		if (!isActive())
 			return new SQLFragment(sb.toString(), parameters);
 
-		sb.append('(');
+		boolean firstEmitted = true;
 		for (int i = 0; i < m_list.size(); i++) {
+			if (excludeIndices != null && excludeIndices.contains(i))
+				continue;
 			Restriction r = (Restriction) m_list.get(i);
-			if (i != 0)
+			if (firstEmitted) {
+				sb.append('(');
+				firstEmitted = false;
+			} else {
 				sb.append(" ").append(r.andOrCondition).append(" ");
+			}
 
 			// NOT
 			sb.append(r.notCondition ? " NOT " : "");
@@ -1208,13 +1256,51 @@ public class MQuery implements Serializable, Cloneable
 			}
 		}
 
+		if (firstEmitted)
+			return new SQLFragment("", parameters);
+
 		// close brackets
 		for (; currentDepth > 0; currentDepth--) {
 			sb.append(')');
 		}
 		sb.append(')');
 		return new SQLFragment(sb.toString(), parameters);
-	} // getWhereClause
+	} // getSQLFilter
+
+	/**
+	 * Return the SQL filter for restriction {@code index} if it is a standalone top-level AND conjunct
+	 * (paren depth 0, not connected via OR or nested brackets to adjacent restrictions), or {@code null} otherwise.
+	 * 
+	 * @param index restriction index
+	 * @param fullyQualified fully qualified Table.ColumnName
+	 * @return standalone SQL filter (including leading NOT / EXISTS if set), or null if not safely separable
+	 */
+	public SQLFragment getStandaloneAndSQLFilter(int index, boolean fullyQualified) {
+		if (index < 0 || index >= m_list.size())
+			return null;
+		Restriction r = (Restriction) m_list.get(index);
+		if (r.joinDepth != 0)
+			return null;
+		if (index > 0 && (r.andOrCondition == null || !"AND".equalsIgnoreCase(r.andOrCondition.trim())))
+			return null;
+		if (index + 1 < m_list.size()) {
+			Restriction next = (Restriction) m_list.get(index + 1);
+			if (next.andOrCondition == null || !"AND".equalsIgnoreCase(next.andOrCondition.trim()))
+				return null;
+		}
+		boolean qualified = fullyQualified && m_TableName != null && !m_TableName.isEmpty();
+		SQLFragment rFilter = r.getSQLFilter(qualified ? m_TableName : null);
+		if (rFilter == null || Util.isEmpty(rFilter.sqlClause(), true))
+			return null;
+		String sql = rFilter.sqlClause();
+		if (r.existsCondition)
+			sql = "EXISTS " + sql;
+		if (r.notCondition)
+			sql = "NOT " + (r.existsCondition ? sql : "(" + sql + ")");
+		if (sql.equals(rFilter.sqlClause()))
+			return rFilter;
+		return new SQLFragment(sql, rFilter.parameters());
+	} // getStandaloneAndSQLFilter
 	
 	/**
 	 * 	Get printable Query Info

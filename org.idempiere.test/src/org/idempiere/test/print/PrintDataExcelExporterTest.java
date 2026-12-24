@@ -43,6 +43,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 
@@ -64,6 +65,7 @@ import org.compiere.print.MPrintFormatItem;
 import org.compiere.print.PrintData;
 import org.compiere.print.PrintDataColumn;
 import org.compiere.print.PrintDataElement;
+import org.compiere.print.layout.LayoutEngine;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.Language;
@@ -523,5 +525,173 @@ public class PrintDataExcelExporterTest extends AbstractTestCase
 				formatName + ": DateTime column should use Excel-compatible date-time format");
 		assertEquals(expectedDateTimeFormat, dataRow.getCell(3).getCellStyle().getDataFormatString(),
 				formatName + ": TimestampWithTimeZone column should use Excel-compatible date-time format");
+	}
+
+	@Test
+	public void testHiddenRelatedChildNotExported() throws Exception
+	{
+		Language lang = Env.getLanguage(Env.getCtx());
+		PrintData pd = new PrintData(Env.getCtx(), "Parent");
+		pd.setColumnInfo(new PrintDataColumn[] {
+			new PrintDataColumn(1001, 1001, "ShowChild", DisplayType.String, 10, "ShowChild", false)
+		});
+		ArrayList<Serializable> row0 = new ArrayList<>();
+		row0.add(new PrintDataElement(1001, "ShowChild", "N", DisplayType.String, null));
+		pd.addRow(false, 0, row0);
+
+		ArrayList<Serializable> row1 = new ArrayList<>();
+		row1.add(new PrintDataElement(1001, "ShowChild", "Y", DisplayType.String, null));
+		pd.addRow(false, 0, row1);
+
+		MPrintFormatItem showItem = createMockItem(1001, "ShowChild");
+
+		MPrintFormatItem childItem = spy(new MPrintFormatItem(Env.getCtx(), 0, null));
+		doReturn(1002).when(childItem).getAD_PrintFormatItem_ID();
+		doReturn(true).when(childItem).isPrinted();
+		doReturn(false).when(childItem).isTypeField();
+		doReturn(true).when(childItem).isTypePrintFormat();
+		doReturn(false).when(childItem).isImageField();
+		doReturn(false).when(childItem).isPrintInstanceAttributes();
+		doReturn(false).when(childItem).isTypeScript();
+		doReturn("Child").when(childItem).getPrintName(lang);
+		doReturn("@ShowChild@='Y'").when(childItem).getDisplayLogic();
+		doReturn(false).when(childItem).isSuppressNull();
+		doReturn(118).when(childItem).getAD_PrintFormatChild_ID();
+		doReturn(123).when(childItem).getAD_InfoRelated_ID();
+
+		MPrintFormat pf = spy(new MPrintFormat(Env.getCtx(), DictionaryIDs.AD_PrintFormat.TEST_REPORT.id, getTrxName()));
+		doReturn(lang).when(pf).getLanguage();
+		doReturn(false).when(pf).isForm();
+		doReturn(false).when(pf).isStandardHeaderFooter();
+		doReturn(2).when(pf).getItemCount();
+		doReturn(showItem).when(pf).getItem(0);
+		doReturn(childItem).when(pf).getItem(1);
+
+		File xlsxFile = Files.createTempFile("PrintDataExcelExporterTest_hidden_child_", ".xlsx").toFile();
+		File xlsFile = Files.createTempFile("PrintDataExcelExporterTest_hidden_child_", ".xls").toFile();
+		try (MockedStatic<LayoutEngine> leMock = mockStatic(LayoutEngine.class))
+		{
+			List<Integer> xlsxLoadedRows = new ArrayList<>();
+			leMock.when(() -> LayoutEngine.loadChildPrintData(
+					Mockito.any(), Mockito.eq(pf), Mockito.eq(childItem), Mockito.eq(pd), Mockito.anyInt(), Mockito.isNull()))
+				.thenAnswer(inv -> {
+					xlsxLoadedRows.add(pd.getRowIndex());
+					return null;
+				});
+
+			PrintDataXLSXExporter xlsxExporter = new PrintDataXLSXExporter(pd, pf);
+			xlsxExporter.export(xlsxFile, lang, false);
+			assertEquals(List.of(1), xlsxLoadedRows,
+					"XLSX exporter must only load related child for rows where DisplayLogic evaluates to true");
+
+			List<Integer> xlsLoadedRows = new ArrayList<>();
+			leMock.when(() -> LayoutEngine.loadChildPrintData(
+					Mockito.any(), Mockito.eq(pf), Mockito.eq(childItem), Mockito.eq(pd), Mockito.anyInt(), Mockito.isNull()))
+				.thenAnswer(inv -> {
+					xlsLoadedRows.add(pd.getRowIndex());
+					return null;
+				});
+
+			PrintDataExcelExporter xlsExporter = new PrintDataExcelExporter(pd, pf);
+			xlsExporter.export(xlsFile, lang, false);
+			assertEquals(List.of(1), xlsLoadedRows,
+					"XLS exporter must only load related child for rows where DisplayLogic evaluates to true");
+		}
+		finally
+		{
+			Files.deleteIfExists(xlsxFile.toPath());
+			Files.deleteIfExists(xlsFile.toPath());
+		}
+	}
+
+	@Test
+	public void testFormAbsolutePositionYZeroCreatesMissingRows() throws Exception
+	{
+		Language lang = Env.getLanguage(Env.getCtx());
+		PrintData pd = new PrintData(Env.getCtx(), "AbsForm");
+		pd.setColumnInfo(new PrintDataColumn[] {
+			new PrintDataColumn(1001, 1001, "FieldA", DisplayType.String, 20, "FieldA", false)
+		});
+		ArrayList<Serializable> row0 = new ArrayList<>();
+		row0.add(new PrintDataElement(1001, "FieldA", "ValueA", DisplayType.String, null));
+		pd.addRow(false, 0, row0);
+
+		for (String areaType : new String[] {
+			MPrintFormatItem.PRINTAREATYPE_Header,
+			MPrintFormatItem.PRINTAREATYPE_Content
+		})
+		{
+			MPrintFormatItem item = createMockItem(1001, "FieldA");
+			doReturn(false).when(item).isRelativePosition();
+			doReturn(0).when(item).getYPosition();
+			doReturn(0).when(item).getXPosition();
+			doReturn(areaType).when(item).getPrintAreaType();
+
+			MPrintFormat pf = spy(new MPrintFormat(Env.getCtx(), DictionaryIDs.AD_PrintFormat.TEST_REPORT.id, getTrxName()));
+			doReturn(lang).when(pf).getLanguage();
+			doReturn(true).when(pf).isForm();
+			doReturn(false).when(pf).isStandardHeaderFooter();
+			doReturn(1).when(pf).getItemCount();
+			doReturn(item).when(pf).getItem(0);
+
+			File xlsxFile = Files.createTempFile("PrintDataExcelExporterTest_absform_" + areaType + "_", ".xlsx").toFile();
+			try
+			{
+				PrintDataXLSXExporter xlsxExporter = new PrintDataXLSXExporter(pd, pf);
+				xlsxExporter.export(xlsxFile, lang, false);
+				try (FileInputStream fis = new FileInputStream(xlsxFile);
+						Workbook wb = new XSSFWorkbook(fis))
+				{
+					Row r0 = wb.getSheetAt(0).getRow(0);
+					assertTrue(r0 != null, "Expected row 0 to be created for areaType=" + areaType);
+					assertEquals("FieldA", r0.getCell(0).getStringCellValue());
+					assertEquals("ValueA", r0.getCell(1).getStringCellValue());
+				}
+			}
+			finally
+			{
+				Files.deleteIfExists(xlsxFile.toPath());
+			}
+		}
+
+		// Also cover Footer YPosition > 0 followed by Footer YPosition == 0
+		MPrintFormatItem footerOffsetItem = createMockItem(1001, "FooterOffset");
+		doReturn(false).when(footerOffsetItem).isRelativePosition();
+		doReturn(30).when(footerOffsetItem).getYPosition();
+		doReturn(0).when(footerOffsetItem).getXPosition();
+		doReturn(MPrintFormatItem.PRINTAREATYPE_Footer).when(footerOffsetItem).getPrintAreaType();
+
+		MPrintFormatItem footerZeroItem = createMockItem(1001, "FooterZero");
+		doReturn(false).when(footerZeroItem).isRelativePosition();
+		doReturn(0).when(footerZeroItem).getYPosition();
+		doReturn(0).when(footerZeroItem).getXPosition();
+		doReturn(MPrintFormatItem.PRINTAREATYPE_Footer).when(footerZeroItem).getPrintAreaType();
+
+		MPrintFormat footerPf = spy(new MPrintFormat(Env.getCtx(), DictionaryIDs.AD_PrintFormat.TEST_REPORT.id, getTrxName()));
+		doReturn(lang).when(footerPf).getLanguage();
+		doReturn(true).when(footerPf).isForm();
+		doReturn(false).when(footerPf).isStandardHeaderFooter();
+		doReturn(2).when(footerPf).getItemCount();
+		doReturn(footerOffsetItem).when(footerPf).getItem(0);
+		doReturn(footerZeroItem).when(footerPf).getItem(1);
+
+		File footerXlsx = Files.createTempFile("PrintDataExcelExporterTest_absform_footer_", ".xlsx").toFile();
+		try
+		{
+			PrintDataXLSXExporter xlsxExporter = new PrintDataXLSXExporter(pd, footerPf);
+			xlsxExporter.export(footerXlsx, lang, false);
+			try (FileInputStream fis = new FileInputStream(footerXlsx);
+					Workbook wb = new XSSFWorkbook(fis))
+			{
+				Row r0 = wb.getSheetAt(0).getRow(0);
+				assertTrue(r0 != null, "Expected footer YPosition=0 row to be created");
+				assertEquals("FooterZero", r0.getCell(0).getStringCellValue());
+				assertEquals("ValueA", r0.getCell(1).getStringCellValue());
+			}
+		}
+		finally
+		{
+			Files.deleteIfExists(footerXlsx.toPath());
+		}
 	}
 }

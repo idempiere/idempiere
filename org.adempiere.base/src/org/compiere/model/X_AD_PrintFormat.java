@@ -23,7 +23,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Model for AD_PrintFormat
  *  @author iDempiere (generated)
- *  @version Release 13 - $Id$ */
+ *  @version Release 14 - $Id$ */
 @org.adempiere.base.Model(table="AD_PrintFormat")
 public class X_AD_PrintFormat extends PO implements I_AD_PrintFormat, I_Persistent
 {
@@ -31,7 +31,7 @@ public class X_AD_PrintFormat extends PO implements I_AD_PrintFormat, I_Persiste
 	/**
 	 *
 	 */
-	private static final long serialVersionUID = 20260309L;
+	private static final long serialVersionUID = 20261222L;
 
     /** Standard Constructor */
     public X_AD_PrintFormat (Properties ctx, int AD_PrintFormat_ID, String trxName)
@@ -55,6 +55,8 @@ public class X_AD_PrintFormat extends PO implements I_AD_PrintFormat, I_Persiste
 // Y
 			setIsTableBased (true);
 // Y
+			setIsUseInfoWindow (false);
+// N
 			setName (null);
         } */
     }
@@ -81,6 +83,8 @@ public class X_AD_PrintFormat extends PO implements I_AD_PrintFormat, I_Persiste
 // Y
 			setIsTableBased (true);
 // Y
+			setIsUseInfoWindow (false);
+// N
 			setName (null);
         } */
     }
@@ -107,6 +111,8 @@ public class X_AD_PrintFormat extends PO implements I_AD_PrintFormat, I_Persiste
 // Y
 			setIsTableBased (true);
 // Y
+			setIsUseInfoWindow (false);
+// N
 			setName (null);
         } */
     }
@@ -133,6 +139,8 @@ public class X_AD_PrintFormat extends PO implements I_AD_PrintFormat, I_Persiste
 // Y
 			setIsTableBased (true);
 // Y
+			setIsUseInfoWindow (false);
+// N
 			setName (null);
         } */
     }
@@ -164,6 +172,35 @@ public class X_AD_PrintFormat extends PO implements I_AD_PrintFormat, I_Persiste
         .append(get_ID()).append(",Name=").append(getName()).append("]");
       return sb.toString();
     }
+
+	@Deprecated(since="13") // use better methods with cache
+	public org.compiere.model.I_AD_InfoWindow getAD_InfoWindow() throws RuntimeException
+	{
+		return (org.compiere.model.I_AD_InfoWindow)MTable.get(getCtx(), org.compiere.model.I_AD_InfoWindow.Table_ID)
+			.getPO(getAD_InfoWindow_ID(), get_TrxName());
+	}
+
+	/** Set Info Window.
+		@param AD_InfoWindow_ID Info and search/select Window
+	*/
+	public void setAD_InfoWindow_ID (int AD_InfoWindow_ID)
+	{
+		if (AD_InfoWindow_ID < 1)
+			set_ValueNoCheck (COLUMNNAME_AD_InfoWindow_ID, null);
+		else
+			set_ValueNoCheck (COLUMNNAME_AD_InfoWindow_ID, Integer.valueOf(AD_InfoWindow_ID));
+	}
+
+	/** Get Info Window.
+		@return Info and search/select Window
+	  */
+	public int getAD_InfoWindow_ID()
+	{
+		Integer ii = (Integer)get_Value(COLUMNNAME_AD_InfoWindow_ID);
+		if (ii == null)
+			 return 0;
+		return ii.intValue();
+	}
 
 	@Deprecated(since="13") // use better methods with cache
 	public org.compiere.model.I_AD_PrintColor getAD_PrintColor() throws RuntimeException
@@ -623,6 +660,29 @@ public class X_AD_PrintFormat extends PO implements I_AD_PrintFormat, I_Persiste
 	public boolean isTableBased()
 	{
 		Object oo = get_Value(COLUMNNAME_IsTableBased);
+		if (oo != null)
+		{
+			 if (oo instanceof Boolean)
+				 return ((Boolean)oo).booleanValue();
+			return "Y".equals(oo);
+		}
+		return false;
+	}
+
+	/** Set Use Info Window.
+		@param IsUseInfoWindow Use Info Window as datasource for Print Format
+	*/
+	public void setIsUseInfoWindow (boolean IsUseInfoWindow)
+	{
+		set_ValueNoCheck (COLUMNNAME_IsUseInfoWindow, Boolean.valueOf(IsUseInfoWindow));
+	}
+
+	/** Get Use Info Window.
+		@return Use Info Window as datasource for Print Format
+	  */
+	public boolean isUseInfoWindow()
+	{
+		Object oo = get_Value(COLUMNNAME_IsUseInfoWindow);
 		if (oo != null)
 		{
 			 if (oo instanceof Boolean)

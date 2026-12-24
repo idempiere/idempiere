@@ -638,7 +638,8 @@ public abstract class AbstractXLSXExporter
 				setCurrentRow(rownum);
 
 			boolean isPageBreak = false;
-			Row row = sheet.createRow(xls_rownum);
+			// Form layout creates its own rows via getFormRow(sheet, col); avoid pre-creating rows that SXSSF may already have flushed
+			Row row = isForm() ? null : sheet.createRow(xls_rownum);
 			printColIndex = -1;
 
 			boolean isFunctionRow = exportExcelFunction && isFunctionRow(rownum);
@@ -703,7 +704,7 @@ public abstract class AbstractXLSXExporter
 					{
 						// suppress
 					}
-					else if (!isVisible(rownum, col)) 
+					else if (!isVisible(rownum, col) || cell == null) 
 					{
 						;
 					}
@@ -746,7 +747,16 @@ public abstract class AbstractXLSXExporter
 					{
 						CellStyle style = getStyle(rownum, col);
 						if (isForm())
+						{
 							style.setWrapText(true);
+							if (obj instanceof String str && str.indexOf('\n') >= 0)
+							{
+								int lineCount = str.split("\r\n|\r|\n", -1).length;
+								float neededHeight = lineCount * 15f;
+								if (row.getHeightInPoints() < neededHeight)
+									row.setHeightInPoints(neededHeight);
+							}
+						}
 						cell.setCellStyle(style);
 					}
 					// Page break

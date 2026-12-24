@@ -321,7 +321,7 @@ public class ServerReportCtl {
 			Properties ctx = Env.getCtx();
 			MPrintFormat format = (MPrintFormat)o;
 			String TableName = MTable.getTableName(ctx, format.getAD_Table_ID());
-			MQuery query = MQuery.get (ctx, pi.getAD_PInstance_ID(), TableName);
+			MQuery query = MQuery.get (ctx, pi.getAD_PInstance_ID(), TableName, format.getAD_InfoWindow_ID());
 			PrintInfo info = new PrintInfo(pi);
 			re = new ReportEngine(ctx, format, query, info, pi.isSummary(), pi.getTransactionName());
 			exportReportContent(re, pi, null);

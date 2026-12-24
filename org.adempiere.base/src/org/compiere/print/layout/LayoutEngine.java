@@ -49,10 +49,12 @@ import javax.print.DocFlavor;
 import javax.print.attribute.DocAttributeSet;
 
 import org.adempiere.base.Core;
+import org.compiere.model.MInfoColumn;
 import org.compiere.model.MPrintHeaderFooter;
 import org.compiere.model.MQuery;
 import org.compiere.model.MTable;
 import org.compiere.model.PrintInfo;
+import org.compiere.model.X_AD_InfoRelated;
 import org.compiere.print.ArchiveEngine;
 import org.compiere.print.CPaper;
 import org.compiere.print.DataEngine;
@@ -1236,6 +1238,94 @@ public class LayoutEngine implements Pageable, Printable, Doc
 
 	
 	/**
+	 * 	Load child {@link PrintData} for an included print format item using the current row of {@code data}.
+	 * 	Supports both column-based child formats and {@code AD_InfoRelated_ID} related info sub-reports.
+	 * 	@param ctx context
+	 * 	@param parentFormat parent print format
+	 * 	@param item included print format item
+	 * 	@param data parent print data positioned on the target row
+	 * 	@param windowNo window number
+	 * 	@param trxName transaction name
+	 * 	@return loaded child {@link PrintData} or null if unavailable or invalid
+	 */
+	public static PrintData loadChildPrintData(Properties ctx, MPrintFormat parentFormat,
+		MPrintFormatItem item, PrintData data, int windowNo, String trxName)
+	{
+		if (parentFormat == null || item == null || data == null || item.getAD_PrintFormatChild_ID() <= 0)
+			return null;
+		MPrintFormat format = MPrintFormat.get(ctx, item.getAD_PrintFormatChild_ID(), false);
+		if (format == null)
+			return null;
+		format.setLanguage(parentFormat.getLanguage());
+		if (parentFormat.isTranslationView())
+			format.setTranslationLanguage(parentFormat.getLanguage());
+		int AD_Column_ID = item.getAD_Column_ID();
+		Object obj = data.getNodeByPrintFormatItemId(item.getAD_PrintFormatItem_ID());
+		if (obj == null)
+		{
+			data.dumpHeader();
+			data.dumpCurrentRow();
+			log.log(Level.SEVERE, "No Node - AD_Column_ID=" + AD_Column_ID + " - " + item + " - " + data);
+			return null;
+		}
+		PrintDataElement dataElement = (PrintDataElement) obj;
+		String recordString = dataElement.getValueKey();
+		if (recordString == null || recordString.length() == 0)
+		{
+			data.dumpHeader();
+			data.dumpCurrentRow();
+			log.log(Level.SEVERE, "No Record Key - " + dataElement + " - AD_Column_ID=" + AD_Column_ID + " - " + item);
+			return null;
+		}
+		String restrictionColumnName = item.getColumnName();
+		if (item.getAD_InfoRelated_ID() > 0)
+		{
+			X_AD_InfoRelated infoRel = new X_AD_InfoRelated(ctx, item.getAD_InfoRelated_ID(), trxName);
+			if (infoRel.get_ID() != item.getAD_InfoRelated_ID() || !infoRel.isActive()
+				|| infoRel.getRelatedColumn_ID() <= 0 || format.getAD_InfoWindow_ID() != infoRel.getRelatedInfo_ID())
+			{
+				log.log(Level.SEVERE, "Invalid AD_InfoRelated_ID=" + item.getAD_InfoRelated_ID()
+					+ " for child format " + format + " - " + item);
+				return null;
+			}
+			MInfoColumn relCol = new MInfoColumn(ctx, infoRel.getRelatedColumn_ID(), trxName);
+			if (relCol.get_ID() != infoRel.getRelatedColumn_ID() || Util.isEmpty(relCol.getColumnName(), true))
+			{
+				log.log(Level.SEVERE, "Related Info Column not found AD_InfoColumn_ID=" + infoRel.getRelatedColumn_ID()
+					+ " - " + item);
+				return null;
+			}
+			restrictionColumnName = relCol.getColumnName();
+		}
+		MQuery query = new MQuery(format.getAD_Table_ID());
+		if (Util.isUUID(recordString))
+		{
+			query.addRestriction(restrictionColumnName, MQuery.EQUAL, recordString);
+		}
+		else
+		{
+			int Record_ID = 0;
+			try
+			{
+				Record_ID = Integer.parseInt(recordString);
+			}
+			catch (Exception e)
+			{
+				data.dumpCurrentRow();
+				log.log(Level.SEVERE, "Invalid Record Key - " + recordString
+					+ " (" + e.getMessage() + ") - AD_Column_ID=" + AD_Column_ID + " - " + item);
+				return null;
+			}
+			query.addRestriction(restrictionColumnName, MQuery.EQUAL, Integer.valueOf(Record_ID));
+		}
+		format.setTranslationViewQuery(query);
+		if (log.isLoggable(Level.FINE))
+			log.fine(query.toString());
+		DataEngine de = new DataEngine(format.getLanguage(), trxName, windowNo);
+		return de.getPrintData(data.getCtx(), format, query);
+	}	//	loadChildPrintData
+
+	/**
 	 * 	Include Table Format
 	 *	@param item print format item
 	 *	@param data print data
@@ -1257,53 +1347,8 @@ public class LayoutEngine implements Pageable, Printable, Doc
 		format.setLanguage(m_format.getLanguage());
 		if (m_format.isTranslationView())
 			format.setTranslationLanguage(m_format.getLanguage());
-		int AD_Column_ID = item.getAD_Column_ID();
-		if (log.isLoggable(Level.INFO)) log.info(format + " - Item=" + item.getName() + " (" + AD_Column_ID + ")");
-		//
-		Object obj = data.getNodeByPrintFormatItemId(item.getAD_PrintFormatItem_ID());
-		if (obj == null)
-		{
-			data.dumpHeader();
-			data.dumpCurrentRow();
-			log.log(Level.SEVERE, "No Node - AD_Column_ID=" 
-				+ AD_Column_ID + " - " + item + " - " + data);
-			return null;
-		}
-		PrintDataElement dataElement = (PrintDataElement)obj;
-		String recordString = dataElement.getValueKey();
-		if (recordString == null || recordString.length() == 0)
-		{
-			data.dumpHeader();
-			data.dumpCurrentRow();
-			log.log(Level.SEVERE, "No Record Key - " + dataElement
-				+ " - AD_Column_ID=" + AD_Column_ID + " - " + item);
-			return null;
-		}
-		MQuery query = new MQuery (format.getAD_Table_ID());
-		if (Util.isUUID(recordString)) {
-			query.addRestriction(item.getColumnName(), MQuery.EQUAL, recordString);
-		} else {
-			int Record_ID = 0;
-			try
-			{
-				Record_ID = Integer.parseInt(recordString);
-			}
-			catch (Exception e)
-			{
-				data.dumpCurrentRow();
-				log.log(Level.SEVERE, "Invalid Record Key - " + recordString
-					+ " (" + e.getMessage()
-					+ ") - AD_Column_ID=" + AD_Column_ID + " - " + item);
-				return null;
-			}
-			query.addRestriction(item.getColumnName(), MQuery.EQUAL, Integer.valueOf(Record_ID));
-		}
-		format.setTranslationViewQuery(query);
-		if (log.isLoggable(Level.FINE))
-			log.fine(query.toString());
-		//
-		DataEngine de = new DataEngine(format.getLanguage(),m_TrxName, m_windowNo);
-		PrintData includedData = de.getPrintData(data.getCtx(), format, query);
+		if (log.isLoggable(Level.INFO)) log.info(format + " - Item=" + item.getName() + " (" + item.getAD_Column_ID() + ")");
+		PrintData includedData = loadChildPrintData(getCtx(), m_format, item, data, m_windowNo, m_TrxName);
 		if (includedData == null)
 			return null;
 		if (log.isLoggable(Level.FINE))
@@ -1924,7 +1969,7 @@ public class LayoutEngine implements Pageable, Printable, Doc
 	 */
 	private PrintElement layoutParameter ()
 	{
-		if (m_query == null || !m_query.isActive() || (m_query.getReportProcessQuery() != null && !m_query.getReportProcessQuery().isActive()))
+		if (m_query == null || (m_query.getReportProcessQuery() != null ? !m_query.getReportProcessQuery().isActive() : !m_query.isActive()))
 			return null;
 		//
 		ParameterElement pe = new ParameterElement(m_query, m_printCtx, m_format.getTableFormat());

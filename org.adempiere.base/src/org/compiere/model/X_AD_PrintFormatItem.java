@@ -25,7 +25,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Model for AD_PrintFormatItem
  *  @author iDempiere (generated)
- *  @version Release 13 - $Id$ */
+ *  @version Release 14 - $Id$ */
 @org.adempiere.base.Model(table="AD_PrintFormatItem")
 public class X_AD_PrintFormatItem extends PO implements I_AD_PrintFormatItem, I_Persistent
 {
@@ -33,7 +33,7 @@ public class X_AD_PrintFormatItem extends PO implements I_AD_PrintFormatItem, I_
 	/**
 	 *
 	 */
-	private static final long serialVersionUID = 20260309L;
+	private static final long serialVersionUID = 20261222L;
 
     /** Standard Constructor */
     public X_AD_PrintFormatItem (Properties ctx, int AD_PrintFormatItem_ID, String trxName)
@@ -380,6 +380,63 @@ public class X_AD_PrintFormatItem extends PO implements I_AD_PrintFormatItem, I_
 	public int getAD_FieldStyle_ID()
 	{
 		Integer ii = (Integer)get_Value(COLUMNNAME_AD_FieldStyle_ID);
+		if (ii == null)
+			 return 0;
+		return ii.intValue();
+	}
+
+	@Deprecated(since="13") // use better methods with cache
+	public org.compiere.model.I_AD_InfoColumn getAD_InfoColumn() throws RuntimeException
+	{
+		return (org.compiere.model.I_AD_InfoColumn)MTable.get(getCtx(), org.compiere.model.I_AD_InfoColumn.Table_ID)
+			.getPO(getAD_InfoColumn_ID(), get_TrxName());
+	}
+
+	/** Set Info Column.
+		@param AD_InfoColumn_ID Info Window Column
+	*/
+	public void setAD_InfoColumn_ID (int AD_InfoColumn_ID)
+	{
+		if (AD_InfoColumn_ID < 1)
+			set_Value (COLUMNNAME_AD_InfoColumn_ID, null);
+		else
+			set_Value (COLUMNNAME_AD_InfoColumn_ID, Integer.valueOf(AD_InfoColumn_ID));
+	}
+
+	/** Get Info Column.
+		@return Info Window Column
+	  */
+	public int getAD_InfoColumn_ID()
+	{
+		Integer ii = (Integer)get_Value(COLUMNNAME_AD_InfoColumn_ID);
+		if (ii == null)
+			 return 0;
+		return ii.intValue();
+	}
+
+	@Deprecated(since="13") // use better methods with cache
+	public org.compiere.model.I_AD_InfoRelated getAD_InfoRelated() throws RuntimeException
+	{
+		return (org.compiere.model.I_AD_InfoRelated)MTable.get(getCtx(), org.compiere.model.I_AD_InfoRelated.Table_ID)
+			.getPO(getAD_InfoRelated_ID(), get_TrxName());
+	}
+
+	/** Set Info Related.
+		@param AD_InfoRelated_ID Info Related
+	*/
+	public void setAD_InfoRelated_ID (int AD_InfoRelated_ID)
+	{
+		if (AD_InfoRelated_ID < 1)
+			set_Value (COLUMNNAME_AD_InfoRelated_ID, null);
+		else
+			set_Value (COLUMNNAME_AD_InfoRelated_ID, Integer.valueOf(AD_InfoRelated_ID));
+	}
+
+	/** Get Info Related.
+		@return Info Related	  */
+	public int getAD_InfoRelated_ID()
+	{
+		Integer ii = (Integer)get_Value(COLUMNNAME_AD_InfoRelated_ID);
 		if (ii == null)
 			 return 0;
 		return ii.intValue();

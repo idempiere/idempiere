@@ -22,7 +22,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Interface for AD_PrintFormatItem
  *  @author iDempiere (generated) 
- *  @version Release 13
+ *  @version Release 14
  */
 public interface I_AD_PrintFormatItem 
 {
@@ -80,6 +80,34 @@ public interface I_AD_PrintFormatItem
 
 	@Deprecated(since="13") // use better methods with cache
 	public org.compiere.model.I_AD_Style getAD_FieldStyle() throws RuntimeException;
+
+    /** Column name AD_InfoColumn_ID */
+    public static final String COLUMNNAME_AD_InfoColumn_ID = "AD_InfoColumn_ID";
+
+	/** Set Info Column.
+	  * Info Window Column
+	  */
+	public void setAD_InfoColumn_ID (int AD_InfoColumn_ID);
+
+	/** Get Info Column.
+	  * Info Window Column
+	  */
+	public int getAD_InfoColumn_ID();
+
+	@Deprecated(since="13") // use better methods with cache
+	public org.compiere.model.I_AD_InfoColumn getAD_InfoColumn() throws RuntimeException;
+
+    /** Column name AD_InfoRelated_ID */
+    public static final String COLUMNNAME_AD_InfoRelated_ID = "AD_InfoRelated_ID";
+
+	/** Set Info Related	  */
+	public void setAD_InfoRelated_ID (int AD_InfoRelated_ID);
+
+	/** Get Info Related	  */
+	public int getAD_InfoRelated_ID();
+
+	@Deprecated(since="13") // use better methods with cache
+	public org.compiere.model.I_AD_InfoRelated getAD_InfoRelated() throws RuntimeException;
 
     /** Column name AD_Org_ID */
     public static final String COLUMNNAME_AD_Org_ID = "AD_Org_ID";

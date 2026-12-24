@@ -24,8 +24,13 @@ import java.util.Properties;
 import java.util.logging.Level;
 
 import org.compiere.model.GridField;
+import org.compiere.model.InfoColumnVO;
+import org.compiere.model.MInfoColumn;
+import org.compiere.model.MInfoWindow;
+import org.compiere.model.MTable;
 import org.compiere.model.MRole;
 import org.compiere.model.MSysConfig;
+import org.compiere.model.X_AD_InfoRelated;
 import org.compiere.model.X_AD_PrintFormatItem;
 import org.compiere.util.CCache;
 import org.compiere.util.CLogger;
@@ -459,10 +464,10 @@ public class MPrintFormatItem extends X_AD_PrintFormatItem implements ImmutableP
 		if (isTypeText())
 			;
 		else if (isTypeField())
-			sb.append(",AD_Column_ID=").append(getAD_Column_ID());
+			sb.append(getAD_InfoColumn_ID() > 0 ? ",AD_InfoColumn_ID=" + getAD_InfoColumn_ID() : ",AD_Column_ID=" + getAD_Column_ID());
 		else if (isTypePrintFormat())
 			sb.append(",AD_PrintFormatChild_ID=").append(getAD_PrintFormatChild_ID())
-				.append(",AD_Column_ID=").append(getAD_Column_ID());
+				.append(getAD_InfoColumn_ID() > 0 ? ",AD_InfoColumn_ID=" + getAD_InfoColumn_ID() : ",AD_Column_ID=" + getAD_Column_ID());
 		else if (isTypeImage())
 			sb.append(",ImageIsAttached=").append(isImageIsAttached()).append(",ImageURL=").append(getImageURL());
 		//
@@ -477,17 +482,44 @@ public class MPrintFormatItem extends X_AD_PrintFormatItem implements ImmutableP
 
 	/**	Lookup Map of AD_Column_ID for ColumnName	*/
 	private static CCache<Integer,String>	s_columns = new CCache<Integer,String>(Table_Name, 200);
+	/**	Lookup Map of AD_InfoColumn_ID for ColumnName	*/
+	private static CCache<Integer,String>	s_infoColumns = new CCache<Integer,String>(Table_Name + "_InfoColumn", 200);
 
 	/**
-	 * 	Get ColumnName from AD_Column_ID
+	 * 	Get ColumnName from AD_InfoColumn_ID or AD_Column_ID
 	 *  @return ColumnName
 	 */
 	public String getColumnName()
 	{
-		if (m_columnName == null)	//	Get Column Name from AD_Column not index
-			m_columnName = getColumnName (Integer.valueOf(getAD_Column_ID()));
+		if (m_columnName == null)
+		{
+			if (getAD_InfoColumn_ID() > 0)
+				m_columnName = getInfoColumnName(Integer.valueOf(getAD_InfoColumn_ID()));
+			else
+				m_columnName = getColumnName(Integer.valueOf(getAD_Column_ID()));
+		}
 		return m_columnName;
 	}	//	getColumnName
+
+	/**
+	 * 	Get Column Name from AD_InfoColumn_ID
+	 * 	@param AD_InfoColumn_ID info column
+	 * 	@return Column Name
+	 */
+	private static String getInfoColumnName(Integer AD_InfoColumn_ID)
+	{
+		if (AD_InfoColumn_ID == null || AD_InfoColumn_ID.intValue() == 0)
+			return null;
+		String retValue = s_infoColumns.get(AD_InfoColumn_ID);
+		if (retValue == null)
+		{
+			String sql = "SELECT ColumnName FROM AD_InfoColumn WHERE AD_InfoColumn_ID=?";
+			retValue = DB.getSQLValueString(null, sql, AD_InfoColumn_ID.intValue());
+			if (retValue != null)
+				s_infoColumns.put(AD_InfoColumn_ID, retValue);
+		}
+		return retValue;
+	}	//	getInfoColumnName
 
 	/**
 	 * 	Get Column Name from AD_Column_ID.
@@ -613,6 +645,215 @@ public class MPrintFormatItem extends X_AD_PrintFormatItem implements ImmutableP
 	//	pfi.dump();
 		return pfi;
 	}	//	createFromColumn
+
+	/**
+	 * 	Create and Save Print Format Item from Info Column ID
+	 * 	@param format parent print format
+	 * 	@param AD_InfoColumn_ID info column ID
+	 * 	@param seqNo sequence of display; if 0 it is not printed
+	 * 	@return Print Format Item or null
+	 */
+	public static MPrintFormatItem createFromInfoColumn(MPrintFormat format, int AD_InfoColumn_ID, int seqNo)
+	{
+		MInfoColumn ic = new MInfoColumn(format.getCtx(), AD_InfoColumn_ID, format.get_TrxName());
+		if (ic.get_ID() != AD_InfoColumn_ID)
+		{
+			s_log.log(Level.SEVERE, "Not Found AD_InfoColumn_ID=" + AD_InfoColumn_ID);
+			return null;
+		}
+		return createFromInfoColumn(format, new InfoColumnVO(format.getCtx(), ic), seqNo);
+	}	//	createFromInfoColumn
+
+	/**
+	 * 	Create and Save Print Format Item from InfoColumnVO (respecting MUserDefInfoColumn overrides)
+	 * 	@param format parent print format
+	 * 	@param infoCol info column value object
+	 * 	@param seqNo sequence of display; if 0 it is not printed
+	 * 	@return Print Format Item or null
+	 */
+	public static MPrintFormatItem createFromInfoColumn(MPrintFormat format, InfoColumnVO infoCol, int seqNo)
+	{
+		MPrintFormatItem pfi = new MPrintFormatItem(format.getCtx(), 0, format.get_TrxName());
+		pfi.setAD_PrintFormat_ID(format.getAD_PrintFormat_ID());
+		pfi.setClientOrg(format);
+		pfi.setAD_InfoColumn_ID(infoCol.getAD_InfoColumn_ID());
+		pfi.setPrintFormatType(PRINTFORMATTYPE_Field);
+
+		Language language = format.getLanguage();
+		boolean trl = !Env.isMultiLingualDocument(format.getCtx()) && !language.isBaseLanguage();
+		MInfoColumn ic = infoCol.getAD_InfoColumn();
+		String name = infoCol.getName();
+		String printName = infoCol.getName();
+		if (ic != null && ic.isCentrallyMaintained() && ic.getAD_Element_ID() > 0)
+		{
+			String sql = trl
+				? "SELECT Name, PrintName FROM AD_Element_Trl WHERE AD_Element_ID=? AND AD_Language=?"
+				: "SELECT Name, PrintName FROM AD_Element WHERE AD_Element_ID=?";
+			PreparedStatement pstmt = null;
+			ResultSet rs = null;
+			try
+			{
+				pstmt = DB.prepareStatement(sql, format.get_TrxName());
+				pstmt.setInt(1, ic.getAD_Element_ID());
+				if (trl)
+					pstmt.setString(2, language.getAD_Language());
+				rs = pstmt.executeQuery();
+				if (rs.next())
+				{
+					name = rs.getString(1);
+					printName = rs.getString(2);
+				}
+			}
+			catch (SQLException e)
+			{
+				s_log.log(Level.SEVERE, sql, e);
+			}
+			finally
+			{
+				DB.close(rs, pstmt);
+			}
+		}
+		else if (trl && ic != null)
+		{
+			String trlName = DB.getSQLValueString(format.get_TrxName(),
+				"SELECT Name FROM AD_InfoColumn_Trl WHERE AD_InfoColumn_ID=? AND AD_Language=?",
+				ic.getAD_InfoColumn_ID(), language.getAD_Language());
+			if (!Util.isEmpty(trlName))
+			{
+				name = trlName;
+				printName = trlName;
+			}
+		}
+		else if (!Util.isEmpty(infoCol.getNameTrl()))
+		{
+			name = infoCol.getNameTrl();
+			printName = infoCol.getNameTrl();
+		}
+
+		pfi.setName(name);
+		pfi.setPrintName(printName);
+		int displayType = infoCol.getAD_Reference_ID();
+		if (DisplayType.isNumeric(displayType))
+			pfi.setFieldAlignmentType(FIELDALIGNMENTTYPE_TrailingRight);
+		else if (displayType == DisplayType.Text || displayType == DisplayType.Memo)
+			pfi.setFieldAlignmentType(FIELDALIGNMENTTYPE_Block);
+		else
+			pfi.setFieldAlignmentType(FIELDALIGNMENTTYPE_LeadingLeft);
+
+		if (infoCol.isKey()
+			|| displayType == DisplayType.Button || displayType == DisplayType.Binary
+			|| displayType == DisplayType.ID || displayType == DisplayType.Image
+			|| displayType == DisplayType.RowID || displayType == DisplayType.Chart
+			|| seqNo == 0)
+		{
+			pfi.setIsPrinted(false);
+			pfi.setSeqNo(0);
+		}
+		else
+		{
+			pfi.setIsPrinted(true);
+			pfi.setSeqNo(seqNo);
+		}
+		if (displayType == DisplayType.ImageURL)
+		{
+			pfi.setPrintFormatType(PRINTFORMATTYPE_Image);
+			pfi.setIsImageField(true);
+			pfi.setMaxWidth(MSysConfig.getIntValue(MSysConfig.ZK_THUMBNAIL_IMAGE_WIDTH, 100, Env.getAD_Client_ID(Env.getCtx())));
+			pfi.setMaxHeight(MSysConfig.getIntValue(MSysConfig.ZK_THUMBNAIL_IMAGE_HEIGHT, 100, Env.getAD_Client_ID(Env.getCtx())));
+		}
+		if (!pfi.save())
+			return null;
+		return pfi;
+	}	//	createFromInfoColumn
+
+	/**
+	 * 	Create and Save an included sub-report Print Format Item from an {@link X_AD_InfoRelated}.
+	 * 	@param format parent print format
+	 * 	@param infoRel related info definition
+	 * 	@param childPrintFormatId child print format ID
+	 * 	@param seqNo display sequence number
+	 * 	@return created Print Format Item
+	 */
+	public static MPrintFormatItem createFromInfoRelated(MPrintFormat format, X_AD_InfoRelated infoRel, int childPrintFormatId, int seqNo)
+	{
+		String relName = infoRel.get_Translation(X_AD_InfoRelated.COLUMNNAME_Name);
+		if (Util.isEmpty(relName, true))
+			relName = infoRel.getName();
+		MPrintFormatItem relItem = new MPrintFormatItem(format.getCtx(), 0, format.get_TrxName());
+		relItem.setAD_PrintFormat_ID(format.getAD_PrintFormat_ID());
+		relItem.setClientOrg(format);
+		relItem.setName(relName);
+		relItem.setPrintName(relName);
+		relItem.setPrintFormatType(PRINTFORMATTYPE_PrintFormat);
+		relItem.setAD_InfoRelated_ID(infoRel.getAD_InfoRelated_ID());
+		relItem.setAD_PrintFormatChild_ID(childPrintFormatId);
+		relItem.setSeqNo(seqNo);
+		relItem.setIsPrinted(true);
+		relItem.setIsRelativePosition(true);
+		relItem.setIsNextLine(true);
+		relItem.setIsSetNLPosition(true);
+		relItem.setXSpace(0);
+		relItem.setYSpace(4);
+		relItem.saveEx();
+		return relItem;
+	}	//	createFromInfoRelated
+
+	/**
+	 * 	Create and Save a horizontal divider line item for a Form print format.
+	 * 	@param format parent print format
+	 * 	@param name item name
+	 * 	@param seqNo display sequence number
+	 * 	@param ySpace vertical space before the line
+	 * 	@return created Print Format Item
+	 */
+	public static MPrintFormatItem createFormDividerLine(MPrintFormat format, String name, int seqNo, int ySpace)
+	{
+		MPrintFormatItem line = new MPrintFormatItem(format.getCtx(), 0, format.get_TrxName());
+		line.setAD_PrintFormat_ID(format.getAD_PrintFormat_ID());
+		line.setClientOrg(format);
+		line.setName(name);
+		line.setPrintFormatType(PRINTFORMATTYPE_Line);
+		line.setLineWidth(1);
+		line.setMaxWidth(0);
+		line.setMaxHeight(0);
+		line.setSeqNo(seqNo);
+		line.setIsPrinted(true);
+		line.setIsRelativePosition(true);
+		line.setIsNextLine(true);
+		line.setIsSetNLPosition(true);
+		line.setXSpace(0);
+		line.setYSpace(ySpace);
+		line.saveEx();
+		return line;
+	}	//	createFormDividerLine
+
+	/**
+	 * 	Create and Save a section heading text item for a Form print format.
+	 * 	@param format parent print format
+	 * 	@param title heading text
+	 * 	@param seqNo display sequence number
+	 * 	@param ySpace vertical space before the heading
+	 * 	@return created Print Format Item
+	 */
+	public static MPrintFormatItem createFormSectionTitle(MPrintFormat format, String title, int seqNo, int ySpace)
+	{
+		MPrintFormatItem text = new MPrintFormatItem(format.getCtx(), 0, format.get_TrxName());
+		text.setAD_PrintFormat_ID(format.getAD_PrintFormat_ID());
+		text.setClientOrg(format);
+		text.setName(title);
+		text.setPrintName(title);
+		text.setPrintFormatType(PRINTFORMATTYPE_Text);
+		text.setFieldAlignmentType(FIELDALIGNMENTTYPE_LeadingLeft);
+		text.setSeqNo(seqNo);
+		text.setIsPrinted(true);
+		text.setIsRelativePosition(true);
+		text.setIsNextLine(true);
+		text.setIsSetNLPosition(true);
+		text.setXSpace(0);
+		text.setYSpace(ySpace);
+		text.saveEx();
+		return text;
+	}	//	createFormSectionTitle
 	
 	/**
 	 * Create and save print format item from GridField
@@ -769,6 +1010,75 @@ public class MPrintFormatItem extends X_AD_PrintFormatItem implements ImmutableP
 		}
 		if (!isTypeField() && !isTypePrintFormat() && !isImageField()) {
 			setAD_Column_ID(0);
+			setAD_InfoColumn_ID(0);
+			setAD_InfoRelated_ID(0);
+		} else {
+			if (!isTypePrintFormat())
+				setAD_InfoRelated_ID(0);
+			if (getAD_PrintFormat_ID() > 0) {
+				int infoWindowId = DB.getSQLValueEx(get_TrxName(),
+					"SELECT COALESCE(AD_InfoWindow_ID,0) FROM AD_PrintFormat WHERE AD_PrintFormat_ID=?",
+					getAD_PrintFormat_ID());
+				if (infoWindowId > 0) {
+					setAD_Column_ID(0);
+					if (isTypePrintFormat() && getAD_InfoRelated_ID() > 0) {
+						X_AD_InfoRelated infoRel = new X_AD_InfoRelated(getCtx(), getAD_InfoRelated_ID(), get_TrxName());
+						if (infoRel.get_ID() != getAD_InfoRelated_ID() || !infoRel.isActive()) {
+							log.saveError("Error", Msg.getElement(getCtx(), COLUMNNAME_AD_InfoRelated_ID) + " is not valid");
+							return false;
+						}
+						if (infoRel.getAD_InfoWindow_ID() != infoWindowId) {
+							log.saveError("Error", Msg.getElement(getCtx(), COLUMNNAME_AD_InfoRelated_ID)
+								+ " must belong to parent " + Msg.getElement(getCtx(), "AD_InfoWindow_ID"));
+							return false;
+						}
+						if (infoRel.getRelatedColumn_ID() <= 0) {
+							log.saveError("Error", Msg.getElement(getCtx(), COLUMNNAME_AD_InfoRelated_ID) + " related column is not configured");
+							return false;
+						}
+						if (getAD_PrintFormatChild_ID() > 0) {
+							int childInfoWindowId = DB.getSQLValueEx(get_TrxName(),
+								"SELECT COALESCE(AD_InfoWindow_ID,0) FROM AD_PrintFormat WHERE AD_PrintFormat_ID=?",
+								getAD_PrintFormatChild_ID());
+							if (childInfoWindowId != infoRel.getRelatedInfo_ID()) {
+								log.saveError("Error", Msg.getElement(getCtx(), COLUMNNAME_AD_PrintFormatChild_ID)
+									+ " must match " + Msg.getElement(getCtx(), COLUMNNAME_AD_InfoRelated_ID));
+								return false;
+							}
+						}
+						int parentColId = infoRel.getParentRelatedColumn_ID();
+						if (parentColId <= 0) {
+							parentColId = DB.getSQLValueEx(get_TrxName(),
+								"SELECT AD_InfoColumn_ID FROM AD_InfoColumn WHERE AD_InfoWindow_ID=? AND IsKey='Y' AND IsActive='Y' ORDER BY SeqNo",
+								infoWindowId);
+						}
+						if (parentColId > 0)
+							setAD_InfoColumn_ID(parentColId);
+						MInfoWindow parentIw = MPrintFormat.loadInfoWindow(getCtx(), infoWindowId, get_TrxName());
+						if (parentIw != null && DataEngine.containsGroupByClause(parentIw.getOtherClause())) {
+							MTable baseTable = MTable.get(getCtx(), parentIw.getAD_Table_ID());
+							String[] keyCols = baseTable != null ? baseTable.getKeyColumns() : null;
+							String parentKeyCol = (keyCols != null && keyCols.length == 1) ? keyCols[0] : null;
+							if (parentKeyCol != null) {
+								int keyItemCount = DB.getSQLValueEx(get_TrxName(),
+									"SELECT COUNT(*) FROM AD_PrintFormatItem pfi "
+									+ "INNER JOIN AD_InfoColumn ic ON (pfi.AD_InfoColumn_ID=ic.AD_InfoColumn_ID) "
+									+ "WHERE pfi.AD_PrintFormat_ID=? AND pfi.IsActive='Y' "
+									+ "AND (pfi.IsPrinted='Y' OR ic.IsKey='Y') "
+									+ "AND (ic.IsKey='Y' OR UPPER(ic.ColumnName)=UPPER(?))",
+									getAD_PrintFormat_ID(), parentKeyCol);
+								if (keyItemCount <= 0) {
+									log.saveError("Error", Msg.getMsg(getCtx(), "InfoWindowPFRelatedGroupByKey", new Object[] { parentKeyCol }));
+									return false;
+								}
+							}
+						}
+					}
+				} else {
+					setAD_InfoColumn_ID(0);
+					setAD_InfoRelated_ID(0);
+				}
+			}
 		}
 		
 		if(!isTypeScript() && !Util.isEmpty(getScript())) {
@@ -789,29 +1099,68 @@ public class MPrintFormatItem extends X_AD_PrintFormatItem implements ImmutableP
 	@Override
 	protected boolean afterSave (boolean newRecord, boolean success)
 	{
-		//	Set Translation from Element
+		//	Set Translation from Element or Info Column
 		if (newRecord 
 			&& getPrintName() != null && getPrintName().length() > 0)
 		{
-			String sql = "UPDATE AD_PrintFormatItem_Trl "
-				+ "SET PrintName = (SELECT e.PrintName "
-					+ "FROM AD_Element_Trl e, AD_Column c "
-					+ "WHERE e.AD_Language=AD_PrintFormatItem_Trl.AD_Language"
-					+ " AND e.AD_Element_ID=c.AD_Element_ID"
-					+ " AND c.AD_Column_ID=" + getAD_Column_ID() + ") "
-				+ "WHERE AD_PrintFormatItem_ID = " + get_ID()
-				+ " AND EXISTS (SELECT * "
-					+ "FROM AD_Element_Trl e, AD_Column c "
-					+ "WHERE e.AD_Language=AD_PrintFormatItem_Trl.AD_Language"
-					+ " AND e.AD_Element_ID=c.AD_Element_ID"
-					+ " AND c.AD_Column_ID=" + getAD_Column_ID()
-					+ " AND AD_PrintFormatItem_Trl.AD_PrintFormatItem_ID = " + get_ID() + ")"
-				+ " AND EXISTS (SELECT * FROM AD_Client "
-					+ "WHERE AD_Client_ID=AD_PrintFormatItem_Trl.AD_Client_ID AND IsMultiLingualDocument='Y')";
-			int no = DB.executeUpdateEx(sql, get_TrxName());
-			if (log.isLoggable(Level.FINE)) log.fine("translations updated #" + no);
+			if (getAD_InfoColumn_ID() > 0)
+			{
+				String sqlElem = "UPDATE AD_PrintFormatItem_Trl "
+					+ "SET PrintName = (SELECT e.PrintName "
+						+ "FROM AD_Element_Trl e, AD_InfoColumn ic "
+						+ "WHERE e.AD_Language=AD_PrintFormatItem_Trl.AD_Language"
+						+ " AND e.AD_Element_ID=ic.AD_Element_ID"
+						+ " AND ic.IsCentrallyMaintained='Y'"
+						+ " AND ic.AD_InfoColumn_ID=?) "
+					+ "WHERE AD_PrintFormatItem_ID = ?"
+					+ " AND EXISTS (SELECT 1 "
+						+ "FROM AD_Element_Trl e, AD_InfoColumn ic "
+						+ "WHERE e.AD_Language=AD_PrintFormatItem_Trl.AD_Language"
+						+ " AND e.AD_Element_ID=ic.AD_Element_ID"
+						+ " AND ic.IsCentrallyMaintained='Y'"
+						+ " AND ic.AD_InfoColumn_ID=?)"
+					+ " AND EXISTS (SELECT 1 FROM AD_Client "
+						+ "WHERE AD_Client_ID=AD_PrintFormatItem_Trl.AD_Client_ID AND IsMultiLingualDocument='Y')";
+				int no = DB.executeUpdateEx(sqlElem, new Object[] {getAD_InfoColumn_ID(), get_ID(), getAD_InfoColumn_ID()}, get_TrxName());
+				if (no == 0)
+				{
+					String sqlIc = "UPDATE AD_PrintFormatItem_Trl "
+						+ "SET PrintName = (SELECT t.Name "
+							+ "FROM AD_InfoColumn_Trl t "
+							+ "WHERE t.AD_Language=AD_PrintFormatItem_Trl.AD_Language"
+							+ " AND t.AD_InfoColumn_ID=?) "
+						+ "WHERE AD_PrintFormatItem_ID = ?"
+						+ " AND EXISTS (SELECT 1 "
+							+ "FROM AD_InfoColumn_Trl t "
+							+ "WHERE t.AD_Language=AD_PrintFormatItem_Trl.AD_Language"
+							+ " AND t.AD_InfoColumn_ID=?)"
+						+ " AND EXISTS (SELECT 1 FROM AD_Client "
+							+ "WHERE AD_Client_ID=AD_PrintFormatItem_Trl.AD_Client_ID AND IsMultiLingualDocument='Y')";
+					no = DB.executeUpdateEx(sqlIc, new Object[] {getAD_InfoColumn_ID(), get_ID(), getAD_InfoColumn_ID()}, get_TrxName());
+				}
+				if (log.isLoggable(Level.FINE)) log.fine("translations updated #" + no);
+			}
+			else
+			{
+				String sql = "UPDATE AD_PrintFormatItem_Trl "
+					+ "SET PrintName = (SELECT e.PrintName "
+						+ "FROM AD_Element_Trl e, AD_Column c "
+						+ "WHERE e.AD_Language=AD_PrintFormatItem_Trl.AD_Language"
+						+ " AND e.AD_Element_ID=c.AD_Element_ID"
+						+ " AND c.AD_Column_ID=" + getAD_Column_ID() + ") "
+					+ "WHERE AD_PrintFormatItem_ID = " + get_ID()
+					+ " AND EXISTS (SELECT * "
+						+ "FROM AD_Element_Trl e, AD_Column c "
+						+ "WHERE e.AD_Language=AD_PrintFormatItem_Trl.AD_Language"
+						+ " AND e.AD_Element_ID=c.AD_Element_ID"
+						+ " AND c.AD_Column_ID=" + getAD_Column_ID()
+						+ " AND AD_PrintFormatItem_Trl.AD_PrintFormatItem_ID = " + get_ID() + ")"
+					+ " AND EXISTS (SELECT * FROM AD_Client "
+						+ "WHERE AD_Client_ID=AD_PrintFormatItem_Trl.AD_Client_ID AND IsMultiLingualDocument='Y')";
+				int no = DB.executeUpdateEx(sql, get_TrxName());
+				if (log.isLoggable(Level.FINE)) log.fine("translations updated #" + no);
+			}
 		}
-		
 		// Update AD_PrintFormatItem_Trl.PrintName with m_newTranslationLabel
 		if (m_translationLabelChanged) {
 			String sql = "UPDATE AD_PrintFormatItem_Trl "

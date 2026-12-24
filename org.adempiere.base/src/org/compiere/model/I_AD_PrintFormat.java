@@ -22,7 +22,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Interface for AD_PrintFormat
  *  @author iDempiere (generated) 
- *  @version Release 13
+ *  @version Release 14
  */
 public interface I_AD_PrintFormat 
 {
@@ -48,6 +48,22 @@ public interface I_AD_PrintFormat
 	  * Tenant for this installation.
 	  */
 	public int getAD_Client_ID();
+
+    /** Column name AD_InfoWindow_ID */
+    public static final String COLUMNNAME_AD_InfoWindow_ID = "AD_InfoWindow_ID";
+
+	/** Set Info Window.
+	  * Info and search/select Window
+	  */
+	public void setAD_InfoWindow_ID (int AD_InfoWindow_ID);
+
+	/** Get Info Window.
+	  * Info and search/select Window
+	  */
+	public int getAD_InfoWindow_ID();
+
+	@Deprecated(since="13") // use better methods with cache
+	public org.compiere.model.I_AD_InfoWindow getAD_InfoWindow() throws RuntimeException;
 
     /** Column name AD_Org_ID */
     public static final String COLUMNNAME_AD_Org_ID = "AD_Org_ID";
@@ -358,6 +374,19 @@ public interface I_AD_PrintFormat
 	  * Table based List Reporting
 	  */
 	public boolean isTableBased();
+
+    /** Column name IsUseInfoWindow */
+    public static final String COLUMNNAME_IsUseInfoWindow = "IsUseInfoWindow";
+
+	/** Set Use Info Window.
+	  * Use Info Window as datasource for Print Format
+	  */
+	public void setIsUseInfoWindow (boolean IsUseInfoWindow);
+
+	/** Get Use Info Window.
+	  * Use Info Window as datasource for Print Format
+	  */
+	public boolean isUseInfoWindow();
 
     /** Column name JasperProcess_ID */
     public static final String COLUMNNAME_JasperProcess_ID = "JasperProcess_ID";

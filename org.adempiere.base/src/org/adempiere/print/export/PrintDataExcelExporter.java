@@ -40,6 +40,7 @@ import org.compiere.print.PrintData;
 import org.compiere.print.PrintDataElement;
 import org.compiere.print.layout.InstanceAttributeColumn;
 import org.compiere.print.layout.InstanceAttributeData;
+import org.compiere.print.layout.LayoutEngine;
 import org.compiere.print.layout.PrintDataEvaluatee;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Evaluator;
@@ -193,32 +194,39 @@ public class PrintDataExcelExporter extends AbstractExcelExporter
 		Object colObj = columns.get(col);
 		if (colObj instanceof MPrintFormatItem)
 			item = (MPrintFormatItem) colObj;
-		if(item != null && item.getAD_PrintFormatChild_ID()!=0)
+		if(item != null && item.getAD_PrintFormatChild_ID()!=0 && isVisible(row, col))
 		{
-			MPrintFormat mPrintFormat = null;
-		
-			if(childPrintFormatDetails!=null)
+			MPrintFormat childFormat = null;
+			PrintData childData = null;
+			if (item.getAD_InfoRelated_ID() > 0)
+			{
+				childFormat = new MPrintFormat(getCtx(), item.getAD_PrintFormatChild_ID(), null);
+				childData = LayoutEngine.loadChildPrintData(getCtx(), m_printFormat, item, m_printData, 0, null);
+			}
+			else if(childPrintFormatDetails!=null)
 			{
 				for (Iterator<Map.Entry<MPrintFormatItem,PrintData>> iter = childPrintFormatDetails.entrySet().iterator(); iter.hasNext();) 
 				{
-					try {
-						Map.Entry<MPrintFormatItem,PrintData> entry = (Map.Entry<MPrintFormatItem,PrintData>) iter.next();
-						MPrintFormatItem mPrintFormatItem = (MPrintFormatItem)entry.getKey();
-						if (mPrintFormatItem.equals(item)) 
-						{
-							mPrintFormat = new MPrintFormat(getCtx(), mPrintFormatItem.getAD_PrintFormatChild_ID(), null);
-							PrintData printData = (PrintData)entry.getValue();	
-							PrintDataExcelExporter exp =new PrintDataExcelExporter(printData, mPrintFormat);
-							exp.exportToWorkbook(m_workbook, m_lang);
-							m_previousFormRow = m_workbook.getSheetAt(m_workbook.getNumberOfSheets()-1).getLastRowNum();
-							break;
-						}
-					}
-					catch(Exception ex)
+					Map.Entry<MPrintFormatItem,PrintData> entry = (Map.Entry<MPrintFormatItem,PrintData>) iter.next();
+					MPrintFormatItem mPrintFormatItem = (MPrintFormatItem)entry.getKey();
+					if (mPrintFormatItem.equals(item)) 
 					{
-						log.log(Level.WARNING, ex.getMessage(), ex);
+						childFormat = new MPrintFormat(getCtx(), mPrintFormatItem.getAD_PrintFormatChild_ID(), null);
+						childData = (PrintData)entry.getValue();
 						break;
 					}
+				}
+			}
+			if (childFormat != null && childData != null)
+			{
+				try {
+					PrintDataExcelExporter exp = new PrintDataExcelExporter(childData, childFormat);
+					exp.exportToWorkbook(m_workbook, m_lang);
+					m_previousFormRow = m_workbook.getSheetAt(m_workbook.getNumberOfSheets()-1).getLastRowNum();
+				}
+				catch(Exception ex)
+				{
+					log.log(Level.WARNING, ex.getMessage(), ex);
 				}
 			}
 		}
@@ -231,6 +239,8 @@ public class PrintDataExcelExporter extends AbstractExcelExporter
 		Object colObj = columns.get(col);
 		if (colObj instanceof MPrintFormatItem) {
 			MPrintFormatItem item = (MPrintFormatItem) colObj;
+			if (item.isTypePrintFormat() && !item.isImageField())
+				return "";
 			return item.getPrintName(getLanguage());
 		} else if (colObj instanceof InstanceAttributeColumn) {
 			InstanceAttributeColumn ia = (InstanceAttributeColumn) colObj;
@@ -392,7 +402,7 @@ public class PrintDataExcelExporter extends AbstractExcelExporter
 	@Override
 	protected void createParameter(HSSFSheet sheet) {
 		if (!m_printFormat.isForm()) {
-			if (m_query != null && m_query.isActive()) {
+			if (m_query != null && (m_query.isActive() || (m_query.getReportProcessQuery() != null && m_query.getReportProcessQuery().isActive()))) {
 				int rows = m_query.getReportProcessQuery() != null ? m_query.getReportProcessQuery().getRestrictionCount() : m_query.getRestrictionCount();
 				if (rows > 0) {
 					setNoOfParameter(rows);
@@ -455,6 +465,9 @@ public class PrintDataExcelExporter extends AbstractExcelExporter
 				previousCol = 0;
 			}
 			if (item.isRelativePosition()) {
+				if (item.isNextLine()) {
+					previousCol = 0;
+				}
 				int offset = item.getXSpace() > 0 ? item.getXSpace() / COLUMN_WIDTH_DIVISOR : 0;
 				if (offset == 0 && item.getXSpace() > 0)
 					offset = 1;
@@ -469,7 +482,8 @@ public class PrintDataExcelExporter extends AbstractExcelExporter
 					cell = row.createCell(offset);
 			}
 			if (cell != null) {
-				m_previousFormCol = cell.getColumnIndex();
+				String label = getHeaderName(colnum);
+				m_previousFormCol = cell.getColumnIndex() + (!Util.isEmpty(label, true) ? 1 : 0);
 				m_previousAreaType  = item.getPrintAreaType();
 			}
 		}

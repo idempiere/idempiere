@@ -23,27 +23,38 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
+import java.sql.Savepoint;
 import java.sql.Timestamp;
 import java.text.DecimalFormat;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.Set;
 import java.util.logging.Level;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.adempiere.exceptions.AdempiereException;
+import org.compiere.model.AccessSqlParser.TableInfo;
+import org.compiere.model.InfoColumnVO;
 import org.compiere.model.MColumn;
+import org.compiere.model.MInfoWindow;
 import org.compiere.model.MLookupFactory;
 import org.compiere.model.MQuery;
 import org.compiere.model.MReportView;
 import org.compiere.model.MRole;
 import org.compiere.model.MSysConfig;
 import org.compiere.model.MTable;
+import org.compiere.model.MUserDefInfo;
+import org.compiere.model.PO;
 import org.compiere.model.SystemIDs;
 import org.compiere.util.CLogMgt;
 import org.compiere.util.CLogger;
@@ -54,6 +65,7 @@ import org.compiere.util.Ini;
 import org.compiere.util.KeyNamePair;
 import org.compiere.util.Language;
 import org.compiere.util.Msg;
+import org.compiere.util.Trx;
 import org.compiere.util.Util;
 import org.compiere.util.ValueNamePair;
 import org.idempiere.db.util.SQLFragment;
@@ -173,6 +185,21 @@ public class DataEngine
 	 */
 	public PrintData getPrintData (Properties ctx, MPrintFormat format, MQuery query, boolean summary)
 	{
+		return getPrintData(ctx, format, query, summary, null);
+	}
+
+	/**
+	 * 	Load Data with optional Info Window inner WHERE filter
+	 *
+	 * 	@param ctx context
+	 * 	@param format print format
+	 * 	@param query query
+	 * 	@param summary summary flag
+	 * 	@param infoWindowFilter optional inner WHERE filter (with bound parameters) for Info Window Print Formats
+	 * 	@return PrintData or null
+	 */
+	public PrintData getPrintData (Properties ctx, MPrintFormat format, MQuery query, boolean summary, SQLFragment infoWindowFilter)
+	{
 		MQuery queryCopy = query.deepCopy();
 
 		/** Report Summary FR [ 2011569 ]**/ 
@@ -183,6 +210,15 @@ public class DataEngine
 
 		 if (format.getJasperProcess_ID() > 0)
 			 return null;
+
+		if (format.getAD_InfoWindow_ID() > 0)
+		{
+			PrintData pd = getInfoWindowPrintDataInfo(ctx, format, queryCopy, format.getName(), infoWindowFilter);
+			if (pd == null)
+				return null;
+			loadPrintData(pd, format);
+			return pd;
+		}
 
 		String tableName = null;
 		String reportName = format.getName();
@@ -971,6 +1007,1440 @@ public class DataEngine
 		return pd;
 	}	//	getPrintDataInfo
 
+	/** Pattern for top-level trailing AS alias in SelectClause */
+	private static final Pattern TRAILING_AS_ALIAS_PATTERN = Pattern.compile("\\s+AS\\s+(\"[^\"]+\"|[A-Za-z_][A-Za-z0-9_]*)\\s*$", Pattern.CASE_INSENSITIVE);
+	/** Pattern for trailing ASC/DESC keyword in OrderByClause item */
+	private static final Pattern TRAILING_ORDER_DIR_PATTERN = Pattern.compile("\\s+(ASC|DESC)\\s*$", Pattern.CASE_INSENSITIVE);
+
+	/**
+	 * 	Construct Load Data SQL for an Info Window backed Print Format using a derived table (inline view)
+	 * 	compatible with both PostgreSQL and Oracle.
+	 * 	@param ctx context
+	 * 	@param format print format
+	 * 	@param query outer MQuery restrictions
+	 * 	@param reportName report name
+	 * 	@param infoWindowFilter optional inner WHERE filter (with bound parameters)
+	 * 	@return PrintData or null
+	 */
+	private PrintData getInfoWindowPrintDataInfo(Properties ctx, MPrintFormat format, MQuery query,
+		String reportName, SQLFragment infoWindowFilter)
+	{
+		m_startTime = System.currentTimeMillis();
+		int infoWindowId = format.getAD_InfoWindow_ID();
+		MRole role = MRole.getDefault(ctx, false);
+		Boolean infoAccess = role.getInfoAccess(infoWindowId);
+		if (infoAccess == null || !infoAccess.booleanValue())
+		{
+			log.log(Level.WARNING, "No access to InfoWindow AD_InfoWindow_ID=" + infoWindowId);
+			return null;
+		}
+
+		MInfoWindow iw = !Util.isEmpty(m_trxName, true)
+			? new MInfoWindow(ctx, infoWindowId, m_trxName)
+			: MInfoWindow.getInfoWindow(infoWindowId);
+		if (iw == null || iw.get_ID() != infoWindowId)
+		{
+			log.log(Level.SEVERE, "Not found AD_InfoWindow_ID=" + infoWindowId);
+			return null;
+		}
+
+		String tableName = MTable.getTableName(ctx, iw.getAD_Table_ID());
+		if (Util.isEmpty(tableName, true))
+		{
+			log.log(Level.SEVERE, "Table not found for InfoWindow AD_InfoWindow_ID=" + infoWindowId);
+			return null;
+		}
+
+		if (log.isLoggable(Level.INFO)) log.info(reportName + " (InfoWindow=" + iw.getName() + ") - " + m_language.getAD_Language());
+
+		MUserDefInfo userDef = MUserDefInfo.getBestMatch(ctx, infoWindowId);
+		String fromClause = (userDef != null && !Util.isEmpty(userDef.getFromClause(), true))
+			? userDef.getFromClause()
+			: iw.getFromClause();
+		TableInfo[] tableInfos = MPrintFormat.getInfoWindowTableInfos(ctx, iw);
+		InfoColumnVO[] allInfoCols = InfoColumnVO.create(ctx, iw.getInfoColumns(tableInfos));
+
+		// Count ColumnName occurrences to assign guaranteed-unique derived aliases
+		Map<String, Integer> colNameCounts = new HashMap<String, Integer>();
+		for (InfoColumnVO vo : allInfoCols)
+		{
+			if (!Util.isEmpty(vo.getColumnName(), true))
+			{
+				String upper = vo.getColumnName().toUpperCase();
+				colNameCounts.put(upper, colNameCounts.getOrDefault(upper, 0) + 1);
+			}
+		}
+
+		Map<Integer, InfoColumnVO> voById = new HashMap<Integer, InfoColumnVO>();
+		Map<Integer, String> aliasById = new HashMap<Integer, String>();
+		Map<String, InfoColumnVO> firstVoByColName = new HashMap<String, InfoColumnVO>();
+		for (InfoColumnVO vo : allInfoCols)
+		{
+			voById.put(vo.getAD_InfoColumn_ID(), vo);
+			String colName = vo.getColumnName();
+			String upper = colName != null ? colName.toUpperCase() : "";
+			String derivedAlias = (!Util.isEmpty(colName, true) && colNameCounts.getOrDefault(upper, 0) == 1)
+				? colName
+				: "ic_" + vo.getAD_InfoColumn_ID();
+			aliasById.put(vo.getAD_InfoColumn_ID(), derivedAlias);
+			if (!Util.isEmpty(upper, true) && !firstVoByColName.containsKey(upper))
+				firstVoByColName.put(upper, vo);
+		}
+
+		// Order items (identified by non-zero SortNo)
+		int[] orderPfiIds = format.getOrderAD_PrintFormatItem_IDs();
+		ArrayList<String> orderColumns = new ArrayList<String>(orderPfiIds.length);
+		for (int i = 0; i < orderPfiIds.length; i++)
+			orderColumns.add("");
+
+		// Query active print format items
+		ArrayList<PrintDataColumn> columns = new ArrayList<PrintDataColumn>();
+		m_group = new PrintDataGroup();
+		Map<Integer, InfoColumnVO> innerCols = new LinkedHashMap<Integer, InfoColumnVO>();
+		List<Object[]> pfiRows = new ArrayList<Object[]>();
+
+		String sql = "SELECT pfi.AD_InfoColumn_ID, pfi.IsGroupBy, pfi.IsSummarized, pfi.IsAveraged, pfi.IsCounted, "
+			+ "pfi.IsPrinted, pfi.SortNo, pfi.IsPageBreak, "
+			+ "pfi.IsMinCalc, pfi.IsMaxCalc, "
+			+ "pfi.IsRunningTotal, pfi.RunningTotalLines, "
+			+ "pfi.IsVarianceCalc, pfi.IsDeviationCalc, "
+			+ "pfi.FormatPattern, pfi.IsDesc, pfi.Script, pfi.Name, "
+			+ "pfi.AD_PrintFormatItem_ID, pfi.PrintFormatType, pfi.AD_InfoRelated_ID "
+			+ "FROM AD_PrintFormatItem pfi "
+			+ "LEFT JOIN AD_InfoColumn ic ON (pfi.AD_InfoColumn_ID=ic.AD_InfoColumn_ID) "
+			+ "WHERE pfi.AD_PrintFormat_ID=? "
+			+ "AND pfi.IsActive='Y' AND (pfi.IsPrinted='Y' OR ic.IsKey='Y' OR pfi.SortNo <> 0 "
+			+ "OR pfi.PrintFormatType='S' "
+			+ "OR EXISTS (SELECT 1 FROM AD_PrintFormatItem x "
+				+ "WHERE x.AD_PrintFormat_ID=pfi.AD_PrintFormat_ID "
+				+ "AND x.DisplayLogic IS NOT NULL "
+				+ "AND (x.DisplayLogic LIKE '%@'||ic.ColumnName||'@%' "
+					+ "OR x.DisplayLogic LIKE '%@'||ic.ColumnName||':%@%' "
+					+ "OR x.DisplayLogic LIKE '%@'||ic.ColumnName||'.%@%'))) "
+			+ "AND pfi.PrintFormatType IN ("
+				+ DB.TO_STRING(MPrintFormatItem.PRINTFORMATTYPE_Field) + ","
+				+ DB.TO_STRING(MPrintFormatItem.PRINTFORMATTYPE_Image) + ","
+				+ DB.TO_STRING(MPrintFormatItem.PRINTFORMATTYPE_PrintFormat) + ","
+				+ DB.TO_STRING(MPrintFormatItem.PRINTFORMATTYPE_Script) + ") "
+			+ "ORDER BY pfi.IsPrinted DESC, pfi.SeqNo";
+		boolean needParentTableKey = false;
+		PreparedStatement pstmt = null;
+		ResultSet rs = null;
+		try
+		{
+			pstmt = DB.prepareStatement(sql, m_trxName);
+			pstmt.setInt(1, format.get_ID());
+			rs = pstmt.executeQuery();
+			while (rs.next())
+			{
+				int infoColId = rs.getInt(1);
+				String printFormatType = rs.getString(20);
+				int infoRelatedId = rs.getInt(21);
+				if (infoColId > 0)
+				{
+					InfoColumnVO vo = voById.get(infoColId);
+					if (vo == null)
+						continue;	// role does not have column access or column inactive
+					innerCols.put(infoColId, vo);
+				}
+				else if (MPrintFormatItem.PRINTFORMATTYPE_PrintFormat.equals(printFormatType) && infoRelatedId > 0)
+				{
+					needParentTableKey = true;
+				}
+				else if (!MPrintFormatItem.PRINTFORMATTYPE_Script.equals(printFormatType))
+				{
+					continue;
+				}
+				pfiRows.add(new Object[] {
+					infoColId,						// 0
+					"Y".equals(rs.getString(2)),	// 1 IsGroupBy
+					"Y".equals(rs.getString(3)),	// 2 IsSummarized
+					"Y".equals(rs.getString(4)),	// 3 IsAveraged
+					"Y".equals(rs.getString(5)),	// 4 IsCounted
+					"Y".equals(rs.getString(6)),	// 5 IsPrinted
+					rs.getInt(7),					// 6 SortNo
+					"Y".equals(rs.getString(8)),	// 7 IsPageBreak
+					"Y".equals(rs.getString(9)),	// 8 IsMinCalc
+					"Y".equals(rs.getString(10)),	// 9 IsMaxCalc
+					"Y".equals(rs.getString(11)),	// 10 IsRunningTotal
+					rs.getInt(12),					// 11 RunningTotalLines
+					"Y".equals(rs.getString(13)),	// 12 IsVarianceCalc
+					"Y".equals(rs.getString(14)),	// 13 IsDeviationCalc
+					rs.getString(15),				// 14 FormatPattern
+					"Y".equals(rs.getString(16)),	// 15 IsDesc
+					rs.getString(17),				// 16 Script
+					rs.getString(18),				// 17 Name
+					rs.getInt(19),					// 18 AD_PrintFormatItem_ID
+					printFormatType,				// 19 PrintFormatType
+					infoRelatedId					// 20 AD_InfoRelated_ID
+				});
+			}
+		}
+		catch (SQLException e)
+		{
+			log.log(Level.SEVERE, "SQL=" + sql + " - ID=" + format.get_ID(), e);
+		}
+		finally
+		{
+			DB.close(rs, pstmt);
+		}
+
+		MTable baseTable = MTable.get(ctx, iw.getAD_Table_ID());
+		String[] baseKeyCols = baseTable != null ? baseTable.getKeyColumns() : null;
+		String parentKeyCol = (baseKeyCols != null && baseKeyCols.length == 1) ? baseKeyCols[0] : null;
+		String parentKeyAlias = null;
+		String keyTableAlias = (tableInfos.length > 0 && !Util.isEmpty(tableInfos[0].getSynonym(), true))
+			? tableInfos[0].getSynonym()
+			: tableName;
+		String pushDownAlias = (tableInfos.length > 0 && tableName.equalsIgnoreCase(tableInfos[0].getTableName()))
+			? keyTableAlias
+			: null;
+
+		// Ensure columns referenced by outer MQuery restrictions are projected from inner view;
+		// standalone top-level AND direct/EXISTS restrictions on base-table columns are pushed
+		// into the inner WHERE clause so DISTINCT/GROUP BY semantics and query plans stay intact.
+		Set<Integer> pushedDownIndices = new LinkedHashSet<>();
+		List<SQLFragment> pushedDownFilters = new ArrayList<>();
+		Set<String> extraBaseCols = new LinkedHashSet<>();
+		if (query != null && query.isActive())
+		{
+			for (int i = 0; i < query.getRestrictionCount(); i++)
+			{
+				String qCol = extractBaseColumnName(query.getColumnName(i));
+				if (!Util.isEmpty(qCol, true))
+				{
+					InfoColumnVO vo = firstVoByColName.get(qCol.toUpperCase());
+					if (vo != null)
+						innerCols.put(vo.getAD_InfoColumn_ID(), vo);
+					else if (parentKeyCol != null && parentKeyCol.equalsIgnoreCase(qCol))
+						needParentTableKey = true;
+				}
+				else
+				{
+					SQLFragment standalone = query.getStandaloneAndSQLFilter(i, true);
+					SQLFragment rf = standalone != null ? standalone : query.getSQLFilter(i, true);
+					if (rf == null || Util.isEmpty(rf.sqlClause(), true))
+						continue;
+					DirectRestrictionAnalysis analysis = analyzeDirectRestriction(
+						rf.sqlClause(), tableName, pushDownAlias, baseTable, firstVoByColName);
+					if (standalone != null && analysis.canPushDown())
+					{
+						pushedDownIndices.add(i);
+						pushedDownFilters.add(new SQLFragment(analysis.rewrittenSql(), rf.parameters()));
+					}
+					else
+					{
+						for (String colName : analysis.referencedColumns())
+						{
+							InfoColumnVO vo = firstVoByColName.get(colName.toUpperCase());
+							if (vo != null)
+								innerCols.put(vo.getAD_InfoColumn_ID(), vo);
+							else if (parentKeyCol != null && parentKeyCol.equalsIgnoreCase(colName))
+								needParentTableKey = true;
+							else if (pushDownAlias != null && baseTable != null)
+							{
+								MColumn baseCol = baseTable.getColumn(colName);
+								if (baseCol != null && !baseCol.isVirtualColumn())
+									extraBaseCols.add(baseCol.getColumnName());
+							}
+						}
+					}
+				}
+			}
+		}
+
+		// Resolve whether parent table key needs to be appended to inner SELECT
+		boolean appendParentKey = false;
+		if (needParentTableKey && parentKeyCol != null)
+		{
+			for (InfoColumnVO vo : innerCols.values())
+			{
+				String a = aliasById.get(vo.getAD_InfoColumn_ID());
+				if (parentKeyCol.equalsIgnoreCase(a))
+				{
+					parentKeyAlias = a;
+					break;
+				}
+			}
+			if (parentKeyAlias == null)
+			{
+				parentKeyAlias = parentKeyCol;
+				appendParentKey = true;
+			}
+		}
+
+		if (!extraBaseCols.isEmpty())
+		{
+			Set<String> projectedAliases = new HashSet<>();
+			for (InfoColumnVO vo : innerCols.values())
+			{
+				String a = aliasById.get(vo.getAD_InfoColumn_ID());
+				if (!Util.isEmpty(a, true))
+					projectedAliases.add(a.toUpperCase());
+			}
+			if (parentKeyAlias != null)
+				projectedAliases.add(parentKeyAlias.toUpperCase());
+			extraBaseCols.removeIf(col -> projectedAliases.contains(col.toUpperCase()));
+		}
+
+		// Resolve default Info Window OrderByClause before building inner SQL so accessible
+		// ordering columns are projected even when unprinted. Skip adding unprinted columns
+		// when OtherClause has GROUP BY (avoids ORA-00979 / PG GROUP BY errors) or when
+		// IsDistinct is set without a key column (avoids changing DISTINCT cardinality).
+		String defaultOrderBy = null;
+		if (orderColumns.isEmpty() && !Util.isEmpty(iw.getOrderByClause(), true))
+		{
+			List<InfoColumnVO> orderExtraCols = new ArrayList<>();
+			String mapped = mapInfoWindowOrderBy(iw.getOrderByClause(), tableName, innerCols, voById, aliasById, orderExtraCols);
+			if (!Util.isEmpty(mapped, true))
+			{
+				if (orderExtraCols.isEmpty())
+				{
+					defaultOrderBy = mapped;
+				}
+				else
+				{
+					boolean hasGroupBy = containsGroupByClause(iw.getOtherClause());
+					boolean hasInnerKey = parentKeyCol != null && innerCols.values().stream()
+						.anyMatch(vo -> vo.isKey() || parentKeyCol.equalsIgnoreCase(vo.getColumnName()));
+					if (!hasGroupBy && (!iw.isDistinct() || hasInnerKey))
+					{
+						for (InfoColumnVO extraVo : orderExtraCols)
+							innerCols.put(extraVo.getAD_InfoColumn_ID(), extraVo);
+						defaultOrderBy = mapped;
+					}
+					else if (log.isLoggable(Level.CONFIG))
+					{
+						log.config("Skipping unprinted InfoWindow OrderByClause columns for " + iw.getName()
+							+ " (hasGroupBy=" + hasGroupBy + ", isDistinct=" + iw.isDistinct() + ", hasKey=" + hasInnerKey + ")");
+					}
+				}
+			}
+		}
+
+		// Build inner inline view SELECT ... FROM ... WHERE ... [AccessSQL] [OtherClause]
+		List<Object> innerParams = new ArrayList<Object>();
+		StringBuilder innerSQL = new StringBuilder("SELECT ");
+		if (iw.isDistinct())
+			innerSQL.append("DISTINCT ");
+		boolean hasInnerCol = !innerCols.isEmpty();
+		if (innerCols.isEmpty() && !appendParentKey && extraBaseCols.isEmpty())
+		{
+			innerSQL.append("1 AS dummy_col");
+		}
+		else
+		{
+			boolean first = true;
+			for (InfoColumnVO vo : innerCols.values())
+			{
+				if (!first)
+					innerSQL.append(", ");
+				first = false;
+				String expr = stripTrailingAlias(vo.getSelectClause());
+				if ("0".equals(expr) && vo.isQueryCriteria() && !Util.isEmpty(vo.getColumnName(), true))
+				{
+					List<Object> colParams = new ArrayList<Object>();
+					String parsed = Env.parseContextForSql(ctx, m_windowNo, "@" + vo.getColumnName() + "@", false, false, colParams);
+					if (!Util.isEmpty(parsed))
+					{
+						expr = isNumericOrIdReference(vo) ? "CAST(" + parsed + " AS NUMERIC)" : parsed;
+						if (!colParams.isEmpty())
+							innerParams.addAll(colParams);
+					}
+				}
+				else if (expr != null && expr.indexOf('@') >= 0)
+				{
+					expr = stripTabInfoContextPrefix(expr);
+					List<Object> colParams = new ArrayList<Object>();
+					String parsed = Env.parseContextForSql(ctx, m_windowNo, expr, false, false, colParams);
+					if (Util.isEmpty(parsed))
+					{
+						if (log.isLoggable(Level.CONFIG))
+							log.config("Unresolved context variable in InfoColumn " + vo.getColumnName()
+								+ " SelectClause=" + expr + ", substituting NULL");
+						expr = typedNullExpression(vo);
+					}
+					else
+					{
+						expr = parsed;
+						if (!colParams.isEmpty())
+							innerParams.addAll(colParams);
+					}
+				}
+				innerSQL.append(expr).append(" AS ").append(aliasById.get(vo.getAD_InfoColumn_ID()));
+			}
+		}
+
+		if (appendParentKey)
+		{
+			if (hasInnerCol)
+				innerSQL.append(", ");
+			innerSQL.append(keyTableAlias).append(".").append(parentKeyCol).append(" AS ").append(parentKeyAlias);
+			hasInnerCol = true;
+		}
+		for (String extraCol : extraBaseCols)
+		{
+			if (hasInnerCol)
+				innerSQL.append(", ");
+			innerSQL.append(keyTableAlias).append(".").append(extraCol).append(" AS ").append(extraCol);
+			hasInnerCol = true;
+		}
+
+		String parsedFrom = fromClause;
+		if (parsedFrom != null && parsedFrom.indexOf('@') >= 0)
+			parsedFrom = Env.parseContextForSql(ctx, m_windowNo, stripTabInfoContextPrefix(parsedFrom), false, true, innerParams);
+		innerSQL.append(" FROM ").append(parsedFrom);
+
+		List<String> innerWhereParts = new ArrayList<String>();
+		if (!Util.isEmpty(iw.getWhereClause(), true))
+		{
+			String iwWhere = iw.getWhereClause().trim();
+			if (iwWhere.length() >= 6 && iwWhere.substring(0, 6).equalsIgnoreCase("WHERE "))
+				iwWhere = iwWhere.substring(6).trim();
+			if (iwWhere.indexOf('@') >= 0)
+				iwWhere = Env.parseContextForSql(ctx, m_windowNo, stripTabInfoContextPrefix(iwWhere), false, true, innerParams);
+			if (!Util.isEmpty(iwWhere, true))
+				innerWhereParts.add("(" + iwWhere + ")");
+		}
+		if (infoWindowFilter != null && !Util.isEmpty(infoWindowFilter.sqlClause(), true))
+		{
+			innerWhereParts.add("(" + infoWindowFilter.sqlClause() + ")");
+			if (infoWindowFilter.parameters() != null && !infoWindowFilter.parameters().isEmpty())
+				innerParams.addAll(infoWindowFilter.parameters());
+		}
+		for (SQLFragment pushed : pushedDownFilters)
+		{
+			innerWhereParts.add("(" + pushed.sqlClause() + ")");
+			if (pushed.parameters() != null && !pushed.parameters().isEmpty())
+				innerParams.addAll(pushed.parameters());
+		}
+		if (!innerWhereParts.isEmpty())
+		{
+			innerSQL.append(" WHERE ");
+			for (int i = 0; i < innerWhereParts.size(); i++)
+			{
+				if (i > 0)
+					innerSQL.append(" AND ");
+				innerSQL.append(innerWhereParts.get(i));
+			}
+		}
+
+		if (role.getAD_Role_ID() == SystemIDs.ROLE_SYSTEM && !Ini.isClient())
+			;	// System Access
+		else
+		{
+			String accessTableName = (tableInfos.length > 0 && !Util.isEmpty(tableInfos[0].getSynonym(), true))
+				? tableInfos[0].getSynonym()
+				: (tableInfos.length > 0 ? tableInfos[0].getTableName() : tableName);
+			innerSQL = new StringBuilder(role.addAccessSQL(innerSQL.toString(), accessTableName, MRole.SQL_FULLYQUALIFIED, MRole.SQL_RO));
+		}
+
+		if (!Util.isEmpty(iw.getOtherClause(), true))
+		{
+			String otherClause = iw.getOtherClause().trim();
+			if (otherClause.indexOf('@') >= 0)
+				otherClause = Env.parseContextForSql(ctx, m_windowNo, stripTabInfoContextPrefix(otherClause), false, true, innerParams);
+			if (!Util.isEmpty(otherClause, true))
+				innerSQL.append(" ").append(otherClause);
+		}
+
+		// Build outer query (no AS keyword before table alias for PostgreSQL & Oracle compatibility)
+		StringBuilder sqlSELECT = new StringBuilder("SELECT ");
+		StringBuilder sqlFROM = new StringBuilder(" FROM (").append(innerSQL).append(") ").append(tableName);
+		m_synonym = "A";
+
+		for (Object[] row : pfiRows)
+		{
+			int infoColId = (Integer) row[0];
+			InfoColumnVO vo = infoColId > 0 ? voById.get(infoColId) : null;
+			String ColumnName = vo != null ? vo.getColumnName() : null;
+			String derivedAlias = vo != null ? aliasById.get(infoColId) : null;
+			int AD_Reference_ID = vo != null ? vo.getAD_Reference_ID() : 0;
+			int AD_Reference_Value_ID = vo != null ? vo.getAD_Reference_Value_ID() : 0;
+			int FieldLength = 0;
+			boolean IsKey = vo != null && vo.isKey();
+			boolean isPageBreak = (Boolean) row[7];
+			String formatPattern = (String) row[14];
+			boolean isDesc = (Boolean) row[15];
+			String script = (String) row[16];
+			String pfiName = (String) row[17];
+			int AD_PrintFormatItem_ID = (Integer) row[18];
+			String printFormatType = (String) row[19];
+			int infoRelatedId = (Integer) row[20];
+
+			if ((Boolean) row[1])
+				m_group.addGroupColumn(AD_PrintFormatItem_ID);
+			if ((Boolean) row[2])
+				m_group.addFunction(AD_PrintFormatItem_ID, PrintDataFunction.F_SUM);
+			if ((Boolean) row[3])
+				m_group.addFunction(AD_PrintFormatItem_ID, PrintDataFunction.F_MEAN);
+			if ((Boolean) row[4])
+				m_group.addFunction(AD_PrintFormatItem_ID, PrintDataFunction.F_COUNT);
+			if ((Boolean) row[8])
+				m_group.addFunction(AD_PrintFormatItem_ID, PrintDataFunction.F_MIN);
+			if ((Boolean) row[9])
+				m_group.addFunction(AD_PrintFormatItem_ID, PrintDataFunction.F_MAX);
+			if ((Boolean) row[12])
+				m_group.addFunction(AD_PrintFormatItem_ID, PrintDataFunction.F_VARIANCE);
+			if ((Boolean) row[13])
+				m_group.addFunction(AD_PrintFormatItem_ID, PrintDataFunction.F_DEVIATION);
+			if ((Boolean) row[10])
+				m_runningTotalLines = Math.max(m_runningTotalLines, (Integer) row[11]);
+
+			String qualifiedCol = derivedAlias != null ? tableName + "." + derivedAlias : null;
+			String orderName = qualifiedCol;
+			PrintDataColumn pdc = null;
+
+			if (IsKey)
+			{
+				sqlSELECT.append(qualifiedCol).append(",");
+				pdc = new PrintDataColumn(AD_PrintFormatItem_ID, 0, ColumnName, AD_Reference_ID, FieldLength, KEY, isPageBreak);
+			}
+			else if (infoColId == 0 && infoRelatedId > 0
+				&& MPrintFormatItem.PRINTFORMATTYPE_PrintFormat.equals(printFormatType)
+				&& parentKeyAlias != null)
+			{
+				sqlSELECT.append(tableName).append(".").append(parentKeyAlias).append(",");
+				int keyRefId = parentKeyCol.endsWith("_UU") ? DisplayType.UUID : DisplayType.ID;
+				pdc = new PrintDataColumn(AD_PrintFormatItem_ID, 0, parentKeyCol, keyRefId, FieldLength, KEY, isPageBreak);
+			}
+			else if (ColumnName == null || (script != null && !script.isEmpty()))
+			{
+				if (script != null && !script.isEmpty())
+				{
+					if (script.startsWith(MColumn.VIRTUAL_UI_COLUMN_PREFIX))
+					{
+						script = "(" + script.replace(MColumn.VIRTUAL_UI_COLUMN_PREFIX, "").trim() + ")";
+						script = Env.parseContext(ctx, m_windowNo, script, false);
+					}
+					else
+						script = "'@SCRIPT" + script + "'";
+				}
+				else
+					script = "";
+				if (ColumnName == null && script.isEmpty())
+					continue;
+				sqlSELECT.append(script).append(" AS \"").append(m_synonym).append(pfiName).append("\",")
+					.append("' '").append(" AS \"").append(pfiName).append("\",");
+				int scriptDisplayType = getDisplayTypeFromPattern(formatPattern);
+				pdc = new PrintDataColumn(AD_PrintFormatItem_ID, -1, pfiName, scriptDisplayType, FieldLength, orderName, isPageBreak);
+				synonymNext();
+			}
+			else if (AD_Reference_ID == DisplayType.TableDir
+				|| (AD_Reference_ID == DisplayType.Search && AD_Reference_Value_ID == 0))
+			{
+				String eSql = derivedAlias.equals(ColumnName)
+					? MLookupFactory.getLookup_TableDirEmbed(m_language, ColumnName, tableName, true)
+					: MLookupFactory.getLookup_TableDirEmbed(m_language, ColumnName, tableName, "(" + qualifiedCol + ")", true);
+				if (Util.isEmpty(eSql))
+					eSql = qualifiedCol;
+				String display = derivedAlias;
+				sqlSELECT.append("(").append(eSql).append(") AS ").append(m_synonym).append(display).append(",")
+					.append(qualifiedCol).append(" AS ").append(derivedAlias).append(",");
+				orderName = m_synonym + display;
+				pdc = new PrintDataColumn(AD_PrintFormatItem_ID, 0, ColumnName, AD_Reference_ID, FieldLength, orderName, isPageBreak);
+				synonymNext();
+			}
+			else if (AD_Reference_ID == DisplayType.Table
+				|| (AD_Reference_ID == DisplayType.Search && AD_Reference_Value_ID != 0))
+			{
+				String eSql = MLookupFactory.getLookup_TableEmbed(m_language, derivedAlias, tableName, AD_Reference_Value_ID, true);
+				if (Util.isEmpty(eSql))
+					eSql = qualifiedCol;
+				String display = derivedAlias;
+				sqlSELECT.append("(").append(eSql).append(") AS ").append(m_synonym).append(display).append(",")
+					.append(qualifiedCol).append(" AS ").append(derivedAlias).append(",");
+				orderName = m_synonym + display;
+				TableReference tr = getTableReference(AD_Reference_Value_ID);
+				pdc = new PrintDataColumn(AD_PrintFormatItem_ID, 0, ColumnName, AD_Reference_ID, FieldLength, orderName, isPageBreak, tr.KeyColumn);
+				synonymNext();
+			}
+			else if (DisplayType.isChosenMultipleSelection(AD_Reference_ID))
+			{
+				boolean isOracle = DB.isOracle();
+				String lookupValue = isOracle ? "NVL(TO_CHAR(" + qualifiedCol + "), '')" : "NVL(" + qualifiedCol + "::text,'')";
+				String csvValuesSql = isOracle
+					? "(select trim(regexp_substr(replace(" + lookupValue + ", ' ', ''), '[^,]+', 1, level)) from dual connect by regexp_substr(replace(" + lookupValue + ", ' ', ''), '[^,]+', 1, level) is not null)"
+					: "string_to_array(replace(" + lookupValue + ", ' ', ''), ',')";
+				String eSql;
+				String foreignKeyColumn = null;
+				if (DisplayType.isList(AD_Reference_ID) || AD_Reference_Value_ID <= 0)
+				{
+					if (Env.isBaseLanguage(m_language, "AD_Ref_List"))
+					{
+						eSql = isOracle
+							? "(select LISTAGG(rl.Name, ', ') WITHIN GROUP (ORDER BY rl.Name) from AD_Ref_List rl where rl.AD_Reference_ID = " + AD_Reference_Value_ID + " and rl.Value in " + csvValuesSql + ")"
+							: "(select string_agg(rl.Name, ', ' order by rl.Name) from AD_Ref_List rl where rl.AD_Reference_ID = " + AD_Reference_Value_ID + " and rl.Value = any(" + csvValuesSql + "))";
+					}
+					else
+					{
+						String translatedName = "NVL(trl.Name, rl.Name)";
+						eSql = isOracle
+							? "(select LISTAGG(" + translatedName + ", ', ') WITHIN GROUP (ORDER BY " + translatedName + ") from AD_Ref_List rl left join AD_Ref_List_Trl trl on trl.AD_Ref_List_ID = rl.AD_Ref_List_ID and trl.AD_Language = " + DB.TO_STRING(m_language.getAD_Language()) + " where rl.AD_Reference_ID = " + AD_Reference_Value_ID + " and rl.Value in " + csvValuesSql + ")"
+							: "(select string_agg(" + translatedName + ", ', ' order by " + translatedName + ") from AD_Ref_List rl left join AD_Ref_List_Trl trl on trl.AD_Ref_List_ID = rl.AD_Ref_List_ID and trl.AD_Language = " + DB.TO_STRING(m_language.getAD_Language()) + " where rl.AD_Reference_ID = " + AD_Reference_Value_ID + " and rl.Value = any(" + csvValuesSql + "))";
+					}
+				}
+				else
+				{
+					TableReference tr = getTableReference(AD_Reference_Value_ID);
+					foreignKeyColumn = tr.KeyColumn;
+					StringBuilder trlJoin = new StringBuilder();
+					String translatedDisplay = buildChosenMultiSelectDisplaySQL(tr, "t", m_language, trlJoin);
+					eSql = isOracle
+						? "(select LISTAGG(TO_CHAR(" + translatedDisplay + "), ', ') WITHIN GROUP (ORDER BY TO_CHAR(" + translatedDisplay + ")) from " + tr.TableName + " t" + trlJoin + " where TO_CHAR(t." + tr.KeyColumn + ") in " + csvValuesSql + ")"
+						: "(select string_agg((" + translatedDisplay + ")::text, ', ' order by (" + translatedDisplay + ")::text) from " + tr.TableName + " t" + trlJoin + " where t." + tr.KeyColumn + "::text = any(" + csvValuesSql + "))";
+				}
+				sqlSELECT.append(eSql).append(" AS ").append(m_synonym).append(derivedAlias).append(",")
+					.append(qualifiedCol).append(" AS ").append(derivedAlias).append(",");
+				orderName = m_synonym + derivedAlias;
+				pdc = foreignKeyColumn != null
+					? new PrintDataColumn(AD_PrintFormatItem_ID, 0, ColumnName, DisplayType.Text, FieldLength, orderName, isPageBreak, foreignKeyColumn)
+					: new PrintDataColumn(AD_PrintFormatItem_ID, 0, ColumnName, DisplayType.Text, FieldLength, orderName, isPageBreak);
+				synonymNext();
+			}
+			else if (DisplayType.isList(AD_Reference_ID)
+				|| (AD_Reference_ID == DisplayType.Button && AD_Reference_Value_ID != 0))
+			{
+				if (Env.isBaseLanguage(m_language, "AD_Ref_List"))
+				{
+					sqlSELECT.append(m_synonym).append(".Name AS ").append(m_synonym).append("Name,");
+					orderName = m_synonym + "Name";
+					sqlFROM.append(" LEFT OUTER JOIN AD_Ref_List ").append(m_synonym)
+						.append(" ON (").append(qualifiedCol).append("=").append(m_synonym).append(".Value")
+						.append(" AND ").append(m_synonym).append(".AD_Reference_ID=").append(AD_Reference_Value_ID).append(")");
+				}
+				else
+				{
+					sqlSELECT.append(m_synonym).append(".Name AS ").append(m_synonym).append("Name,");
+					orderName = m_synonym + "Name";
+					sqlFROM.append(" LEFT OUTER JOIN AD_Ref_List X").append(m_synonym)
+						.append(" ON (").append(qualifiedCol).append("=X").append(m_synonym).append(".Value")
+						.append(" AND X").append(m_synonym).append(".AD_Reference_ID=").append(AD_Reference_Value_ID).append(")");
+					sqlFROM.append(" LEFT OUTER JOIN AD_Ref_List_Trl ").append(m_synonym)
+						.append(" ON (X").append(m_synonym).append(".AD_Ref_List_ID=").append(m_synonym).append(".AD_Ref_List_ID")
+						.append(" AND ").append(m_synonym).append(".AD_Language=").append(DB.TO_STRING(m_language.getAD_Language())).append(")");
+				}
+				sqlSELECT.append(qualifiedCol).append(" AS ").append(derivedAlias).append(",");
+				pdc = new PrintDataColumn(AD_PrintFormatItem_ID, 0, ColumnName, AD_Reference_ID, FieldLength, orderName, isPageBreak);
+				synonymNext();
+			}
+			else if (AD_Reference_ID == DisplayType.Location
+				|| AD_Reference_ID == DisplayType.Account
+				|| AD_Reference_ID == DisplayType.Locator
+				|| AD_Reference_ID == DisplayType.PAttribute)
+			{
+				String refTable = "";
+				String key = "";
+				String display = "";
+				String synonym = null;
+				if (AD_Reference_ID == DisplayType.Location)
+				{
+					refTable = "C_Location";
+					key = "C_Location_ID";
+					display = "City";
+					synonym = "Address";
+				}
+				else if (AD_Reference_ID == DisplayType.Account)
+				{
+					refTable = "C_ValidCombination";
+					key = "C_ValidCombination_ID";
+					display = "Combination";
+				}
+				else if (AD_Reference_ID == DisplayType.Locator)
+				{
+					refTable = "M_Locator";
+					key = "M_Locator_ID";
+					display = "Value";
+				}
+				else if (AD_Reference_ID == DisplayType.PAttribute)
+				{
+					refTable = "M_AttributeSetInstance";
+					key = "M_AttributeSetInstance_ID";
+					display = "Description";
+					if (CLogMgt.isLevelFine())
+						display += "||'{'||" + m_synonym + ".M_AttributeSetInstance_ID||'}'";
+					synonym = "Description";
+				}
+				if (synonym == null)
+					synonym = display;
+				if ("City".equals(display))
+					sqlSELECT.append("COALESCE(").append(m_synonym).append(".").append(display).append(", '.')");
+				else
+					sqlSELECT.append(m_synonym).append(".").append(display);
+				sqlSELECT.append(" AS ").append(m_synonym).append(synonym).append(",")
+					.append(qualifiedCol).append(" AS ").append(derivedAlias).append(",");
+				orderName = m_synonym + synonym;
+				// Always LEFT OUTER JOIN for Info Window columns so rows are never dropped
+				sqlFROM.append(" LEFT OUTER JOIN ").append(refTable).append(" ").append(m_synonym)
+					.append(" ON (").append(qualifiedCol).append("=").append(m_synonym).append(".").append(key).append(")");
+				pdc = new PrintDataColumn(AD_PrintFormatItem_ID, 0, ColumnName, AD_Reference_ID, FieldLength, orderName, isPageBreak);
+				synonymNext();
+			}
+			else
+			{
+				sqlSELECT.append(qualifiedCol).append(",");
+				pdc = new PrintDataColumn(AD_PrintFormatItem_ID, 0, ColumnName, AD_Reference_ID, FieldLength, ColumnName, isPageBreak);
+			}
+
+			for (int i = 0; i < orderPfiIds.length; i++)
+			{
+				if (AD_PrintFormatItem_ID == orderPfiIds[i] && orderName != null)
+				{
+					if (isDesc)
+						orderName += " DESC";
+					orderColumns.set(i, orderName);
+					break;
+				}
+			}
+
+			pdc.setFormatPattern(formatPattern);
+			pdc.setPrintFormatType(printFormatType);
+			columns.add(pdc);
+		}
+
+		if (columns.isEmpty())
+		{
+			log.log(Level.SEVERE, "No Columns - Delete Report Format " + reportName + " and start again");
+			return null;
+		}
+
+		StringBuilder finalSQL = new StringBuilder();
+		finalSQL.append(sqlSELECT.substring(0, sqlSELECT.length() - 1)).append(sqlFROM);
+
+		List<Object> combinedParams = new ArrayList<Object>(innerParams);
+		if (query != null && query.isActive())
+		{
+			if (!tableName.equals(query.getTableName()))
+				query.setTableName(tableName);
+			SQLFragment outerFilter = pushedDownIndices.isEmpty()
+				? query.getSQLFilter(true)
+				: query.getSQLFilter(true, pushedDownIndices);
+			if (outerFilter != null && !Util.isEmpty(outerFilter.sqlClause(), true))
+			{
+				finalSQL.append(" WHERE ").append(outerFilter.sqlClause());
+				if (outerFilter.parameters() != null && !outerFilter.parameters().isEmpty())
+					combinedParams.addAll(outerFilter.parameters());
+			}
+		}
+
+		if (!orderColumns.isEmpty())
+		{
+			for (int i = 0; i < orderColumns.size(); i++)
+			{
+				if (i == 0)
+					finalSQL.append(" ORDER BY ");
+				else
+					finalSQL.append(",");
+				String by = orderColumns.get(i);
+				if (Util.isEmpty(by))
+					by = String.valueOf(i + 1);
+				finalSQL.append(by);
+			}
+		}
+		else if (!Util.isEmpty(defaultOrderBy, true))
+		{
+			finalSQL.append(" ORDER BY ").append(defaultOrderBy);
+		}
+
+		PrintData pd = new PrintData(ctx, reportName);
+		PrintDataColumn[] info = columns.toArray(new PrintDataColumn[0]);
+		pd.setColumnInfo(info);
+		pd.setTableName(tableName);
+		pd.setSQLClause(new SQLFragment(finalSQL.toString(), combinedParams));
+		pd.setHasLevelNo(false);
+		pd.setSummary(m_summary);
+
+		if (log.isLoggable(Level.FINEST))
+		{
+			log.finest(finalSQL.toString());
+			log.finest("Group=" + m_group);
+		}
+		return pd;
+	}	//	getInfoWindowPrintDataInfo
+
+	/**
+	 * 	Rewrite Info Window tab-specific context tokens ({@code @1113|Var@}) to {@code @Var@}
+	 * 	so Print Formats resolve them from window/global/criteria context instead of {@link Env#TAB_INFO}.
+	 * 	Preserves escaped {@code @@} sequences.
+	 * 	@param sql SQL fragment
+	 * 	@return SQL fragment with {@code 1113|} prefix stripped from context variables
+	 */
+	private static String stripTabInfoContextPrefix(String sql)
+	{
+		if (sql == null || sql.indexOf('@') < 0)
+			return sql;
+		String tabInfoPrefix = Env.TAB_INFO + "|";
+		if (sql.indexOf("@" + tabInfoPrefix) < 0)
+			return sql;
+		StringBuilder sb = new StringBuilder(sql.length());
+		int i = 0;
+		while (i < sql.length())
+		{
+			int at = sql.indexOf('@', i);
+			if (at < 0)
+			{
+				sb.append(sql, i, sql.length());
+				break;
+			}
+			if (at + 1 < sql.length() && sql.charAt(at + 1) == '@')
+			{
+				sb.append(sql, i, at + 2);
+				i = at + 2;
+				continue;
+			}
+			int end = sql.indexOf('@', at + 1);
+			if (end < 0)
+			{
+				sb.append(sql, i, sql.length());
+				break;
+			}
+			sb.append(sql, i, at);
+			String token = sql.substring(at + 1, end);
+			if (token.startsWith(tabInfoPrefix) && token.length() > tabInfoPrefix.length())
+				token = token.substring(tabInfoPrefix.length());
+			sb.append('@').append(token).append('@');
+			i = end + 1;
+		}
+		return sb.toString();
+	}	//	stripTabInfoContextPrefix
+
+	/**
+	 * 	Check if an Info Column uses a numeric or integer ID reference type.
+	 * 	@param vo info column value object
+	 * 	@return true if numeric or integer ID reference
+	 */
+	private static boolean isNumericOrIdReference(InfoColumnVO vo)
+	{
+		int refId = vo.getAD_Reference_ID();
+		String colName = vo.getColumnName();
+		return DisplayType.isNumeric(refId)
+			|| refId == DisplayType.ID
+			|| refId == DisplayType.TableDir
+			|| refId == DisplayType.Location
+			|| refId == DisplayType.Account
+			|| refId == DisplayType.Locator
+			|| refId == DisplayType.PAttribute
+			|| ((refId == DisplayType.Table || refId == DisplayType.Search)
+				&& colName != null && colName.endsWith("_ID"));
+	}	//	isNumericOrIdReference
+
+	/**
+	 * 	Return a typed SQL NULL expression matching an Info Column's reference type
+	 * 	so PostgreSQL and Oracle accept the derived column in DISTINCT, joins, and aggregates.
+	 * 	@param vo info column value object
+	 * 	@return SQL NULL expression
+	 */
+	private static String typedNullExpression(InfoColumnVO vo)
+	{
+		if (isNumericOrIdReference(vo))
+			return "CAST(NULL AS NUMERIC)";
+		if (DisplayType.isDate(vo.getAD_Reference_ID()))
+			return "CAST(NULL AS TIMESTAMP)";
+		return "NULL";
+	}	//	typedNullExpression
+
+	/**
+	 * 	Strip a top-level (paren-depth 0, outside quotes) trailing {@code AS alias} from an Info Window SelectClause.
+	 * 	@param selectClause raw select clause
+	 * 	@return expression without trailing AS alias
+	 */
+	static String stripTrailingAlias(String selectClause)
+	{
+		if (selectClause == null)
+			return null;
+		String s = selectClause.trim();
+		int depth = 0;
+		boolean inQuote = false;
+		int lastTopLevelEnd = 0;
+		for (int i = 0; i < s.length(); i++)
+		{
+			char ch = s.charAt(i);
+			if (ch == '\'')
+			{
+				inQuote = !inQuote;
+			}
+			else if (!inQuote)
+			{
+				if (ch == '(')
+					depth++;
+				else if (ch == ')')
+				{
+					depth--;
+					if (depth == 0)
+						lastTopLevelEnd = i + 1;
+				}
+			}
+		}
+		String tail = s.substring(lastTopLevelEnd);
+		Matcher m = TRAILING_AS_ALIAS_PATTERN.matcher(tail);
+		if (m.find())
+			return (s.substring(0, lastTopLevelEnd) + tail.substring(0, m.start())).trim();
+		return s;
+	}	//	stripTrailingAlias
+
+	private static final Set<String> SQL_KEYWORDS = Set.of(
+		"AND", "OR", "NOT", "IS", "NULL", "IN", "LIKE", "ILIKE", "BETWEEN", "EXISTS",
+		"SELECT", "DISTINCT", "FROM", "WHERE", "JOIN", "INNER", "LEFT", "RIGHT", "OUTER", "ON",
+		"GROUP", "BY", "HAVING", "ORDER", "UNION", "ALL", "CASE", "WHEN", "THEN", "ELSE", "END",
+		"TRUE", "FALSE", "ASC", "DESC", "ESCAPE", "CAST", "AS", "FETCH", "FIRST", "ONLY", "ROW", "ROWS"
+	);
+
+	private record DirectRestrictionAnalysis(String rewrittenSql, boolean canPushDown, Set<String> referencedColumns) {}
+
+	private static boolean isSqlIdentStart(char ch)
+	{
+		return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_';
+	}
+
+	private static boolean isSqlIdentPart(char ch)
+	{
+		return isSqlIdentStart(ch) || (ch >= '0' && ch <= '9') || ch == '$';
+	}
+
+	private static boolean isPushableBaseColumn(String colName, String baseTableAlias,
+		MTable baseTable, Map<String, InfoColumnVO> firstVoByColName)
+	{
+		if (baseTable == null || Util.isEmpty(colName, true))
+			return false;
+		MColumn col = baseTable.getColumn(colName);
+		if (col == null || col.isVirtualColumn())
+			return false;
+		InfoColumnVO vo = firstVoByColName.get(colName.toUpperCase());
+		if (vo == null)
+			return true;
+		String expr = stripTrailingAlias(vo.getSelectClause());
+		if (Util.isEmpty(expr, true))
+			return false;
+		String trimmed = expr.trim();
+		return trimmed.equalsIgnoreCase(colName)
+			|| trimmed.equalsIgnoreCase(baseTableAlias + "." + colName);
+	}
+
+	/**
+	 * 	Scan a direct/EXISTS MQuery SQL restriction (skipping literals and comments) to collect
+	 * 	referenced base-table or Info Column identifiers and rewrite pushable references to
+	 * 	{@code baseTableAlias.colName} for inner WHERE push-down.
+	 */
+	private static DirectRestrictionAnalysis analyzeDirectRestriction(
+		String sql, String tableName, String baseTableAlias,
+		MTable baseTable, Map<String, InfoColumnVO> firstVoByColName)
+	{
+		if (Util.isEmpty(sql, true))
+			return new DirectRestrictionAnalysis(sql, false, Set.of());
+
+		StringBuilder rewritten = new StringBuilder(sql.length() + 16);
+		Set<String> refCols = new LinkedHashSet<>();
+		boolean canPushDown = baseTableAlias != null && baseTable != null;
+		int len = sql.length();
+		int i = 0;
+		int depth = 0;
+		int[] selectAtDepth = new int[32];
+		int selectDepth = 0;
+
+		while (i < len)
+		{
+			char ch = sql.charAt(i);
+			if (ch == '\'')
+			{
+				int start = i++;
+				while (i < len)
+				{
+					if (sql.charAt(i) == '\'')
+					{
+						if (i + 1 < len && sql.charAt(i + 1) == '\'')
+						{
+							i += 2;
+							continue;
+						}
+						i++;
+						break;
+					}
+					i++;
+				}
+				rewritten.append(sql, start, i);
+				continue;
+			}
+			if (ch == '"')
+			{
+				int start = i++;
+				while (i < len)
+				{
+					if (sql.charAt(i) == '"')
+					{
+						if (i + 1 < len && sql.charAt(i + 1) == '"')
+						{
+							i += 2;
+							continue;
+						}
+						i++;
+						break;
+					}
+					i++;
+				}
+				rewritten.append(sql, start, i);
+				continue;
+			}
+			if (ch == '-' && i + 1 < len && sql.charAt(i + 1) == '-')
+			{
+				int start = i;
+				i += 2;
+				while (i < len && sql.charAt(i) != '\n')
+					i++;
+				rewritten.append(sql, start, i);
+				continue;
+			}
+			if (ch == '/' && i + 1 < len && sql.charAt(i + 1) == '*')
+			{
+				int start = i;
+				i += 2;
+				while (i + 1 < len && !(sql.charAt(i) == '*' && sql.charAt(i + 1) == '/'))
+					i++;
+				i = (i + 1 < len) ? i + 2 : len;
+				rewritten.append(sql, start, i);
+				continue;
+			}
+			if (ch == '(')
+			{
+				depth++;
+				if (depth < selectAtDepth.length)
+					selectAtDepth[depth] = 0;
+				else
+					canPushDown = false;
+				rewritten.append(ch);
+				i++;
+				continue;
+			}
+			if (ch == ')')
+			{
+				if (depth > 0 && depth < selectAtDepth.length && selectAtDepth[depth] > 0)
+				{
+					selectDepth -= selectAtDepth[depth];
+					selectAtDepth[depth] = 0;
+				}
+				if (depth > 0)
+					depth--;
+				rewritten.append(ch);
+				i++;
+				continue;
+			}
+			if (isSqlIdentStart(ch))
+			{
+				int start = i++;
+				while (i < len && isSqlIdentPart(sql.charAt(i)))
+					i++;
+				String ident = sql.substring(start, i);
+				if (i < len && sql.charAt(i) == '.')
+				{
+					int dotIdx = i;
+					int j = i + 1;
+					if (j < len && isSqlIdentStart(sql.charAt(j)))
+					{
+						while (j < len && isSqlIdentPart(sql.charAt(j)))
+							j++;
+						String col = sql.substring(dotIdx + 1, j);
+						if (ident.equalsIgnoreCase(tableName))
+						{
+							refCols.add(col);
+							if (canPushDown && isPushableBaseColumn(col, baseTableAlias, baseTable, firstVoByColName))
+								rewritten.append(baseTableAlias).append('.').append(col);
+							else
+							{
+								canPushDown = false;
+								rewritten.append(ident).append('.').append(col);
+							}
+						}
+						else
+						{
+							rewritten.append(ident).append('.').append(col);
+						}
+						i = j;
+						continue;
+					}
+				}
+				String upper = ident.toUpperCase();
+				if ("SELECT".equals(upper))
+				{
+					if (depth < selectAtDepth.length)
+					{
+						selectAtDepth[depth]++;
+						selectDepth++;
+					}
+					else
+					{
+						canPushDown = false;
+					}
+					rewritten.append(ident);
+					continue;
+				}
+				int peek = i;
+				while (peek < len && Character.isWhitespace(sql.charAt(peek)))
+					peek++;
+				boolean isFuncCall = peek < len && sql.charAt(peek) == '(';
+				if (selectDepth == 0 && !isFuncCall && !SQL_KEYWORDS.contains(upper))
+				{
+					boolean inInfoCols = firstVoByColName.containsKey(upper);
+					boolean inBaseTable = baseTable != null && baseTable.getColumn(ident) != null;
+					if (inInfoCols || inBaseTable)
+					{
+						refCols.add(ident);
+						if (canPushDown && isPushableBaseColumn(ident, baseTableAlias, baseTable, firstVoByColName))
+							rewritten.append(baseTableAlias).append('.').append(ident);
+						else
+						{
+							canPushDown = false;
+							rewritten.append(ident);
+						}
+						continue;
+					}
+				}
+				rewritten.append(ident);
+				continue;
+			}
+			rewritten.append(ch);
+			i++;
+		}
+		return new DirectRestrictionAnalysis(rewritten.toString(), canPushDown, refCols);
+	}	//	analyzeDirectRestriction
+
+	/**
+	 * 	Extract base column name from a restriction column expression (strips TRUNC(...) and table prefix).
+	 * 	@param colExpr column expression
+	 * 	@return base column name or null
+	 */
+	private static String extractBaseColumnName(String colExpr)
+	{
+		if (Util.isEmpty(colExpr, true))
+			return null;
+		String s = colExpr.trim();
+		if (s.length() > 7 && s.substring(0, 6).equalsIgnoreCase("TRUNC(") && s.endsWith(")"))
+			s = s.substring(6, s.length() - 1).trim();
+		int dot = s.lastIndexOf('.');
+		if (dot >= 0 && dot < s.length() - 1)
+			s = s.substring(dot + 1).trim();
+		return s;
+	}	//	extractBaseColumnName
+
+	/**
+	 * 	Split a SQL expression list on top-level commas (outside parentheses and single-quoted literals).
+	 * 	@param sql SQL expression list
+	 * 	@return list of raw token substrings
+	 */
+	private static List<String> splitTopLevelCommas(String sql)
+	{
+		List<String> parts = new ArrayList<>();
+		int depth = 0;
+		boolean inQuote = false;
+		int start = 0;
+		for (int i = 0; i < sql.length(); i++)
+		{
+			char ch = sql.charAt(i);
+			if (ch == '\'')
+			{
+				if (inQuote && i + 1 < sql.length() && sql.charAt(i + 1) == '\'')
+					i++;
+				else
+					inQuote = !inQuote;
+			}
+			else if (!inQuote)
+			{
+				if (ch == '(')
+					depth++;
+				else if (ch == ')' && depth > 0)
+					depth--;
+				else if (ch == ',' && depth == 0)
+				{
+					parts.add(sql.substring(start, i));
+					start = i + 1;
+				}
+			}
+		}
+		parts.add(sql.substring(start));
+		return parts;
+	}	//	splitTopLevelCommas
+
+	private static final Pattern GROUP_BY_PATTERN = Pattern.compile("\\bGROUP\\s+BY\\b", Pattern.CASE_INSENSITIVE);
+
+	/**
+	 * 	Check whether a SQL OtherClause contains a GROUP BY keyword outside string literals and comments.
+	 * 	@param otherClause SQL OtherClause
+	 * 	@return true if a GROUP BY clause is present
+	 */
+	public static boolean containsGroupByClause(String otherClause)
+	{
+		if (Util.isEmpty(otherClause, true))
+			return false;
+		StringBuilder stripped = new StringBuilder(otherClause.length());
+		int len = otherClause.length();
+		int i = 0;
+		while (i < len)
+		{
+			char ch = otherClause.charAt(i);
+			if (ch == '\'')
+			{
+				i++;
+				while (i < len)
+				{
+					if (otherClause.charAt(i) == '\'')
+					{
+						if (i + 1 < len && otherClause.charAt(i + 1) == '\'')
+						{
+							i += 2;
+							continue;
+						}
+						i++;
+						break;
+					}
+					i++;
+				}
+				stripped.append(' ');
+			}
+			else if (ch == '-' && i + 1 < len && otherClause.charAt(i + 1) == '-')
+			{
+				i += 2;
+				while (i < len && otherClause.charAt(i) != '\n')
+					i++;
+				stripped.append(' ');
+			}
+			else if (ch == '/' && i + 1 < len && otherClause.charAt(i + 1) == '*')
+			{
+				i += 2;
+				while (i + 1 < len && !(otherClause.charAt(i) == '*' && otherClause.charAt(i + 1) == '/'))
+					i++;
+				i = (i + 1 < len) ? i + 2 : len;
+				stripped.append(' ');
+			}
+			else
+			{
+				stripped.append(ch);
+				i++;
+			}
+		}
+		return GROUP_BY_PATTERN.matcher(stripped).find();
+	}	//	containsGroupByClause
+
+	/**
+	 * 	Scan a SQL fragment (skipping single-quoted literals, comments, and escaped {@code @@})
+	 * 	for context variables that cannot be resolved from {@code ctx} / {@code windowNo}.
+	 * 	@param ctx context
+	 * 	@param windowNo window number
+	 * 	@param sql SQL fragment (e.g. FromClause, WhereClause, OtherClause)
+	 * 	@return comma-separated unresolved {@code @Var@} tokens, or {@code null} if all resolve
+	 */
+	public static String findUnresolvedContextVariables(Properties ctx, int windowNo, String sql)
+	{
+		if (Util.isEmpty(sql, true) || sql.indexOf('@') < 0)
+			return null;
+		String normalized = stripTabInfoContextPrefix(sql);
+		Set<String> unresolved = new LinkedHashSet<>();
+		int len = normalized.length();
+		int i = 0;
+		while (i < len)
+		{
+			char ch = normalized.charAt(i);
+			if (ch == '\'')
+			{
+				i++;
+				while (i < len)
+				{
+					if (normalized.charAt(i) == '\'')
+					{
+						if (i + 1 < len && normalized.charAt(i + 1) == '\'')
+						{
+							i += 2;
+							continue;
+						}
+						i++;
+						break;
+					}
+					i++;
+				}
+			}
+			else if (ch == '-' && i + 1 < len && normalized.charAt(i + 1) == '-')
+			{
+				i += 2;
+				while (i < len && normalized.charAt(i) != '\n')
+					i++;
+			}
+			else if (ch == '/' && i + 1 < len && normalized.charAt(i + 1) == '*')
+			{
+				i += 2;
+				while (i + 1 < len && !(normalized.charAt(i) == '*' && normalized.charAt(i + 1) == '/'))
+					i++;
+				i = (i + 1 < len) ? i + 2 : len;
+			}
+			else if (ch == '@')
+			{
+				if (i + 1 < len && normalized.charAt(i + 1) == '@')
+				{
+					i += 2;
+					continue;
+				}
+				int end = normalized.indexOf('@', i + 1);
+				if (end < 0)
+					break;
+				String token = normalized.substring(i, end + 1);
+				String parsed = Env.parseContextForSql(ctx, windowNo, token, false, false, new ArrayList<>());
+				if (Util.isEmpty(parsed))
+					unresolved.add(token);
+				i = end + 1;
+			}
+			else
+			{
+				i++;
+			}
+		}
+		return unresolved.isEmpty() ? null : String.join(", ", unresolved);
+	}	//	findUnresolvedContextVariables
+
+	/**
+	 * 	Perform static checks on an Info Window's SQL configuration before creating a Print Format.
+	 * 	@param ctx context
+	 * 	@param iw info window
+	 * 	@param windowNo window number
+	 * 	@return localized error message with reason and hint, or {@code null} if valid
+	 */
+	public static String validateInfoWindowConfiguration(Properties ctx, MInfoWindow iw, int windowNo)
+	{
+		if (iw == null || !iw.isValid())
+			return Msg.getElement(ctx, "AD_InfoWindow_ID") + " is not valid";
+		MUserDefInfo userDef = MUserDefInfo.getBestMatch(ctx, iw.getAD_InfoWindow_ID());
+		String fromClause = (userDef != null && !Util.isEmpty(userDef.getFromClause(), true))
+			? userDef.getFromClause()
+			: iw.getFromClause();
+		if (Util.isEmpty(fromClause, true))
+			return Msg.getElement(ctx, "AD_InfoWindow_ID") + " FromClause is empty";
+
+		String unresolvedFrom = findUnresolvedContextVariables(ctx, windowNo, fromClause);
+		if (unresolvedFrom != null)
+			return Msg.getMsg(ctx, "InfoWindowPFUnresolvedContext", new Object[] { unresolvedFrom, "FromClause" });
+		String unresolvedWhere = findUnresolvedContextVariables(ctx, windowNo, iw.getWhereClause());
+		if (unresolvedWhere != null)
+			return Msg.getMsg(ctx, "InfoWindowPFUnresolvedContext", new Object[] { unresolvedWhere, "WhereClause" });
+		String unresolvedOther = findUnresolvedContextVariables(ctx, windowNo, iw.getOtherClause());
+		if (unresolvedOther != null)
+			return Msg.getMsg(ctx, "InfoWindowPFUnresolvedContext", new Object[] { unresolvedOther, "OtherClause" });
+		return null;
+	}	//	validateInfoWindowConfiguration
+
+	/**
+	 * 	Validate an Info Window backed Print Format by running static checks and a zero-row SQL dry run
+	 * 	({@code SELECT * FROM (<generatedSQL>) pf_chk WHERE 1=0}) so database-specific SQL errors
+	 * 	(e.g. GROUP BY, DISTINCT/ORDER BY, invalid expressions) are caught before saving.
+	 * 	@param ctx context
+	 * 	@param format print format (already saved with its items in {@code trxName})
+	 * 	@param iw info window
+	 * 	@param windowNo window number
+	 * 	@param trxName transaction name
+	 * 	@return localized error message, or {@code null} if valid
+	 */
+	public static String validateInfoWindowPrintFormat(Properties ctx, MPrintFormat format,
+		MInfoWindow iw, int windowNo, String trxName)
+	{
+		String configErr = validateInfoWindowConfiguration(ctx, iw, windowNo);
+		if (configErr != null)
+			return configErr;
+		String tableName = MTable.getTableName(ctx, iw.getAD_Table_ID());
+		if (Util.isEmpty(tableName, true))
+			return Msg.getElement(ctx, "AD_InfoWindow_ID") + " table not found";
+
+		DataEngine de = new DataEngine(format.getLanguage(), trxName, windowNo);
+		PrintData pd = de.getInfoWindowPrintDataInfo(ctx, format, new MQuery(tableName), format.getName(), null);
+		if (pd == null || pd.getSQLClause() == null || Util.isEmpty(pd.getSQLClause().sqlClause(), true))
+			return Msg.getMsg(ctx, "InfoWindowPFNoColumns");
+
+		String dryRunSql = "SELECT * FROM (" + pd.getSQLClause().sqlClause() + ") pf_chk WHERE 1=0";
+		Trx trx = !Util.isEmpty(trxName, true) ? Trx.get(trxName, false) : null;
+		Savepoint savepoint = null;
+		PreparedStatement pstmt = null;
+		ResultSet rs = null;
+		try
+		{
+			if (trx != null)
+				savepoint = trx.setSavepoint(null);
+			pstmt = DB.prepareStatement(dryRunSql, trxName);
+			List<Object> params = pd.getSQLClause().parameters();
+			if (params != null && !params.isEmpty())
+				DB.setParameters(pstmt, params);
+			rs = pstmt.executeQuery();
+			if (trx != null && savepoint != null)
+				trx.releaseSavepoint(savepoint);
+			return null;
+		}
+		catch (SQLException e)
+		{
+			if (trx != null && savepoint != null)
+			{
+				try
+				{
+					trx.rollback(savepoint);
+				}
+				catch (SQLException rollbackEx)
+				{
+					log.log(Level.WARNING, "Failed to rollback savepoint after dry-run error", rollbackEx);
+				}
+			}
+			if (log.isLoggable(Level.WARNING))
+				log.log(Level.WARNING, "InfoWindow PrintFormat dry-run failed: " + dryRunSql, e);
+			return Msg.getMsg(ctx, "InfoWindowPFSQLValidationError", new Object[] { iw.getName(), e.getMessage() });
+		}
+		finally
+		{
+			DB.close(rs, pstmt);
+		}
+	}	//	validateInfoWindowPrintFormat
+
+	/**
+	 * 	Map Info Window OrderByClause tokens to outer derived-table aliases.
+	 * 	Prefers already-projected columns in {@code innerCols}, falling back to accessible columns in
+	 * 	{@code allAccessibleCols} (collected into {@code extraColsOut} for the caller to project).
+	 * 	Returns null if any token cannot be mapped cleanly to an accessible Info Column.
+	 */
+	private static String mapInfoWindowOrderBy(String orderByClause, String tableName,
+		Map<Integer, InfoColumnVO> innerCols, Map<Integer, InfoColumnVO> allAccessibleCols,
+		Map<Integer, String> aliasById, List<InfoColumnVO> extraColsOut)
+	{
+		List<String> parts = splitTopLevelCommas(orderByClause);
+		StringBuilder sb = new StringBuilder();
+		for (String rawPart : parts)
+		{
+			String part = rawPart.trim();
+			if (part.isEmpty())
+				continue;
+			String dir = "";
+			Matcher m = TRAILING_ORDER_DIR_PATTERN.matcher(part);
+			if (m.find())
+			{
+				dir = " " + m.group(1).toUpperCase();
+				part = part.substring(0, m.start()).trim();
+			}
+			InfoColumnVO matchedVo = findMatchingInfoColumn(part, innerCols.values());
+			if (matchedVo == null && allAccessibleCols != null)
+			{
+				matchedVo = findMatchingInfoColumn(part, allAccessibleCols.values());
+				if (matchedVo != null && extraColsOut != null && !innerCols.containsKey(matchedVo.getAD_InfoColumn_ID()))
+					extraColsOut.add(matchedVo);
+			}
+			String matchedAlias = matchedVo != null ? aliasById.get(matchedVo.getAD_InfoColumn_ID()) : null;
+			if (matchedAlias == null)
+				return null;
+			if (sb.length() > 0)
+				sb.append(", ");
+			sb.append(tableName).append(".").append(matchedAlias).append(dir);
+		}
+		return sb.length() > 0 ? sb.toString() : null;
+	}	//	mapInfoWindowOrderBy
+
+	private static InfoColumnVO findMatchingInfoColumn(String token, Iterable<InfoColumnVO> cols)
+	{
+		for (InfoColumnVO vo : cols)
+		{
+			String expr = stripTrailingAlias(vo.getSelectClause());
+			if (token.equalsIgnoreCase(expr) || token.equalsIgnoreCase(vo.getColumnName()))
+				return vo;
+		}
+		return null;
+	}	//	findMatchingInfoColumn
+
 	/**
 	 * Try to determine the display type from a pattern
 	 * - try a DecimalFormat if the pattern contains any of the characters # 0
@@ -1023,6 +2493,123 @@ public class DataEngine
 			m_synonym += String.valueOf(cc);
 		}
 	}	//	synonymNext
+
+	/**
+	 * 	Build a PostgreSQL/Oracle compatible SQL display expression for a {@link TableReference}
+	 * 	used inside a Chosen Multiple Selection subquery. When {@code AD_Display} points to the
+	 * 	table's key or UUID column (e.g. {@code C_BPartner (Trx)}), resolves the table's identifier
+	 * 	columns just like {@link MLookupFactory}.
+	 * 	@param tr table reference metadata
+	 * 	@param tableAlias alias of the referenced table in the subquery
+	 * 	@param language target display language
+	 * 	@param trlJoin out-parameter populated with a {@code _Trl} INNER JOIN when needed
+	 * 	@return SQL display expression
+	 */
+	private static String buildChosenMultiSelectDisplaySQL(TableReference tr, String tableAlias, Language language, StringBuilder trlJoin)
+	{
+		if (tr == null || Util.isEmpty(tr.TableName, true) || Util.isEmpty(tr.DisplayColumn, true))
+			return tableAlias + "." + (tr != null ? tr.KeyColumn : "");
+
+		boolean showID = tr.DisplayColumn.equalsIgnoreCase(tr.TableName + "_ID")
+			|| tr.DisplayColumn.equalsIgnoreCase(PO.getUUIDColumnName(tr.TableName));
+
+		String displayExpr = null;
+		boolean isTranslated = false;
+		if (showID)
+		{
+			MTable table = MTable.get(Env.getCtx(), tr.TableName);
+			if (table != null)
+			{
+				String[] idColumns = table.getIdentifierColumns();
+				if (idColumns != null && idColumns.length > 0)
+				{
+					String separator = MSysConfig.getValue(MSysConfig.IDENTIFIER_SEPARATOR, "_", Env.getAD_Client_ID(Env.getCtx()));
+					boolean useTrl = !Env.isBaseLanguage(language, tr.TableName);
+					StringBuilder sb = new StringBuilder();
+					for (String idColName : idColumns)
+					{
+						MColumn col = table.getColumn(idColName);
+						if (col == null)
+							continue;
+						if (sb.length() > 0)
+							sb.append(" || '").append(separator).append("' || ");
+						String colExpr = col.isVirtualColumn() ? col.getColumnSQL(true) : tableAlias + "." + col.getColumnName();
+						String partExpr;
+						if (col.isTranslated() && useTrl && !col.isVirtualColumn())
+						{
+							partExpr = "trl." + col.getColumnName();
+							isTranslated = true;
+						}
+						else if (!col.isVirtualColumn()
+							&& (col.getAD_Reference_ID() == DisplayType.TableDir
+								|| (col.getAD_Reference_ID() == DisplayType.Search && col.getAD_Reference_Value_ID() == 0))
+							&& col.getColumnName().endsWith("_ID"))
+						{
+							String embed = MLookupFactory.getLookup_TableDirEmbed(language, col.getColumnName(), tableAlias, col.getColumnName(), true);
+							partExpr = !Util.isEmpty(embed, true)
+								? "(" + embed + ")"
+								: DB.TO_CHAR(colExpr, col.getAD_Reference_ID(), language.getAD_Language());
+						}
+						else if (DisplayType.isDate(col.getAD_Reference_ID())
+							|| DisplayType.isNumeric(col.getAD_Reference_ID())
+							|| DisplayType.isID(col.getAD_Reference_ID()))
+						{
+							partExpr = DB.TO_CHAR(colExpr, col.getAD_Reference_ID(), language.getAD_Language());
+						}
+						else if (DisplayType.isList(col.getAD_Reference_ID()) && col.getAD_Reference_Value_ID() > 0)
+						{
+							String embed = MLookupFactory.getLookup_ListEmbed(language, col.getAD_Reference_Value_ID(), colExpr);
+							partExpr = !Util.isEmpty(embed, true) ? "(" + embed + ")" : colExpr;
+						}
+						else
+						{
+							partExpr = colExpr;
+						}
+						if (idColumns.length > 1)
+							sb.append("NVL(").append(partExpr).append(", '')");
+						else
+							sb.append(partExpr);
+					}
+					if (sb.length() > 0)
+					{
+						displayExpr = sb.toString();
+						if (isTranslated)
+						{
+							String realKeyCol = (tr.KeyColumn.endsWith("_ID") || tr.KeyColumn.endsWith("_UU"))
+								? tr.KeyColumn
+								: (table.isUUIDKeyTable() ? PO.getUUIDColumnName(tr.TableName) : tr.TableName + "_ID");
+							trlJoin.append(" INNER JOIN ").append(tr.TableName).append("_Trl trl ON (")
+								.append(tableAlias).append(".").append(realKeyCol).append("=trl.").append(realKeyCol)
+								.append(" AND trl.AD_Language=").append(DB.TO_STRING(language.getAD_Language())).append(")");
+						}
+					}
+				}
+			}
+		}
+
+		if (displayExpr == null)
+		{
+			if (tr.IsTranslated && !Env.isBaseLanguage(language, tr.TableName))
+			{
+				MTable table = MTable.get(Env.getCtx(), tr.TableName);
+				String realKeyCol = (tr.KeyColumn.endsWith("_ID") || tr.KeyColumn.endsWith("_UU"))
+					? tr.KeyColumn
+					: (table != null && table.isUUIDKeyTable() ? PO.getUUIDColumnName(tr.TableName) : tr.TableName + "_ID");
+				trlJoin.append(" INNER JOIN ").append(tr.TableName).append("_Trl trl ON (")
+					.append(tableAlias).append(".").append(realKeyCol).append("=trl.").append(realKeyCol)
+					.append(" AND trl.AD_Language=").append(DB.TO_STRING(language.getAD_Language())).append(")");
+				displayExpr = "trl." + tr.DisplayColumn;
+			}
+			else
+			{
+				displayExpr = tableAlias + "." + tr.DisplayColumn;
+			}
+		}
+
+		return tr.IsValueDisplayed
+			? "NVL(" + tableAlias + ".Value,'') || CASE WHEN NVL(" + tableAlias + ".Value,'') <> '' THEN ' - ' ELSE '' END || NVL(" + displayExpr + ", '')"
+			: displayExpr;
+	}	//	buildChosenMultiSelectDisplaySQL
 
 	/**
 	 *	Get TableName and ColumnName for Reference Tables.

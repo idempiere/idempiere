@@ -205,6 +205,22 @@ public class ReportEngine implements PrintServiceAttributeListener
 	 */
 	public ReportEngine (Properties ctx, MPrintFormat pf, MQuery query, PrintInfo info, boolean isSummary, String trxName, int windowNo)
 	{
+		this(ctx, pf, query, info, isSummary, trxName, windowNo, null);
+	}
+
+	/**
+	 *	Constructor with optional Info Window inner WHERE filter
+	 * 	@param ctx context
+	 *  @param pf Print Format
+	 *  @param query Optional Query
+	 *  @param info print info
+	 *  @param isSummary summary flag
+	 *  @param trxName transaction name
+	 *  @param windowNo window no
+	 *  @param infoWindowFilter optional inner WHERE filter for Info Window Print Formats
+	 */
+	public ReportEngine (Properties ctx, MPrintFormat pf, MQuery query, PrintInfo info, boolean isSummary, String trxName, int windowNo, SQLFragment infoWindowFilter)
+	{
 		m_summary = isSummary;
 		if (pf == null)
 			throw new IllegalArgumentException("ReportEngine - no PrintFormat");
@@ -215,6 +231,7 @@ public class ReportEngine implements PrintServiceAttributeListener
 		m_info = info;
 		m_trxName = trxName;
 		m_windowNo = windowNo;
+		m_infoWindowFilter = infoWindowFilter;
 		initName();
 		setQuery(query);		//	loads Data
 		
@@ -242,6 +259,8 @@ public class ReportEngine implements PrintServiceAttributeListener
 	private String 			m_trxName = null;
 	/** Where filter */
 	private SQLFragment 	m_extendedFilter = null;
+	/** Optional inner WHERE filter for Info Window Print Formats */
+	private SQLFragment		m_infoWindowFilter = null;
 	/** Window */
 	private int m_windowNo = 0;
 	
@@ -340,8 +359,26 @@ public class ReportEngine implements PrintServiceAttributeListener
 			return;
 		
 		DataEngine de = new DataEngine(m_printFormat.getLanguage(),m_trxName, m_windowNo);
-		setPrintData(de.getPrintData (m_ctx, m_printFormat, m_query, m_summary));
+		setPrintData(de.getPrintData (m_ctx, m_printFormat, m_query, m_summary, m_infoWindowFilter));
 	}	//	setPrintData
+
+	/**
+	 * 	Get optional inner WHERE filter for Info Window Print Formats
+	 * 	@return info window filter or null
+	 */
+	public SQLFragment getInfoWindowFilter()
+	{
+		return m_infoWindowFilter;
+	}
+
+	/**
+	 * 	Set optional inner WHERE filter for Info Window Print Formats
+	 * 	@param infoWindowFilter SQL fragment with bound parameters
+	 */
+	public void setInfoWindowFilter(SQLFragment infoWindowFilter)
+	{
+		m_infoWindowFilter = infoWindowFilter;
+	}
 
 	/**
 	 * 	Get PrintData
@@ -1164,6 +1201,7 @@ queued-job-count = 0  (class javax.print.attribute.standard.QueuedJobCount)
 		//
 		int AD_Table_ID = 0;
 		int AD_ReportView_ID = 0;
+		int AD_InfoWindow_ID = 0;
 		String TableName = null;
 		int AD_PrintFormat_ID = 0;
 		boolean IsForm = false;
@@ -1220,7 +1258,7 @@ queued-job-count = 0  (class javax.print.attribute.standard.QueuedJobCount)
 		if (AD_ReportView_ID == 0)
 		{
 			//	Check Print format in Report Directly
-			sql = new StringBuilder("SELECT t.AD_Table_ID,t.TableName, pf.AD_PrintFormat_ID, pf.IsForm ")
+			sql = new StringBuilder("SELECT t.AD_Table_ID,t.TableName, pf.AD_PrintFormat_ID, pf.IsForm, COALESCE(pf.AD_InfoWindow_ID,0) ")
 				.append("FROM AD_PInstance pi")
 				.append(" INNER JOIN AD_Process p ON (pi.AD_Process_ID=p.AD_Process_ID)")
 				.append(" INNER JOIN AD_PrintFormat pf ON (p.AD_PrintFormat_ID=pf.AD_PrintFormat_ID)")
@@ -1237,6 +1275,7 @@ queued-job-count = 0  (class javax.print.attribute.standard.QueuedJobCount)
 					TableName = rs.getString(2);			//	required for query
 					AD_PrintFormat_ID = rs.getInt(3);		//	required
 					IsForm = "Y".equals(rs.getString(4));	//	required
+					AD_InfoWindow_ID = rs.getInt(5);
 					Client_ID = AD_Client_ID;
 					instance = new MPInstance(ctx, pi.getAD_PInstance_ID(), null);
 				}
@@ -1263,6 +1302,16 @@ queued-job-count = 0  (class javax.print.attribute.standard.QueuedJobCount)
 			}
 		}
 
+		if (AD_InfoWindow_ID > 0)
+		{
+			Boolean infoAccess = org.compiere.model.MRole.getDefault(ctx, false).getInfoAccess(AD_InfoWindow_ID);
+			if (infoAccess == null || !infoAccess.booleanValue())
+			{
+				log.log(Level.WARNING, "No access to InfoWindow AD_InfoWindow_ID=" + AD_InfoWindow_ID);
+				return null;
+			}
+		}
+
 		//  Create Query from Parameters
 		MQuery query = null;
 		if (IsForm && (pi.getRecord_ID() > 0 || !Util.isEmpty(pi.getRecord_UU()))		//	Form = one record
@@ -1275,7 +1324,7 @@ queued-job-count = 0  (class javax.print.attribute.standard.QueuedJobCount)
 		}
 		else
 		{
-			query = MQuery.get (ctx, pi.getAD_PInstance_ID(), TableName);
+			query = MQuery.get (ctx, pi.getAD_PInstance_ID(), TableName, AD_InfoWindow_ID);
 		}
 
 		//	Get Print Format
