@@ -25,7 +25,7 @@ INSERT INTO AD_ToolBarButton (AD_Client_ID,AD_Org_ID,Created,CreatedBy,Component
 ;
 
 -- Dec 23, 2026, 10:01:55 PM MYT
-INSERT INTO AD_Menu (AD_Menu_ID,Name,Description,Action,AD_Client_ID,AD_Org_ID,IsActive,Created,CreatedBy,Updated,UpdatedBy,IsSummary,AD_Process_ID,IsSOTrx,IsReadOnly,EntityType,IsCentrallyMaintained,AD_Menu_UU,AD_InfoWindow_ID) VALUES (200258,'Create Jasper Report from Print Format','Generate JasperReports JRXML design file(s) from a Print Format','P',0,0,'Y',TO_TIMESTAMP('2026-12-23 22:01:54','YYYY-MM-DD HH24:MI:SS'),100,TO_TIMESTAMP('2026-12-23 22:01:54','YYYY-MM-DD HH24:MI:SS'),100,'N',200176,'N','N','D','Y','01a2a335-6485-7a5e-9e52-6277be472630',200000)
+INSERT INTO AD_Menu (AD_Menu_ID,Name,Description,Action,AD_Client_ID,AD_Org_ID,IsActive,Created,CreatedBy,Updated,UpdatedBy,IsSummary,AD_Process_ID,IsSOTrx,IsReadOnly,EntityType,IsCentrallyMaintained,AD_Menu_UU) VALUES (200258,'Create Jasper Report from Print Format','Generate JasperReports JRXML design file(s) from a Print Format','P',0,0,'Y',TO_TIMESTAMP('2026-12-23 22:01:54','YYYY-MM-DD HH24:MI:SS'),100,TO_TIMESTAMP('2026-12-23 22:01:54','YYYY-MM-DD HH24:MI:SS'),100,'N',200176,'N','N','D','Y','01a2a335-6485-7a5e-9e52-6277be472630')
 ;
 
 -- Dec 23, 2026, 10:01:55 PM MYT
