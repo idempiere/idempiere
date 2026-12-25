@@ -1170,6 +1170,15 @@ public class Core {
 	}
 	
 	/**
+	 * Get the transport used to send emails
+	 * @return {@link IMailTransport} service with the highest ranking or, if there is none, {@link SmtpMailTransport}
+	 */
+	public static IMailTransport getMailTransport() {
+		IMailTransport transport = Service.locator().locate(IMailTransport.class).getService();
+		return transport != null ? transport : new SmtpMailTransport();
+	}
+
+	/**
 	 * Get tax lookup service
 	 * @return ITaxLookup service
 	 */
