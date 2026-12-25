@@ -80,14 +80,12 @@ import org.idempiere.db.util.SQLFragment;
 
 import net.sf.jasperreports.engine.JRException;
 import net.sf.jasperreports.engine.JRParameter;
-import net.sf.jasperreports.engine.JRPropertiesUtil;
 import net.sf.jasperreports.engine.JRQuery;
 import net.sf.jasperreports.engine.JRVariable;
 import net.sf.jasperreports.engine.JasperCompileManager;
 import net.sf.jasperreports.engine.JasperPrint;
 import net.sf.jasperreports.engine.JasperReport;
 import net.sf.jasperreports.engine.JasperReportsContext;
-import net.sf.jasperreports.engine.SimpleJasperReportsContext;
 import net.sf.jasperreports.engine.design.JRDesignQuery;
 import net.sf.jasperreports.engine.design.JasperDesign;
 import net.sf.jasperreports.engine.export.HtmlExporter;
@@ -154,17 +152,7 @@ public class ReportStarter implements ProcessCall, ClientProcess
 			REPORT_HOME = new File(reportPath);
         }
         
-        // SimpleJasperReportsContext just same like DefaultJasperReportsContext, but DefaultJasperReportsContext is singleton, 
-        // every thing setting for ReportStarter will effect to other "customize" jasper engine
-        jasperReportContext = new SimpleJasperReportsContext();
-         	
-        // http://jasperreports.sourceforge.net/sample.reference/groovy/index.html#javaCompilers
-        // http://jasperreports.sourceforge.net/api/net/sf/jasperreports/engine/JasperCompileManager.html
-        // default is 1.8 but jasper will don't understand and break autobox feature
-        // other value (org.eclipse.jdt.core.compiler.compliance, org.eclipse.jdt.core.compiler.codegen.targetPlatform) still keep 1.8
-        jasperReportContext.setProperty("org.eclipse.jdt.core.compiler.source", "1.5");
-        
-        JRPropertiesUtil.getInstance(jasperReportContext).setProperty("net.sf.jasperreports.awt.ignore.missing.font", "true");
+        jasperReportContext = JasperCompilerUtil.getJasperReportsContext();
     }
 
 	private ProcessInfo processInfo;
@@ -1165,16 +1153,11 @@ public class ReportStarter implements ProcessCall, ClientProcess
      */
     private JasperReport compileReport( File reportFile, File jasperFile)
     {
-    	JasperReport compiledJasperReport = null;
         try {
-        	JasperCompileManager manager = JasperCompileManager.getInstance(jasperReportContext);
-        	manager.compileToFile(reportFile.getAbsolutePath(), jasperFile.getAbsolutePath() );
-            jasperFile.setLastModified( reportFile.lastModified()); //Synchronize Dates
-            compiledJasperReport =  (JasperReport)JRLoader.loadObject(jasperFile);
+            return JasperCompilerUtil.compileReport(reportFile, jasperFile, jasperReportContext);
         } catch (JRException e) {
             throw new AdempiereException(e);
         }
-        return compiledJasperReport;                
     }
 
     /**
