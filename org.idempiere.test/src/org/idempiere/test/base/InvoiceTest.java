@@ -129,7 +129,32 @@ public class InvoiceTest extends AbstractTestCase
 		assertEquals(calculatePercentage(new BigDecimal("100"), discountPercent).setScale(2, RoundingMode.HALF_EVEN), invoice.getDiscountAmt(today).setScale(2, RoundingMode.HALF_EVEN), "Discount Amt should be 2% of the product lines");
 
 	}
-	
+
+	@Test
+	public void testDiscountAmtOnAPCreditMemo() {
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+
+		MInvoice invoice = new MInvoice(Env.getCtx(), 0, getTrxName());
+		invoice.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+		invoice.setAD_Org_ID(DictionaryIDs.AD_Org.HQ.id);
+		invoice.setC_DocTypeTarget_ID(MInvoice.DOCBASETYPE_APCreditMemo);
+		invoice.setDateInvoiced(today);
+		invoice.setDateAcct(today);
+		invoice.setM_PriceList_ID(DictionaryIDs.M_PriceList.STANDARD.id);
+		invoice.saveEx();
+
+		MInvoiceLine invoiceLine = 	new MInvoiceLine(invoice);
+		invoiceLine.setLine(10);
+		invoiceLine.setProduct(MProduct.get(Env.getCtx(), DictionaryIDs.M_Product.FERTILIZER_50.id));
+		invoiceLine.setQty(new BigDecimal("1"));
+		invoiceLine.setPrice(new BigDecimal("100.00"));
+		invoiceLine.saveEx();
+
+		BigDecimal discountPercent = new BigDecimal("0.02"); // 2%10 Net 30
+		assertEquals(calculatePercentage(new BigDecimal("-100"), discountPercent).setScale(2, RoundingMode.HALF_EVEN), invoice.getDiscountAmt(today).setScale(2, RoundingMode.HALF_EVEN), "Discount Amt should be 2% of the product lines");
+
+	}
+
 	public BigDecimal calculatePercentage(BigDecimal base, BigDecimal percent) {
 	    return base.multiply(percent).setScale(2, RoundingMode.HALF_UP);
 	}

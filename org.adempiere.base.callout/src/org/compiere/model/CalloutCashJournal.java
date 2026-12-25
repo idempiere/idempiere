@@ -70,8 +70,8 @@ public class CalloutCashJournal extends CalloutEngine
 		//
 		String sql = "SELECT C_BPartner_ID, C_Currency_ID,"		//	1..2
 			+ "invoiceOpen(C_Invoice_ID, ?), IsSOTrx, "			//	3..4
-			+ "invoiceDiscount(C_Invoice_ID,?,?) "              //  5
-			+ "FROM C_Invoice WHERE C_Invoice_ID=?";
+			+ "invoiceDiscount(C_Invoice_ID,?,?)*Multiplier "   //  5
+			+ "FROM C_Invoice_V WHERE C_Invoice_ID=?";
 		PreparedStatement pstmt = null;
 		ResultSet rs = null;
 		try

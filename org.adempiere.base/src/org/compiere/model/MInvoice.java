@@ -55,9 +55,9 @@ import org.compiere.util.KeyNamePair;
 import org.compiere.util.Msg;
 import org.compiere.util.TimeUtil;
 import org.compiere.util.Util;
-import org.idempiere.print.ReportContentRequest;
 import org.eevolution.model.MPPProductBOM;
 import org.eevolution.model.MPPProductBOMLine;
+import org.idempiere.print.ReportContentRequest;
 
 /**
  *  <pre>
@@ -1596,6 +1596,9 @@ public class MInvoice extends X_C_Invoice implements DocAction, IDocsPostProcess
     	BigDecimal retValue = DB.getSQLValueBDEx(get_TrxName(),
     			"SELECT invoiceDiscount(?,?,?) FROM DUAL",
     			getC_Invoice_ID(), paymentDate, 0);
+    	MDocType dt = MDocType.get(getCtx(), getDocTypeID());
+    	if (dt.getDocBaseType().equals(MDocType.DOCBASETYPE_APCreditMemo) || dt.getDocBaseType().equals(MDocType.DOCBASETYPE_ARCreditMemo))
+			retValue = retValue.negate();
     	return retValue;
     }
 
