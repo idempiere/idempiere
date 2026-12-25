@@ -33,6 +33,7 @@ import org.adempiere.webui.window.Dialog;
 import org.adempiere.webui.util.ZKUpdateUtil;
 import org.compiere.apps.wf.WFNodeWidget;
 import org.compiere.model.MEntityType;
+import org.compiere.model.MRole;
 import org.compiere.model.MSysConfig;
 import org.compiere.util.Env;
 import org.compiere.util.KeyNamePair;
@@ -136,6 +137,9 @@ public class WFEditor extends ADForm {
 		toolbar.appendChild(newButton);
 		newButton.addEventListener(Events.ON_CLICK, this);
 		newButton.setTooltiptext(Msg.getMsg(Env.getCtx(), "CreateNewNode"));
+		MRole role = MRole.getDefault();
+		newButton.setDisabled(role == null
+				|| !role.canUpdate(Env.getAD_Client_ID(Env.getCtx()), 0, MWFNode.Table_ID, 0, false));
 		// Refresh
 		refreshButton = new Toolbarbutton();
 		if (ThemeManager.isUseFontIconForImage())
@@ -340,6 +344,9 @@ public class WFEditor extends ADForm {
 	 * Create new workflow node
 	 */
 	private void createNewNode() {
+		MRole role = MRole.getDefault();
+		if (role == null || !role.canUpdate(Env.getAD_Client_ID(Env.getCtx()), 0, MWFNode.Table_ID, 0, false))
+			return;
 		final int workflowId = m_workflowId;
 		String nameLabel = Msg.getElement(Env.getCtx(), MWFNode.COLUMNNAME_Name);
 		String title = Msg.getMsg(Env.getCtx(), "CreateNewNode");
@@ -415,7 +422,7 @@ public class WFEditor extends ADForm {
 		}
 		nodeContainer.load(m_wf, true);
 		// the setup editor is always interactive; editability is decided per
-		// node by the client rule (see canEditNode and the grayed out nodes)
+		// node by role access (see canEditNode and the grayed out nodes)
 		graph.setEditable(true);
 		graph.setModel(nodeContainer.toJson());
 	}
@@ -571,28 +578,32 @@ public class WFEditor extends ADForm {
 
 	/**
 	 * Check that a node belongs to and can be changed in the displayed
-	 * workflow. Consistent with the client side gray rule: editability is
-	 * per node and only depends on the client.
+	 * workflow.
 	 * @param node workflow node
 	 * @return true if the node can be changed
 	 */
 	protected boolean canEditNode(MWFNode node) {
+		MRole role = MRole.getDefault();
 		return node != null
 				&& node.getAD_Workflow_ID() == m_workflowId
-				&& node.getAD_Client_ID() == Env.getAD_Client_ID(Env.getCtx())
+				&& role != null
+				&& role.canUpdate(node.getAD_Client_ID(), node.getAD_Org_ID(),
+						MWFNode.Table_ID, node.getAD_WF_Node_ID(), false)
 				&& nodeContainer != null && nodeContainer.findNode(node.getAD_WF_Node_ID()) != null;
 	}
 
 	/**
 	 * Check that a transition belongs to and can be changed in the displayed
-	 * workflow. Consistent with the client side gray rule: editability is
-	 * per node (the source) and only depends on the client.
+	 * workflow.
 	 * @param line workflow transition
 	 * @return true if the transition can be changed
 	 */
 	protected boolean canEditTransition(MWFNodeNext line) {
+		MRole role = MRole.getDefault();
 		if (line == null
-				|| line.getAD_Client_ID() != Env.getAD_Client_ID(Env.getCtx())
+				|| role == null
+				|| !role.canUpdate(line.getAD_Client_ID(), line.getAD_Org_ID(),
+						MWFNodeNext.Table_ID, line.getAD_WF_NodeNext_ID(), false)
 				|| findTransition(line.getAD_WF_NodeNext_ID()) == null)
 			return false;
 		WFNodeWidget source = nodeContainer.findNode(line.getAD_WF_Node_ID());
@@ -615,7 +626,10 @@ public class WFEditor extends ADForm {
 	 * @return true if both nodes can be used for the new transition
 	 */
 	protected boolean canAddTransition(MWFNode node, int targetNodeId) {
+		MRole role = MRole.getDefault();
 		if (node == null || node.getAD_Workflow_ID() != m_workflowId
+				|| role == null
+				|| !role.canUpdate(Env.getAD_Client_ID(Env.getCtx()), 0, MWFNodeNext.Table_ID, 0, false)
 				|| nodeContainer == null || nodeContainer.findNode(node.getAD_WF_Node_ID()) == null
 				|| targetNodeId <= 0 || nodeContainer.findNode(targetNodeId) == null)
 			return false;
