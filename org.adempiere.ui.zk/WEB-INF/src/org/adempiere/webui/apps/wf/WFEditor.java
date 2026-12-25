@@ -204,8 +204,8 @@ public class WFEditor extends ADForm {
 		graph.setEditable(true);
 		// the graph's own zoom row stays hidden, zoom runs from the buttons above
 		graph.setShowToolbar(false);
-		// setup editor: nodes of another client are grayed out so it is
-		// visible which nodes cannot be edited
+		// setup editor: non-editable nodes (e.g. System nodes or nodes without
+		// role update access) are grayed out so it is visible which nodes cannot be edited
 		graph.setGrayLockedNodes(true);
 		graph.setMenuEnabled(true);
 		graph.setVflex("1");
@@ -614,8 +614,9 @@ public class WFEditor extends ADForm {
 	/**
 	 * Check a target before adding a transition from a node. The source
 	 * node only anchors the new transition (it is not modified), so
-	 * transitions may start from locked nodes of another client as well;
-	 * the new line itself belongs to the current client.
+	 * transitions may start from locked System nodes or nodes of the
+	 * current client/tenant as well; the new line itself belongs to the
+	 * current client/tenant.
 	 *
 	 * <p>Allowed by design (review decision, IDEMPIERE-7097): self
 	 * references, reverse pairs (A to B and B to A) and transitions into
@@ -626,12 +627,18 @@ public class WFEditor extends ADForm {
 	 * @return true if both nodes can be used for the new transition
 	 */
 	protected boolean canAddTransition(MWFNode node, int targetNodeId) {
+		int AD_Client_ID = Env.getAD_Client_ID(Env.getCtx());
 		MRole role = MRole.getDefault();
 		if (node == null || node.getAD_Workflow_ID() != m_workflowId
+				|| (node.getAD_Client_ID() != 0 && node.getAD_Client_ID() != AD_Client_ID)
 				|| role == null
-				|| !role.canUpdate(Env.getAD_Client_ID(Env.getCtx()), 0, MWFNodeNext.Table_ID, 0, false)
+				|| !role.canUpdate(AD_Client_ID, 0, MWFNodeNext.Table_ID, 0, false)
 				|| nodeContainer == null || nodeContainer.findNode(node.getAD_WF_Node_ID()) == null
-				|| targetNodeId <= 0 || nodeContainer.findNode(targetNodeId) == null)
+				|| targetNodeId <= 0)
+			return false;
+		WFNodeWidget targetWidget = nodeContainer.findNode(targetNodeId);
+		MWFNode target = targetWidget != null ? targetWidget.getModel() : null;
+		if (target == null || (target.getAD_Client_ID() != 0 && target.getAD_Client_ID() != AD_Client_ID))
 			return false;
 		for (MWFNodeNext line : nodeContainer.getEdges()) {
 			if (line.getAD_WF_Node_ID() == node.getAD_WF_Node_ID()

@@ -1386,8 +1386,8 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 	function renderNode(layer, model, node, st, wgt, opts, rerender, portLayer) {
 		var nw = model.nodeW, nh = model.nodeH;
 		// grayed out cards only in the setup editor (grayLockedNodes): while
-		// editing it must be visible which nodes belong to another client
-		// and cannot be edited; the display panel shows all nodes normal
+		// editing it must be visible which nodes cannot be edited; the
+		// display panel shows all nodes normal
 		var locked = !!opts.grayLockedNodes && node.editable === false;
 		var g = el('g', {
 			'class': 'wf-node' + (locked ? ' wf-node-locked' : '')
@@ -1561,7 +1561,7 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 			}
 		}
 
-		// nodes of another client are locked: no drag, grayed out look
+		// non-editable nodes are locked: no drag, grayed out look
 		if (opts.editable && !locked)
 			attachDrag(g, model, node, st, wgt, opts, rerender, port, halo);
 	}

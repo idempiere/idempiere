@@ -135,8 +135,8 @@ public class WWorkflowGraph extends Div {
 	}
 
 	/**
-	 * Set whether nodes of another client are shown grayed out (display
-	 * panel mode). The setup editor never grays nodes.
+	 * Set whether non-editable nodes (e.g. System nodes or nodes without role
+	 * update access) are shown grayed out.
 	 * @param grayLockedNodes true to gray out locked nodes
 	 */
 	public void setGrayLockedNodes(boolean grayLockedNodes) {
