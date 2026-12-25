@@ -41,14 +41,17 @@ import javax.mail.AuthenticationFailedException;
 import javax.mail.Message;
 import javax.mail.MessagingException;
 import javax.mail.Multipart;
+import javax.mail.PasswordAuthentication;
 import javax.mail.SendFailedException;
 import javax.mail.Session;
-import javax.mail.Transport;
 import javax.mail.internet.InternetAddress;
 import javax.mail.internet.MimeBodyPart;
 import javax.mail.internet.MimeMessage;
 import javax.mail.internet.MimeMultipart;
 
+import org.adempiere.base.Core;
+import org.adempiere.base.IMailTransport;
+import org.adempiere.base.MailTransportSettings;
 import org.compiere.model.MClient;
 import org.compiere.model.MSMTP;
 import org.compiere.model.MSysConfig;
@@ -371,7 +374,6 @@ public final class EMail implements Serializable
 			return e.toString();
 		}
 
-		Transport t = null;
 		try
 		{
 			m_msg = new SMTPMessage(session);
@@ -436,20 +438,32 @@ public final class EMail implements Serializable
 			//
 			setContent();
 			m_msg.saveChanges();
-			t = session.getTransport("smtp");
-			if (m_auth != null) {
-				t.connect(m_smtpHost, m_smtpPort, m_auth.getPasswordAuthentication().getUserName(), m_auth.getPasswordAuthentication().getPassword());
-			} else {
-				t.connect();
-			}
+			PasswordAuthentication credentials = m_auth != null ? m_auth.getPasswordAuthentication() : null;
+			MailTransportSettings settings = new MailTransportSettings(Env.getAD_Client_ID(m_ctx), m_smtpHost, m_smtpPort,
+					credentials != null ? credentials.getUserName() : null, credentials != null ? credentials.getPassword() : null);
+			IMailTransport transport = Core.getMailTransport();
+			String providerMessageID = null;
+			//	Java Mail needs its own class loader to find the content handlers when the transport writes the message
 			ClassLoader tcl = Thread.currentThread().getContextClassLoader();
 			try {
-				Thread.currentThread().setContextClassLoader(javax.mail.Session.class.getClassLoader());
-				t.sendMessage(m_msg, m_msg.getAllRecipients());
+				Thread.currentThread().setContextClassLoader(Session.class.getClassLoader());
+				providerMessageID = transport.send(m_msg, m_msg.getAllRecipients(), settings);
 			} finally {
 				Thread.currentThread().setContextClassLoader(tcl);
 			}
-			if (log.isLoggable(Level.FINE)) log.fine("Success - MessageID=" + m_msg.getMessageID());
+			if (!Util.isEmpty(providerMessageID, true))
+			{
+				try
+				{
+					m_msg.setHeader("Message-ID", providerMessageID);
+				}
+				catch (MessagingException e)
+				{
+					//	already sent, must not be reported as failed
+					log.log(Level.WARNING, "Email sent, but could not set MessageID=" + providerMessageID, e);
+				}
+			}
+			if (log.isLoggable(Level.FINE)) log.fine("Success - MessageID=" + getMessageID());
 		}
 		catch (MessagingException me)
 		{
@@ -545,17 +559,6 @@ public final class EMail implements Serializable
 			m_sentMsg = e.getLocalizedMessage();
 			Env.getCtx().put(EMAIL_SEND_MSG, m_sentMsg);
 			return e.getLocalizedMessage();
-		}
-		finally
-		{
-			if(t != null) 
-			{
-				try {
-					t.close();					
-				} catch (Exception e) {
-				}
-				t = null;
-			}
 		}
 		//
 		if (CLogMgt.isLevelFinest())
