@@ -232,9 +232,9 @@ public class WWorkflowGraph extends Div {
 		opts.put("graphLabel", Msg.getMsg(Env.getCtx(), "WorkflowPanel"));
 		opts.put("emptyText", Msg.getMsg(Env.getCtx(), "NoWorkflowNodes"));
 		String optsJson = opts.toJSONString().replace("</", "<\\/");
-		StringBuilder script = new StringBuilder("if(window.idempiere&&idempiere.wfgraph){idempiere.wfgraph.render('")
+		StringBuilder script = new StringBuilder("zk.load('org.idempiere.wfgraph',function(){if(window.idempiere&&idempiere.wfgraph){idempiere.wfgraph.render('")
 				.append(getUuid()).append("',").append(json)
-				.append(",").append(optsJson).append(");}");
+				.append(",").append(optsJson).append(");}});");
 		Clients.evalJavaScript(script.toString());
 	}
 

@@ -331,8 +331,8 @@ public class WFPanel extends Borderlayout implements EventListener<Event>, IHelp
 	private void zoomGraph(String mode) {
 		if (graph == null || graph.getPage() == null)
 			return;
-		Clients.evalJavaScript("if(window.idempiere&&idempiere.wfgraph&&idempiere.wfgraph.zoom)"
-				+ "idempiere.wfgraph.zoom('" + graph.getUuid() + "','" + mode + "');");
+		Clients.evalJavaScript("zk.load('org.idempiere.wfgraph',function(){if(window.idempiere&&idempiere.wfgraph&&idempiere.wfgraph.zoom)"
+				+ "idempiere.wfgraph.zoom('" + graph.getUuid() + "','" + mode + "');});");
 	}
 
 	/**

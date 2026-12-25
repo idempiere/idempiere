@@ -8,5 +8,4 @@
 	<script src="mesh.js" />
 	<script src="input.js" />
 	<script src="calendar.js" />
-	<script src="wfgraph.js" />
 </package>

@@ -208,6 +208,7 @@ Export-Package: fi.jawsy.jawwa.zk.atmosphere,
  web.js.jquery.maskedinput,
  web.js.org.idempiere.commons,
  web.js.org.idempiere.websocket,
+ web.js.org.idempiere.wfgraph,
  web.js.photobooth,
  web.js.zkforge.keylistener,
  web.js.zkforge.keylistener.mold
