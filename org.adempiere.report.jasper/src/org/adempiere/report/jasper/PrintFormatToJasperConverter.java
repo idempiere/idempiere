@@ -59,6 +59,7 @@ import org.compiere.model.MAttachment;
 import org.compiere.model.MAttachmentEntry;
 import org.compiere.model.MClientInfo;
 import org.compiere.model.MColumn;
+import org.compiere.model.MRole;
 import org.compiere.model.MSysConfig;
 import org.compiere.print.CPaper;
 import org.compiere.print.MPrintColor;
@@ -2133,6 +2134,16 @@ public class PrintFormatToJasperConverter {
 		MPrintFormat childFormat = new MPrintFormat(convCtx.ctx, childId, convCtx.trxName);
 		if (childFormat.get_ID() <= 0) {
 			log.warning("Included Print Format not found: AD_PrintFormatChild_ID=" + childId);
+			return null;
+		}
+		int clientId = Env.getAD_Client_ID(convCtx.ctx);
+		if (childFormat.getAD_Client_ID() != 0 && childFormat.getAD_Client_ID() != clientId) {
+			log.warning("Skipping cross-tenant included Print Format: AD_PrintFormatChild_ID=" + childId);
+			return null;
+		}
+		MRole role = MRole.getDefault(convCtx.ctx, false);
+		if (role != null && childFormat.getAD_Table_ID() > 0 && !role.isTableAccess(childFormat.getAD_Table_ID(), true)) {
+			log.warning("Skipping included Print Format without role table access: AD_PrintFormatChild_ID=" + childId);
 			return null;
 		}
 		if (convCtx.rootLanguage != null) {

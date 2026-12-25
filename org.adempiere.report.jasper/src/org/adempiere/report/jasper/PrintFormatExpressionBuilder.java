@@ -155,6 +155,43 @@ class PrintFormatExpressionBuilder {
 			pcRanges.add(new int[] { pcMatcher.start(), pcMatcher.end() });
 		}
 
+		if (!pcRanges.isEmpty() && !mpRanges.isEmpty()) {
+			// Mixed @*PageCount@ (REPORT) and @*MultiPageInfo@ (MASTER): isolate each delayed token in order.
+			List<int[]> delayed = new ArrayList<int[]>(pcRanges.size() + mpRanges.size());
+			for (int[] r : pcRanges) {
+				delayed.add(new int[] { r[0], r[1], 1 }); // 1 = REPORT
+			}
+			for (int[] r : mpRanges) {
+				delayed.add(new int[] { r[0], r[1], 2 }); // 2 = MASTER
+			}
+			delayed.sort((a, b) -> Integer.compare(a[0], b[0]));
+
+			List<LabelSegment> segs = new ArrayList<LabelSegment>(delayed.size() * 2 + 1);
+			int cursor = 0;
+			for (int[] range : delayed) {
+				if (range[0] > cursor) {
+					String nowPart = printName.substring(cursor, range[0]);
+					segs.add(new LabelSegment(
+							buildTokenizedExpression(nowPart, lang, queryResult, reportTitle, false),
+							EvaluationTimeEnum.NOW, estimateRenderedChars(nowPart)));
+				}
+				String tokenPart = printName.substring(range[0], range[1]);
+				boolean isReport = (range[2] == 1);
+				segs.add(new LabelSegment(
+						buildTokenizedExpression(tokenPart, lang, queryResult, reportTitle, isReport),
+						isReport ? EvaluationTimeEnum.REPORT : EvaluationTimeEnum.MASTER,
+						isReport ? 3 : 12));
+				cursor = range[1];
+			}
+			if (cursor < printName.length()) {
+				String tailPart = printName.substring(cursor);
+				segs.add(new LabelSegment(
+						buildTokenizedExpression(tailPart, lang, queryResult, reportTitle, false),
+						EvaluationTimeEnum.NOW, estimateRenderedChars(tailPart)));
+			}
+			return LabelExpression.of(segs);
+		}
+
 		if (pcRanges.isEmpty() && !mpRanges.isEmpty()) {
 			if (!containsImmediateToken(printName, queryResult)) {
 				return LabelExpression.single(
@@ -558,13 +595,21 @@ class PrintFormatExpressionBuilder {
 	}
 
 	/**
-	 * Build an image expression using {@code $P{COLUMN_LOOKUP}} for an AD_Image ID column.
+	 * Build an image expression for an {@code IsImageField=Y} item:
+	 * uses {@code $P{COLUMN_LOOKUP}} (cast to {@link java.awt.Image}) for {@code DisplayType.Image}
+	 * columns, or passes the string URL/path value directly for text columns (mirroring {@code LayoutEngine}).
 	 */
 	String buildImageFieldExpression(FieldInfo fieldInfo, String tableName) {
 		String fieldRef = "$F{" + fieldInfo.getFieldName() + "}";
-		String lookupKey = escapeJavaString(tableName + "." + fieldInfo.getColumn().getColumnName());
-		return "(" + fieldRef + " != null && $P{COLUMN_LOOKUP} != null ? (java.awt.Image) $P{COLUMN_LOOKUP}.apply(\""
-				+ lookupKey + "\", " + fieldRef + ") : null)";
+		if (fieldInfo.getDisplayType() == DisplayType.Image) {
+			String lookupKey = escapeJavaString(tableName + "." + fieldInfo.getColumn().getColumnName());
+			return "(" + fieldRef + " != null && $P{COLUMN_LOOKUP} != null ? (java.awt.Image) $P{COLUMN_LOOKUP}.apply(\""
+					+ lookupKey + "\", " + fieldRef + ") : null)";
+		}
+		if (fieldInfo.getValueClass() == String.class) {
+			return "(" + fieldRef + " != null && " + fieldRef + ".trim().length() > 0 ? " + fieldRef + ".trim() : null)";
+		}
+		return "(" + fieldRef + " != null ? String.valueOf(" + fieldRef + ") : null)";
 	}
 
 	/**

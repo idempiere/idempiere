@@ -35,10 +35,12 @@ import java.util.stream.Stream;
 import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.report.jasper.PrintFormatToJasperConverter.ConversionResult;
 import org.compiere.model.MProcessPara;
+import org.compiere.model.MRole;
 import org.compiere.print.MPrintFormat;
 import org.compiere.process.ProcessInfoParameter;
 import org.compiere.process.SvrProcess;
 import org.compiere.util.CLogger;
+import org.compiere.util.Env;
 import org.compiere.util.Msg;
 
 import net.sf.jasperreports.engine.JRException;
@@ -94,6 +96,15 @@ public class PrintFormatJasperProcess extends SvrProcess {
 		if (printFormat.get_ID() <= 0) {
 			throw new AdempiereException(getMessageOrDefault("PrintFormatRequired", "Print Format is required")
 					+ " (AD_PrintFormat_ID=" + printFormatId + ")");
+		}
+		int clientId = Env.getAD_Client_ID(getCtx());
+		if (printFormat.getAD_Client_ID() != 0 && printFormat.getAD_Client_ID() != clientId) {
+			throw new AdempiereException(getMessageOrDefault("AccessTableNoView", "Access denied to Print Format"));
+		}
+		MRole role = MRole.getDefault(getCtx(), false);
+		if (role == null || !role.isTableAccess(MPrintFormat.Table_ID, true)
+				|| (printFormat.getAD_Table_ID() > 0 && !role.isTableAccess(printFormat.getAD_Table_ID(), true))) {
+			throw new AdempiereException(getMessageOrDefault("AccessTableNoView", "Access denied to Print Format"));
 		}
 
 		if (log.isLoggable(Level.INFO)) {

@@ -55,6 +55,7 @@ import org.compiere.model.MColumn;
 import org.compiere.model.MOrder;
 import org.compiere.model.MProcess;
 import org.compiere.model.MReportView;
+import org.compiere.model.MRole;
 import org.compiere.model.MTable;
 import org.compiere.model.MTestUU;
 import org.compiere.model.PO;
@@ -70,6 +71,8 @@ import org.idempiere.test.AbstractTestCase;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 
 import net.sf.jasperreports.engine.JRPrintElement;
 import net.sf.jasperreports.engine.JRPrintImage;
@@ -1883,6 +1886,134 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 		} finally {
 			rollback();
 			deletePrintFormat(pf);
+		}
+	}
+
+	@Test
+	public void testReviewFixesAccessControlImageFieldsMixedPageTokensAndOrgParam() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		Trx trx = Trx.get(trxName, false);
+		MPrintFormat pf = null;
+		MProcess process = null;
+		try {
+			// 1. Role table access check in PrintFormatJasperProcess must deny unauthorized roles
+			MRole deniedRole = Mockito.mock(MRole.class);
+			Mockito.when(deniedRole.isTableAccess(Mockito.anyInt(), Mockito.anyBoolean())).thenReturn(false);
+			try (MockedStatic<MRole> mockedRole = Mockito.mockStatic(MRole.class, Mockito.CALLS_REAL_METHODS)) {
+				mockedRole.when(() -> MRole.getDefault(ctx, false)).thenReturn(deniedRole);
+				ProcessInfo piDenied = new ProcessInfo("Create Jasper", 0);
+				piDenied.setClassName(PrintFormatJasperProcess.class.getName());
+				piDenied.setRecord_ID(PF_ORDER_HEADER_TEMPLATE);
+				ProcessUtil.startJavaProcess(ctx, piDenied, trx, false);
+				assertTrue(piDenied.isError(), "Expected PrintFormatJasperProcess to fail when role lacks table access");
+			}
+
+			// 2. String IsImageField (non-DisplayType.Image), ImageURL @ColumnName@ SQL collection,
+			//    and mixed @*PageCount@ + @*MultiPageInfo@ evaluation times
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			pf = new MPrintFormat(ctx, 0, trxName);
+			pf.setName("Test Review Fixes " + System.nanoTime());
+			pf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			pf.setAD_PrintPaper_ID(100);
+			pf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			pf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			pf.setIsForm(true);
+			pf.setIsTableBased(false);
+			pf.setIsStandardHeaderFooter(false);
+			pf.saveEx();
+
+			// String URL column with IsImageField=Y must NOT cast to java.awt.Image
+			MPrintFormatItem strImgField = newItem(pf, "DescAsImageUrl", 10);
+			strImgField.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Image);
+			strImgField.setIsImageField(true);
+			strImgField.setAD_Column_ID(orderTable.getColumn(MOrder.COLUMNNAME_Description).getAD_Column_ID());
+			strImgField.setMaxWidth(60);
+			strImgField.setMaxHeight(30);
+			strImgField.saveEx();
+
+			// ImageURL referencing unprinted @POReference@ column must select POReference in SQL
+			MPrintFormatItem urlTokenImg = newItem(pf, "UrlTokenImg", 20);
+			urlTokenImg.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Image);
+			urlTokenImg.setImageURL("https://example.invalid/@POReference@.png");
+			urlTokenImg.setMaxWidth(60);
+			urlTokenImg.setMaxHeight(30);
+			urlTokenImg.saveEx();
+
+			// Mixed @*PageCount@ (REPORT) and @*MultiPageInfo@ (MASTER) in one text item
+			MPrintFormatItem mixedPage = newItem(pf, "MixedPageTokens", 30);
+			mixedPage.setPrintFormatType(MPrintFormatItem.PRINTFORMATTYPE_Text);
+			mixedPage.setIsCentrallyMaintained(false);
+			mixedPage.setPrintName("Total=@*PageCount@ | @*MultiPageInfo@");
+			mixedPage.setMaxWidth(200);
+			mixedPage.saveEx();
+
+			pf.reloadItems();
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+
+			assertFalse(jrxml.contains("(java.awt.Image) $P{COLUMN_LOOKUP}.apply(\"C_Order.Description\""),
+					"Non-Image DisplayType with IsImageField=Y must not cast COLUMN_LOOKUP to java.awt.Image:\n" + jrxml);
+			assertTrue(jrxml.contains("$F{Description}.trim()"),
+					"String IsImageField=Y should pass trimmed string URL expression:\n" + jrxml);
+			assertTrue(jrxml.contains("C_Order.POReference") && jrxml.contains("<field name=\"POReference\""),
+					"Column referenced only in ImageURL @POReference@ must be selected in SQL query:\n" + jrxml);
+			assertTrue(jrxml.contains("evaluationTime=\"Report\"") && jrxml.contains("evaluationTime=\"Master\""),
+					"Mixed @*PageCount@ and @*MultiPageInfo@ must emit separate Report and Master textFields:\n" + jrxml);
+
+			// 3. ReportStarter must preserve caller-supplied AD_ORG_ID parameter rather than overwriting it
+			String echoJrxml = """
+					<?xml version="1.0" encoding="UTF-8"?>
+					<jasperReport xmlns="http://jasperreports.sourceforge.net/jasperreports"
+					              xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+					              xsi:schemaLocation="http://jasperreports.sourceforge.net/jasperreports http://jasperreports.sourceforge.net/xsd/jasperreport.xsd"
+					              name="OrgParamEcho" pageWidth="595" pageHeight="842" columnWidth="555"
+					              leftMargin="20" rightMargin="20" topMargin="20" bottomMargin="20"
+					              whenNoDataType="AllSectionsNoDetail">
+					    <parameter name="AD_ORG_ID" class="java.lang.Integer"/>
+					    <title>
+					        <band height="30">
+					            <textField>
+					                <reportElement x="0" y="0" width="200" height="20"/>
+					                <textFieldExpression><![CDATA["ORG=" + $P{AD_ORG_ID}]]></textFieldExpression>
+					            </textField>
+					        </band>
+					    </title>
+					</jasperReport>
+					""";
+			File runDir = createTrackedTempDir("pf_org_param_");
+			File mainFile = new File(runDir, "OrgParamEcho.jrxml");
+			Files.write(mainFile.toPath(), echoJrxml.getBytes(StandardCharsets.UTF_8));
+			process = setupJasperProcess(ctx, trxName, toFileUrl(mainFile));
+
+			ProcessInfo pi = new ProcessInfo(process.getName(), process.getAD_Process_ID());
+			pi.setClassName(ProcessUtil.JASPER_STARTER_CLASS);
+			pi.setAD_User_ID(getAD_User_ID());
+			pi.setAD_Client_ID(getAD_Client_ID());
+			pi.setPrintPreview(false);
+			pi.setExport(true);
+			pi.setExportFileExtension("JasperPrint");
+			pi.setParameter(new ProcessInfoParameter[] {
+					new ProcessInfoParameter("AD_ORG_ID", Integer.valueOf(999999), null, null, null)
+			});
+
+			ProcessUtil.startJavaProcess(ctx, pi, trx, false);
+			assertFalse(pi.isError(), "ReportStarter failed for OrgParamEcho: " + pi.getSummary());
+			JasperPrint jp = (JasperPrint) pi.getInternalReportObject();
+			assertNotNull(jp);
+			boolean foundCallerOrg = false;
+			for (JRPrintElement el : jp.getPages().get(0).getElements()) {
+				if (el instanceof JRPrintText && "ORG=999999".equals(((JRPrintText) el).getFullText())) {
+					foundCallerOrg = true;
+				}
+			}
+			assertTrue(foundCallerOrg, "ReportStarter must preserve caller-supplied AD_ORG_ID parameter");
+		} finally {
+			rollback();
+			deletePrintFormat(pf);
+			deleteJasperProcess(ctx, process);
 		}
 	}
 

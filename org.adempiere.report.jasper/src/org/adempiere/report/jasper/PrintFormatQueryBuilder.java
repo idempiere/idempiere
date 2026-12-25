@@ -53,7 +53,7 @@ class PrintFormatQueryBuilder {
 
 	private static final CLogger log = CLogger.getCLogger(PrintFormatQueryBuilder.class);
 	private static final Pattern LOGIC_TOKEN_PATTERN = Pattern.compile("@([A-Za-z0-9_]+)@");
-	private static final Pattern CONTEXT_TOKEN_PATTERN = Pattern.compile("'?@([#$]?[A-Za-z0-9_]+(?::[^'@\s]*)?)@'?");
+	private static final Pattern CONTEXT_TOKEN_PATTERN = Pattern.compile("'?@([#$]?[A-Za-z0-9_]+(?::[^'@\\s]*)?)@'?");
 	private static final String SQL_SCRIPT_PREFIX = "@SQL=";
 
 	static final class FieldInfo {
@@ -583,18 +583,24 @@ class PrintFormatQueryBuilder {
 		for (MPrintFormatItem item : items) {
 			if (!item.isActive() || !item.isPrinted())
 				continue;
-			String logic = item.getDisplayLogic();
-			if (Util.isEmpty(logic, true))
-				continue;
-			Matcher m = LOGIC_TOKEN_PATTERN.matcher(logic);
-			while (m.find()) {
-				String token = m.group(1);
-				if (!token.startsWith("*") && !token.startsWith("#")) {
-					cols.add(token.toUpperCase());
-				}
+			addColumnTokens(item.getDisplayLogic(), cols);
+			if (item.isTypeImage() && !item.isImageField() && !item.isImageIsAttached()) {
+				addColumnTokens(item.getImageURL(), cols);
 			}
 		}
 		return cols;
+	}
+
+	private void addColumnTokens(String text, Set<String> cols) {
+		if (Util.isEmpty(text, true))
+			return;
+		Matcher m = LOGIC_TOKEN_PATTERN.matcher(text);
+		while (m.find()) {
+			String token = m.group(1);
+			if (!token.startsWith("*") && !token.startsWith("#")) {
+				cols.add(token.toUpperCase());
+			}
+		}
 	}
 
 	private String replaceContextParams(String sql, String sourceDescription) {
