@@ -43,8 +43,6 @@ public class ProcessFactory implements IProcessFactory {
 			return new ReportStarter();
 		if (PrintFormatJasperProcess.class.getName().equals(className))
 			return new PrintFormatJasperProcess();
-		if (CompileJasperProcess.class.getName().equals(className))
-			return new CompileJasperProcess();
 		else
 			return null;
 	}

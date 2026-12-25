@@ -26,9 +26,12 @@ import java.awt.Font;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.math.BigDecimal;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -40,13 +43,18 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.function.BiFunction;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import org.adempiere.base.Core;
+import org.adempiere.base.IResourceFinder;
 import org.adempiere.exceptions.AdempiereException;
+import org.adempiere.report.jasper.PrintFormatExpressionBuilder.CoalescedSegment;
 import org.adempiere.report.jasper.PrintFormatExpressionBuilder.LabelExpression;
 import org.adempiere.report.jasper.PrintFormatQueryBuilder.FieldInfo;
 import org.adempiere.report.jasper.PrintFormatQueryBuilder.QueryResult;
+import org.compiere.model.AttachmentData;
 import org.compiere.model.MAttachment;
 import org.compiere.model.MAttachmentEntry;
 import org.compiere.model.MClientInfo;
@@ -126,7 +134,7 @@ public class PrintFormatToJasperConverter {
 	private static final int DEFAULT_ROW_HEIGHT = 14;
 	private static final int DEFAULT_TEXT_HEIGHT = 14;
 	private static final int DEFAULT_IMAGE_HEIGHT = 40;
-	private static final int DEFAULT_BARCODE_HEIGHT = 36;
+	private static final int DEFAULT_BARCODE_HEIGHT = 42;
 	private static final int DEFAULT_SUBREPORT_HEIGHT = 24;
 	private static final int DEFAULT_FORM_ELEMENT_WIDTH = 120;
 	private static final int DEFAULT_BAND_PADDING = 4;
@@ -203,6 +211,79 @@ public class PrintFormatToJasperConverter {
 				}
 			}
 			return zipFile;
+		}
+
+		/**
+		 * Write a {@code .zip} archive into {@code targetDir} containing the main
+		 * {@code .jrxml} and its compiled {@code .jasper} binary, all subreport
+		 * {@code .jrxml} and compiled {@code .jasper} binaries, and any bundled resources.
+		 *
+		 * @param targetDir destination directory for the archive
+		 * @return generated {@code .zip} archive
+		 * @throws IOException if writing temporary or archive files fails
+		 * @throws JRException if compiling any generated JRXML fails
+		 */
+		public File writeCompiledOutputFile(File targetDir) throws IOException, JRException {
+			if (!targetDir.exists()) {
+				targetDir.mkdirs();
+			}
+			Path stageDir = Files.createTempDirectory(targetDir.toPath(), "compile_");
+			try {
+				byte[] mainJrxmlBytes = mainJrxml.getBytes(StandardCharsets.UTF_8);
+				byte[] mainJasperBytes = compileJrxmlToBytes(stageDir, mainFileName, mainJrxmlBytes);
+				String mainJasperName = stripExtension(mainFileName) + ".jasper";
+
+				Map<String, byte[]> compiledSubreports = new LinkedHashMap<String, byte[]>();
+				for (Map.Entry<String, String> entry : subreportJrxmls.entrySet()) {
+					byte[] subJrxmlBytes = entry.getValue().getBytes(StandardCharsets.UTF_8);
+					String subJasperName = stripExtension(entry.getKey()) + ".jasper";
+					compiledSubreports.put(subJasperName, compileJrxmlToBytes(stageDir, entry.getKey(), subJrxmlBytes));
+				}
+
+				String baseName = stripExtension(mainFileName);
+				File zipFile = new File(targetDir, baseName + ".zip");
+				try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(zipFile))) {
+					writeZipEntry(zos, mainFileName, mainJrxmlBytes);
+					writeZipEntry(zos, mainJasperName, mainJasperBytes);
+					for (Map.Entry<String, String> entry : subreportJrxmls.entrySet()) {
+						writeZipEntry(zos, entry.getKey(), entry.getValue().getBytes(StandardCharsets.UTF_8));
+						String subJasperName = stripExtension(entry.getKey()) + ".jasper";
+						writeZipEntry(zos, subJasperName, compiledSubreports.get(subJasperName));
+					}
+					for (Map.Entry<String, byte[]> entry : resources.entrySet()) {
+						writeZipEntry(zos, entry.getKey(), entry.getValue());
+					}
+				}
+				return zipFile;
+			} finally {
+				deleteDirectoryQuietly(stageDir);
+			}
+		}
+
+		private byte[] compileJrxmlToBytes(Path stageDir, String jrxmlFileName, byte[] jrxmlBytes)
+				throws IOException, JRException {
+			File jrxmlFile = stageDir.resolve(jrxmlFileName).toFile();
+			File jasperFile = stageDir.resolve(stripExtension(jrxmlFileName) + ".jasper").toFile();
+			Files.write(jrxmlFile.toPath(), jrxmlBytes);
+			JasperCompilerUtil.compileReport(jrxmlFile, jasperFile);
+			return Files.readAllBytes(jasperFile.toPath());
+		}
+
+		private void deleteDirectoryQuietly(Path dir) {
+			if (dir == null || !Files.exists(dir)) {
+				return;
+			}
+			try (Stream<Path> walk = Files.walk(dir)) {
+				walk.sorted(Comparator.reverseOrder()).forEach(path -> {
+					try {
+						Files.deleteIfExists(path);
+					} catch (IOException e) {
+						// ignore best-effort staging cleanup failure
+					}
+				});
+			} catch (IOException e) {
+				// ignore best-effort staging cleanup failure
+			}
 		}
 
 		private void writeZipEntry(ZipOutputStream zos, String name, byte[] bytes) throws IOException {
@@ -383,6 +464,7 @@ public class PrintFormatToJasperConverter {
 		applyAwtFontToStyle(defaultStyle, baseFont);
 		defaultStyle.setForecolor(baseColor);
 		defaultStyle.setVerticalTextAlign(VerticalTextAlignEnum.MIDDLE);
+		defaultStyle.getParagraph().setTabStopWidth(Integer.valueOf(30));
 		design.addStyle(defaultStyle);
 
 		JRDesignStyle headerStyle = new JRDesignStyle();
@@ -819,9 +901,7 @@ public class PrintFormatToJasperConverter {
 							bc.setPositionType(PositionTypeEnum.FLOAT);
 							bc.setRemoveLineWhenBlank(true);
 						}
-						if (printWhen != null) {
-							bc.setPrintWhenExpression(newExpr(printWhen));
-						}
+						bc.setPrintWhenExpression(newExpr(buildBarcodePrintWhen(fi, printWhen)));
 						detailBand.addElement(bc);
 						y += h;
 						continue;
@@ -1393,16 +1473,20 @@ public class PrintFormatToJasperConverter {
 				height = estimateFormElementHeight(item, fi);
 			}
 
-			// Coalesce consecutive plain non-affix Form fields (e.g. BPGreeting + Name / Name2 / Contact / Address)
-			// so null parts never leave static horizontal indents or blank vertical gaps that push lines out of boxes.
+			// Coalesce consecutive Form fields with matching style:
+			// 1) Multi-line address stacks (e.g. BPGreeting + Name / Name2 / Contact / C_Location_ID)
+			//    so null parts leave no static indent or blank gap.
+			// 2) Same-line document title runs (e.g. DocumentType + DocumentNo + MovementDate)
+			//    so proportional text sits cleanly adjacent with configured XSpace rather than wide static gaps.
 			if (isCoalesceableFormField(item, fi, lang, lineAligned)) {
-				List<List<FieldInfo>> blockLines = new ArrayList<List<FieldInfo>>();
-				List<FieldInfo> currentLine = new ArrayList<FieldInfo>();
-				currentLine.add(fi);
+				List<List<CoalescedSegment>> blockLines = new ArrayList<List<CoalescedSegment>>();
+				List<CoalescedSegment> currentLine = new ArrayList<CoalescedSegment>();
+				currentLine.add(new CoalescedSegment(item, fi, ""));
 				blockLines.add(currentLine);
 
 				boolean hasSuppressNull = item.isSuppressNull();
 				boolean endsWithLocation = (fi.getDisplayType() == DisplayType.Location);
+				boolean isPlainAnchor = isPlainMultiLineCoalesceable(item, fi, lang);
 				int blockCount = 1;
 				int currentLineWidth = estimateFormElementWidth(item, fi, lang, colWidth, x);
 				int blockWidth = currentLineWidth;
@@ -1422,25 +1506,29 @@ public class PrintFormatToJasperConverter {
 						if (endsWithLocation || nextFi.getDisplayType() == DisplayType.Location) {
 							break;
 						}
-						currentLine.add(nextFi);
-						currentLineWidth += nextW;
+						String sep = computeInlineSeparator(item, next, lang);
+						currentLine.add(new CoalescedSegment(next, nextFi, sep));
+						currentLineWidth += next.getXSpace() + nextW;
 						blockWidth = Math.max(blockWidth, currentLineWidth);
 						currentLineHeight = Math.max(currentLineHeight, nextH);
 						hasSuppressNull = hasSuppressNull || next.isSuppressNull();
 						blockCount++;
 						lookahead++;
 					} else {
-						if (endsWithLocation) {
+						if (endsWithLocation || !isPlainAnchor || !isPlainMultiLineCoalesceable(next, nextFi, lang)) {
+							break;
+						}
+						if (next.getXSpace() != 0) {
 							break;
 						}
 						// Only fold across newlines when at least one item suppresses nulls
-						// and either we stay within the same address-like stack.
+						// and we stay within the same plain address-like stack.
 						if (!hasSuppressNull && !next.isSuppressNull()) {
 							break;
 						}
 						blockSumHeight += nextH;
-						currentLine = new ArrayList<FieldInfo>();
-						currentLine.add(nextFi);
+						currentLine = new ArrayList<CoalescedSegment>();
+						currentLine.add(new CoalescedSegment(next, nextFi, ""));
 						blockLines.add(currentLine);
 						currentLineWidth = nextW;
 						blockWidth = Math.max(blockWidth, currentLineWidth);
@@ -1457,11 +1545,7 @@ public class PrintFormatToJasperConverter {
 					int totalH = (blockLines.size() > 1)
 							? Math.min(Math.max(DEFAULT_TEXT_HEIGHT, blockSumHeight), DEFAULT_TEXT_HEIGHT * 4)
 							: currentLineHeight;
-					// Recompute sum using last line's final height when multi-line inline items expanded it
-					if (blockLines.size() == 1) {
-						totalH = currentLineHeight;
-					}
-					String coalescedExpr = exprBuilder.buildCoalescedBlockExpression(blockLines, queryResult.getTableName());
+					String coalescedExpr = exprBuilder.buildCoalescedBlockExpression(blockLines, lang, queryResult, reportTitle);
 					JRDesignTextField tfEl = new JRDesignTextField();
 					tfEl.setX(x);
 					tfEl.setY(y);
@@ -1562,7 +1646,9 @@ public class PrintFormatToJasperConverter {
 					element.setPositionType(PositionTypeEnum.FLOAT);
 				}
 				String printWhen = exprBuilder.translateDisplayLogic(item.getDisplayLogic(), queryResult, design);
-				if (printWhen != null) {
+				if (item.isBarcode() && fi != null) {
+					element.setPrintWhenExpression(newExpr(buildBarcodePrintWhen(fi, printWhen)));
+				} else if (printWhen != null) {
 					element.setPrintWhenExpression(newExpr(printWhen));
 				}
 				band.addElement(element);
@@ -1599,7 +1685,19 @@ public class PrintFormatToJasperConverter {
 			return false;
 		}
 		int refId = fi.getDisplayType();
-		if (DisplayType.isNumeric(refId) || DisplayType.isDate(refId) || refId == DisplayType.Location) {
+		if (refId == DisplayType.Location) {
+			return false;
+		}
+		String printName = item.getPrintName(lang);
+		if (printName != null && printName.indexOf('\t') >= 0) {
+			return false;
+		}
+		return true;
+	}
+
+	private boolean isPlainMultiLineCoalesceable(MPrintFormatItem item, FieldInfo fi, Language lang) {
+		int refId = fi.getDisplayType();
+		if (DisplayType.isNumeric(refId) || DisplayType.isDate(refId)) {
 			return false;
 		}
 		if (!Util.isEmpty(item.getPrintName(lang), true) || !Util.isEmpty(item.getPrintNameSuffix(lang), true)) {
@@ -1612,7 +1710,7 @@ public class PrintFormatToJasperConverter {
 		if (nextFi == null || !next.isRelativePosition() || next.isNextPage() || next.isSetNLPosition()) {
 			return false;
 		}
-		if (next.getXSpace() != 0 || next.getYSpace() != 0 || next.getMaxWidth() > 0) {
+		if (next.getYSpace() != 0 || next.getMaxWidth() > 0) {
 			return false;
 		}
 		if (next.isLineAlignLeading() || next.isLineAlignCenter() || next.isLineAlignTrailing() || next.isFieldAlignBlock()) {
@@ -1622,14 +1720,11 @@ public class PrintFormatToJasperConverter {
 				|| !MPrintFormatItem.PRINTFORMATTYPE_Field.equals(next.getPrintFormatType())) {
 			return false;
 		}
-		int refId = nextFi.getDisplayType();
-		if (DisplayType.isNumeric(refId) || DisplayType.isDate(refId)) {
-			return false;
-		}
 		if (nextFi.getDisplayType() == DisplayType.Location && !next.isNextLine()) {
 			return false;
 		}
-		if (!Util.isEmpty(next.getPrintName(lang), true) || !Util.isEmpty(next.getPrintNameSuffix(lang), true)) {
+		String nextPrintName = next.getPrintName(lang);
+		if (nextPrintName != null && nextPrintName.indexOf('\t') >= 0) {
 			return false;
 		}
 		if (next.getAD_PrintFont_ID() != anchor.getAD_PrintFont_ID()
@@ -1649,13 +1744,32 @@ public class PrintFormatToJasperConverter {
 		return true;
 	}
 
+	private String computeInlineSeparator(MPrintFormatItem anchor, MPrintFormatItem next, Language lang) {
+		int xSpace = next.getXSpace();
+		String nextPrintName = next.getPrintName(lang);
+		boolean startsWithSpace = nextPrintName != null && nextPrintName.startsWith(" ");
+		if (xSpace <= 0) {
+			return startsWithSpace ? "" : " ";
+		}
+		float fontSize = getItemFontSize(anchor);
+		int spaces = Math.max(1, (int) Math.round(xSpace / Math.max(2.5f, fontSize * 0.35f)));
+		if (startsWithSpace && spaces > 1) {
+			spaces--;
+		}
+		StringBuilder sb = new StringBuilder(spaces);
+		for (int i = 0; i < spaces; i++) {
+			sb.append(' ');
+		}
+		return sb.toString();
+	}
+
 	private int estimateFormElementWidth(MPrintFormatItem item, FieldInfo fi, Language lang, int colWidth, int x) {
 		int remaining = Math.max(MIN_COL_WIDTH, colWidth - Math.max(0, x));
 		if (item.isTypePrintFormat() || item.isTypeBox() || item.isFieldAlignBlock()) {
-			return remaining;
+			return colWidth;
 		}
 		if (item.isBarcode()) {
-			return Math.min(100, remaining);
+			return Math.min(130, remaining);
 		}
 		if (item.isTypeImage()) {
 			return Math.min(80, remaining);
@@ -1663,7 +1777,18 @@ public class PrintFormatToJasperConverter {
 		String label = item.getPrintName(lang);
 		float fontSize = getItemFontSize(item);
 		float charWidth = 5.5f * (fontSize / 9.0f);
-		int labelWidth = (label != null && label.length() > 0) ? (int) Math.ceil(label.length() * charWidth) + 6 : 0;
+		int labelWidth = 0;
+		if (label != null && label.length() > 0) {
+			int tabIdx = label.indexOf('\t');
+			if (tabIdx >= 0) {
+				int beforeTab = (int) Math.ceil(tabIdx * charWidth);
+				int snapped = ((beforeTab / 30) + 1) * 30;
+				int afterTab = (int) Math.ceil((label.length() - tabIdx - 1) * charWidth);
+				labelWidth = snapped + afterTab + 6;
+			} else {
+				labelWidth = (int) Math.ceil(label.length() * charWidth) + 6;
+			}
+		}
 		if (MPrintFormatItem.PRINTFORMATTYPE_Text.equals(item.getPrintFormatType())) {
 			return Math.min(remaining, Math.max(MIN_COL_WIDTH, labelWidth > 0 ? labelWidth : DEFAULT_FORM_ELEMENT_WIDTH));
 		}
@@ -1822,7 +1947,16 @@ public class PrintFormatToJasperConverter {
 					}
 				}
 			} else {
-				expr = "\"" + PrintFormatExpressionBuilder.escapeJavaString(url) + "\"";
+				byte[] data = loadImageResourceBytes(url);
+				if (data != null && data.length > 0) {
+					String ext = extractExtension(url, ".png");
+					String resName = convCtx.allocateUniqueFileName(item.getName() + "_" + item.get_ID(), ext);
+					convCtx.resources.put(resName, data);
+					expr = "($P{RESOURCE_DIR} != null ? $P{RESOURCE_DIR} : \"\") + \""
+							+ PrintFormatExpressionBuilder.escapeJavaString(resName) + "\"";
+				} else {
+					expr = "\"" + PrintFormatExpressionBuilder.escapeJavaString(url) + "\"";
+				}
 			}
 		}
 
@@ -1841,13 +1975,43 @@ public class PrintFormatToJasperConverter {
 		return img;
 	}
 
+	private byte[] loadImageResourceBytes(String urlString) {
+		if (Util.isEmpty(urlString, true)) {
+			return null;
+		}
+		try {
+			if (MAttachment.isAttachmentURLPath(urlString)) {
+				AttachmentData attachmentData = MAttachment.getDataFromAttachmentURLPath(urlString);
+				return attachmentData != null ? attachmentData.data() : null;
+			}
+			if (urlString.indexOf("://") == -1) {
+				URL resourceUrl = MPrintFormatItem.class.getClassLoader().getResource(urlString);
+				if (resourceUrl == null) {
+					IResourceFinder finder = Core.getResourceFinder();
+					if (finder != null) {
+						resourceUrl = finder.getResource(urlString);
+					}
+				}
+				if (resourceUrl != null) {
+					try (InputStream is = resourceUrl.openStream()) {
+						return is.readAllBytes();
+					}
+				}
+			}
+		} catch (Exception e) {
+			log.warning("Failed to load image resource '" + urlString + "': " + e.getMessage());
+		}
+		return null;
+	}
+
 	private JRDesignElement createBarcodeElement(JasperDesign design, MPrintFormatItem item, FieldInfo fi,
 			int x, int y, int width, int height, QueryResult queryResult) {
 		String type = item.getBarcodeType();
 		if (Util.isEmpty(type, true) || fi == null) {
 			return null;
 		}
-		String codeExpr = "($F{" + fi.getFieldName() + "} != null ? String.valueOf($F{" + fi.getFieldName() + "}) : \"\")";
+		String codeExpr = "($F{" + fi.getFieldName() + "} != null && !String.valueOf($F{" + fi.getFieldName()
+				+ "}).trim().isEmpty() ? String.valueOf($F{" + fi.getFieldName() + "}).trim() : null)";
 
 		if (MPrintFormatItem.BARCODETYPE_QRCode.equals(type)) {
 			QRCodeComponent qr = new QRCodeComponent();
@@ -1857,6 +2021,7 @@ public class PrintFormatToJasperConverter {
 			comp.setY(y);
 			comp.setWidth(Math.max(20, width));
 			comp.setHeight(Math.max(20, height));
+			comp.setRemoveLineWhenBlank(true);
 			comp.setComponentKey(new ComponentKey(ComponentsExtensionsRegistryFactory.NAMESPACE, "jr", "QRCode"));
 			comp.setComponent(qr);
 			return comp;
@@ -1871,6 +2036,9 @@ public class PrintFormatToJasperConverter {
 		StandardBarbecueComponent bc = new StandardBarbecueComponent();
 		bc.setType(barbecueType);
 		bc.setCodeExpression(newExpr(codeExpr));
+		if (MPrintFormatItem.BARCODETYPE_UCC128.equals(type)) {
+			bc.setApplicationIdentifierExpression(newExpr("\"01\""));
+		}
 		bc.setDrawText(item.isPrintBarcodeText());
 		bc.setChecksumRequired(isBarcodeChecksumRequired(type));
 		JRDesignComponentElement comp = new JRDesignComponentElement(design);
@@ -1878,13 +2046,33 @@ public class PrintFormatToJasperConverter {
 		comp.setY(y);
 		comp.setWidth(Math.max(20, width));
 		comp.setHeight(Math.max(20, height));
+		comp.setRemoveLineWhenBlank(true);
 		comp.setComponentKey(new ComponentKey(ComponentsExtensionsRegistryFactory.NAMESPACE, "jr",
 				ComponentsExtensionsRegistryFactory.BARBECUE_COMPONENT_NAME));
 		comp.setComponent(bc);
 		return comp;
 	}
 
+	private String buildBarcodePrintWhen(FieldInfo fi, String displayLogicExpr) {
+		String nonBlank = "($F{" + fi.getFieldName() + "} != null && !String.valueOf($F{" + fi.getFieldName()
+				+ "}).trim().isEmpty())";
+		if (Util.isEmpty(displayLogicExpr, true)) {
+			return "Boolean.valueOf(" + nonBlank + ")";
+		}
+		return "Boolean.valueOf(" + nonBlank + " && Boolean.TRUE.equals(" + displayLogicExpr + "))";
+	}
+
 	private String mapBarbecueType(String type) {
+		if (MPrintFormatItem.BARCODETYPE_Codabar2Of7Linear.equals(type))
+			return "2of7";
+		if (MPrintFormatItem.BARCODETYPE_CodabarMonarchLinear.equals(type))
+			return "Monarch";
+		if (MPrintFormatItem.BARCODETYPE_CodabarNW_7Linear.equals(type))
+			return "NW7";
+		if (MPrintFormatItem.BARCODETYPE_CodabarUSD_4Linear.equals(type))
+			return "USD4";
+		if (MPrintFormatItem.BARCODETYPE_CodeabarLinear.equals(type))
+			return "Codabar";
 		if (MPrintFormatItem.BARCODETYPE_Code128DynamicallySwitching.equals(type))
 			return "Code128";
 		if (MPrintFormatItem.BARCODETYPE_Code128ACharacterSet.equals(type))
@@ -1901,21 +2089,37 @@ public class PrintFormatToJasperConverter {
 		if (MPrintFormatItem.BARCODETYPE_Code393Of9LinearWithChecksum.equals(type)
 				|| MPrintFormatItem.BARCODETYPE_Code393Of9LinearWOChecksum.equals(type))
 			return "3of9";
+		if (MPrintFormatItem.BARCODETYPE_Code39USD3WithChecksum.equals(type)
+				|| MPrintFormatItem.BARCODETYPE_Code39USD3WOChecksum.equals(type))
+			return "USD3";
 		if (MPrintFormatItem.BARCODETYPE_EAN13.equals(type))
 			return "EAN13";
 		if (MPrintFormatItem.BARCODETYPE_EAN128.equals(type))
 			return "EAN128";
+		if (MPrintFormatItem.BARCODETYPE_GlobalTradeItemNoGTINUCCEAN128.equals(type))
+			return "GlobalTradeItemNumber";
 		if (MPrintFormatItem.BARCODETYPE_PDF417TwoDimensional.equals(type))
 			return "PDF417";
-		if (MPrintFormatItem.BARCODETYPE_CodeabarLinear.equals(type))
-			return "Codabar";
+		if (MPrintFormatItem.BARCODETYPE_SCC_14ShippingCodeUCCEAN128.equals(type))
+			return "SCC14ShippingCode";
+		if (MPrintFormatItem.BARCODETYPE_ShipmentIDNumberUCCEAN128.equals(type))
+			return "ShipmentIdentificationNumber";
+		if (MPrintFormatItem.BARCODETYPE_SSCC_18NumberUCCEAN128.equals(type))
+			return "SSCC18";
+		if (MPrintFormatItem.BARCODETYPE_UCC128.equals(type))
+			return "UCC128";
+		if (MPrintFormatItem.BARCODETYPE_UPC_A.equals(type))
+			return "UPCA";
+		if (MPrintFormatItem.BARCODETYPE_USPostalServiceUCCEAN128.equals(type))
+			return "USPS";
 		return null;
 	}
 
 	private boolean isBarcodeChecksumRequired(String type) {
 		return MPrintFormatItem.BARCODETYPE_Code39LinearWithChecksum.equals(type)
 				|| MPrintFormatItem.BARCODETYPE_Code39WithChecksum.equals(type)
-				|| MPrintFormatItem.BARCODETYPE_Code393Of9LinearWithChecksum.equals(type);
+				|| MPrintFormatItem.BARCODETYPE_Code393Of9LinearWithChecksum.equals(type)
+				|| MPrintFormatItem.BARCODETYPE_Code39USD3WithChecksum.equals(type);
 	}
 
 	private JRDesignElement createSubreportElement(ConversionContext convCtx, JasperDesign parentDesign,
@@ -2053,8 +2257,8 @@ public class PrintFormatToJasperConverter {
 		List<PrintFormatExpressionBuilder.LabelSegment> segs = labelExpr.segments;
 		if (segs.size() == 1) {
 			PrintFormatExpressionBuilder.LabelSegment only = segs.get(0);
-			if (only.reportTime) {
-				primaryEl.setEvaluationTime(EvaluationTimeEnum.REPORT);
+			if (only.evaluationTime != EvaluationTimeEnum.NOW) {
+				primaryEl.setEvaluationTime(only.evaluationTime);
 			}
 			primaryEl.setExpression(newExpr(only.expression));
 			return Collections.emptyList();
@@ -2074,7 +2278,7 @@ public class PrintFormatToJasperConverter {
 				widths[i] = Math.max(1, totalWidth - usedWidth);
 			} else {
 				int proportional = (int) Math.round((double) totalWidth * segs.get(i).estimatedChars / Math.max(1, totalChars));
-				int minW = segs.get(i).reportTime ? Math.min(20, totalWidth / count) : 1;
+				int minW = segs.get(i).evaluationTime != EvaluationTimeEnum.NOW ? Math.min(20, totalWidth / count) : 1;
 				int maxW = Math.max(1, totalWidth - usedWidth - remainingSlots);
 				widths[i] = Math.max(minW, Math.min(proportional, maxW));
 				usedWidth += widths[i];
@@ -2108,8 +2312,8 @@ public class PrintFormatToJasperConverter {
 			} else {
 				tf.setHorizontalTextAlign(HorizontalTextAlignEnum.CENTER);
 			}
-			if (seg.reportTime) {
-				tf.setEvaluationTime(EvaluationTimeEnum.REPORT);
+			if (seg.evaluationTime != EvaluationTimeEnum.NOW) {
+				tf.setEvaluationTime(seg.evaluationTime);
 			}
 			tf.setExpression(newExpr(seg.expression));
 		}

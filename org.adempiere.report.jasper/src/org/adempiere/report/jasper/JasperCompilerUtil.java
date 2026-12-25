@@ -119,11 +119,22 @@ public final class JasperCompilerUtil {
 			throw new JRException("Unable to create output directory: " + parentDir.getAbsolutePath());
 		}
 
-		JasperReportsContext effectiveContext = context != null ? context : JASPER_REPORTS_CONTEXT;
-		JasperCompileManager manager = JasperCompileManager.getInstance(effectiveContext);
-		manager.compileToFile(jrxmlFile.getAbsolutePath(), jasperFile.getAbsolutePath());
-		jasperFile.setLastModified(jrxmlFile.lastModified()); // Synchronize Dates
-		return (JasperReport) JRLoader.loadObject(jasperFile);
+		ClassLoader cl1 = Thread.currentThread().getContextClassLoader();
+		ClassLoader cl2 = JasperReport.class.getClassLoader();
+		try {
+			if (cl2 != null && !cl2.equals(cl1)) {
+				Thread.currentThread().setContextClassLoader(cl2);
+			}
+			JasperReportsContext effectiveContext = context != null ? context : JASPER_REPORTS_CONTEXT;
+			JasperCompileManager manager = JasperCompileManager.getInstance(effectiveContext);
+			manager.compileToFile(jrxmlFile.getAbsolutePath(), jasperFile.getAbsolutePath());
+			jasperFile.setLastModified(jrxmlFile.lastModified()); // Synchronize Dates
+			return (JasperReport) JRLoader.loadObject(jasperFile);
+		} finally {
+			if (cl2 != null && !cl2.equals(cl1)) {
+				Thread.currentThread().setContextClassLoader(cl1);
+			}
+		}
 	}
 
 	/**

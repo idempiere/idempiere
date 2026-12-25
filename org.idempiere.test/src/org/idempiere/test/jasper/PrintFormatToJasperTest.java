@@ -29,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -70,6 +71,14 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 
+import net.sf.jasperreports.engine.JRPrintElement;
+import net.sf.jasperreports.engine.JRPrintImage;
+import net.sf.jasperreports.engine.JRPrintPage;
+import net.sf.jasperreports.engine.JRPrintText;
+import net.sf.jasperreports.engine.JasperPrint;
+import net.sf.jasperreports.engine.JasperReport;
+import net.sf.jasperreports.engine.util.JRLoader;
+
 /**
  * Integration tests for {@link PrintFormatToJasperConverter} and {@link PrintFormatJasperProcess}.
  */
@@ -80,6 +89,8 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 	private static final int ORDER_ID_GARDENWORLD = 108;
 	private static final int PF_INVOICE_HEADER_GW = 120;
 	private static final int INVOICE_ID_GARDENWORLD = 103;
+	private static final int PF_SHIPMENT_HEADER_GW = 122;
+	private static final int SHIPMENT_ID_GARDENWORLD = 103;
 
 	// Minimal valid 1x1 transparent PNG
 	private static final byte[] MINIMAL_PNG = Base64.getDecoder().decode(
@@ -291,6 +302,141 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			assertFalse(pi.isError(), "ReportStarter failed for Invoice Header: " + pi.getSummary());
 			assertNotNull(pi.getPDFReport(), "Expected PDF output from ReportStarter");
 			assertTrue(pi.getPDFReport().length() > 0, "Generated Invoice PDF is empty");
+		} finally {
+			rollback();
+			deleteJasperProcess(ctx, process);
+		}
+	}
+
+	@Test
+	public void testShipmentHeaderBarcodePositionAndNullLineBarcodeSuppression() throws Exception {
+		Properties ctx = Env.getCtx();
+		String trxName = getTrxName();
+		MProcess process = null;
+		try {
+			MPrintFormat pf = MPrintFormat.get(ctx, PF_SHIPMENT_HEADER_GW, false);
+			assertNotNull(pf, "GardenWorld Shipment Header (122) must exist");
+			assertTrue(pf.isForm(), "Shipment Header should be a Form print format");
+
+			PrintFormatToJasperConverter converter = new PrintFormatToJasperConverter();
+			ConversionResult result = converter.convert(ctx, pf, trxName);
+			String jrxml = result.getMainJrxml();
+			assertFalse(result.getSubreportJrxmls().isEmpty(), "Expected Shipment Line subreport");
+			String subJrxml = result.getSubreportJrxmls().values().iterator().next();
+
+			// 1. Header logo resource (images/header-logo.png) must be bundled and referenced via RESOURCE_DIR
+			assertFalse(result.getResources().isEmpty(),
+					"Expected Shipment Header logo resource (images/header-logo.png) to be bundled");
+			assertTrue(jrxml.contains("$P{RESOURCE_DIR}") && jrxml.contains("<image "),
+					"Expected bundled header logo image element in JRXML:\n" + jrxml);
+
+			// 2. Sales Order / Customer No block must preserve tabs and configure 30pt tab stops
+			assertTrue(jrxml.contains("tabStopWidth=\"30\""),
+					"Default style must configure 30pt tab stops matching StringElement.getTabPos");
+			assertTrue(jrxml.contains("Sales Order \\t:") && jrxml.contains("Customer No\\t:")
+					&& jrxml.contains("Order Reference\\t:"),
+					"Tab characters in PrintName must be preserved for colon alignment:\n" + jrxml);
+
+			// 3. Document Type + Document No + Movement Date must coalesce into one inline title textField
+			int docTypeIdx = jrxml.indexOf("$F{DocumentType}");
+			assertTrue(docTypeIdx > 0, "Missing DocumentType in Shipment Header JRXML");
+			String titleBlock = extractTextFieldBlock(jrxml, docTypeIdx);
+			assertTrue(titleBlock.contains("$F{DocumentNo}") && titleBlock.contains("$F{MovementDate}"),
+					"DocumentType, DocumentNo, and MovementDate should coalesce into one inline textField:\n" + titleBlock);
+
+			// 4. Header must emit the NW7 DocumentNo barcode above block-aligned Description
+			int bcStart = jrxml.indexOf("<componentElement");
+			int bcEnd = jrxml.indexOf("</componentElement>", bcStart);
+			assertTrue(bcStart > 0 && bcEnd > bcStart, "Missing NW7 DocumentNo barcode in Shipment Header JRXML:\n" + jrxml);
+			String bcBlock = jrxml.substring(bcStart, bcEnd);
+			assertTrue(bcBlock.contains("type=\"NW7\"") && bcBlock.contains("drawText=\"true\""),
+					"Expected NW7 barcode with drawText=true:\n" + bcBlock);
+			assertTrue(bcBlock.contains("$F{DocumentNo}") && bcBlock.contains("isRemoveLineWhenBlank=\"true\""),
+					"Expected DocumentNo barcode with blank-line removal:\n" + bcBlock);
+			assertTrue(bcBlock.contains("<printWhenExpression>") && bcBlock.contains("trim().isEmpty()"),
+					"Expected non-blank guard on header barcode:\n" + bcBlock);
+
+			// Description follows DocumentNo Barcode with IsNextLine=N and FieldAlignmentType=Block:
+			// it must wrap below the barcode at x=0, y >= barcode height, not sit to its right at y=0.
+			int descIdx = jrxml.indexOf("$F{Description}");
+			assertTrue(descIdx > 0, "Missing Description field in Shipment Header JRXML");
+			String descBlock = extractTextFieldBlock(jrxml, descIdx);
+			assertTrue(descBlock.contains("x=\"0\"") && !descBlock.contains("y=\"0\""),
+					"Block-aligned Description must wrap below the DocumentNo barcode at x=0:\n" + descBlock);
+
+			// 5. Shipment Line subreport UPC barcode (EAN128) must suppress null/blank UPC values
+			int subBcStart = subJrxml.indexOf("<componentElement");
+			int subBcEnd = subJrxml.indexOf("</componentElement>", subBcStart);
+			assertTrue(subBcStart > 0 && subBcEnd > subBcStart, "Missing UPC barcode in Shipment Line subreport");
+			String subBcBlock = subJrxml.substring(subBcStart, subBcEnd);
+			assertTrue(subBcBlock.contains("type=\"EAN128\"") && subBcBlock.contains("$F{UPC}"),
+					"Expected EAN128 UPC barcode in subreport:\n" + subBcBlock);
+			assertTrue(subBcBlock.contains("<printWhenExpression>") && subBcBlock.contains("trim().isEmpty()"),
+					"Subreport UPC barcode must suppress null/blank UPC so no bogus (01) barcode prints:\n" + subBcBlock);
+			assertTrue(subBcBlock.contains("isRemoveLineWhenBlank=\"true\""),
+					"Subreport UPC barcode must collapse blank space when suppressed:\n" + subBcBlock);
+
+			// 6. End-to-end fill against GardenWorld Shipment 600002 (M_InOut_ID=103, 1 page, null UPC on lines)
+			File runDir = writeToTempDir(result, "pf_ship_run_");
+			File mainFile = new File(runDir, result.getMainFileName());
+			process = setupJasperProcess(ctx, trxName, toFileUrl(mainFile));
+
+			ProcessInfo pi = new ProcessInfo(process.getName(), process.getAD_Process_ID());
+			pi.setClassName(ProcessUtil.JASPER_STARTER_CLASS);
+			pi.setAD_User_ID(getAD_User_ID());
+			pi.setAD_Client_ID(getAD_Client_ID());
+			pi.setPrintPreview(false);
+			pi.setExport(true);
+			pi.setExportFileExtension("JasperPrint");
+			pi.setRecord_ID(SHIPMENT_ID_GARDENWORLD);
+
+			ProcessUtil.startJavaProcess(ctx, pi, Trx.get(trxName, false), false);
+			assertFalse(pi.isError(), "ReportStarter failed for Shipment Header: " + pi.getSummary());
+			JasperPrint jp = (JasperPrint) pi.getInternalReportObject();
+			assertNotNull(jp, "Expected filled JasperPrint for Shipment Header");
+			assertEquals(1, jp.getPages().size(), "Expected single-page Delivery Note");
+
+			JRPrintPage page = jp.getPages().get(0);
+			int descY = -1;
+			boolean foundCoalescedTitle = false;
+			boolean foundPageNoText = false;
+			boolean foundHeaderLogo = false;
+			List<JRPrintImage> barcodeImages = new ArrayList<JRPrintImage>();
+			for (JRPrintElement el : page.getElements()) {
+				if (el instanceof JRPrintText) {
+					String text = ((JRPrintText) el).getFullText();
+					if (text != null) {
+						if (text.contains("This is urgent!")) {
+							descY = el.getY();
+						}
+						if (text.contains("Delivery Note") && text.contains("600002") && text.contains("- ")) {
+							foundCoalescedTitle = true;
+						}
+						if (text.contains("Page 1")) {
+							foundPageNoText = true;
+						}
+					}
+				} else if (el instanceof JRPrintImage) {
+					JRPrintImage img = (JRPrintImage) el;
+					if (img.getRenderer() != null
+							&& img.getRenderer().getClass().getName().contains("Barbecue")) {
+						barcodeImages.add(img);
+					} else if (img.getRenderer() != null && img.getY() < 80) {
+						foundHeaderLogo = true;
+					}
+				}
+			}
+			assertTrue(foundHeaderLogo, "Expected header logo image to render at top of page");
+			assertTrue(foundCoalescedTitle, "Expected Delivery Note, 600002, and date in one coalesced title element");
+			assertFalse(foundPageNoText, "@*MultiPageInfo@ must not display 'Page 1 of 1' on a single-page report");
+			assertTrue(descY > 0, "Expected 'This is urgent!' description text on page");
+			assertEquals(1, barcodeImages.size(),
+					"Expected exactly 1 barcode (DocumentNo 600002 in header; null UPC lines must be suppressed)");
+			JRPrintImage headerBarcode = barcodeImages.get(0);
+			assertTrue(headerBarcode.getY() < descY,
+					"Header barcode (y=" + headerBarcode.getY() + ") must appear above Description (y=" + descY + ")");
+			assertTrue(headerBarcode.getX() <= 40,
+					"Header barcode must be left-aligned (x=" + headerBarcode.getX() + ")");
 		} finally {
 			rollback();
 			deleteJasperProcess(ctx, process);
@@ -515,34 +661,96 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 	}
 
 	@Test
-	public void testProcessExecutionByRecordIdAndParameter() {
+	public void testProcessExecutionByRecordIdAndParameter() throws Exception {
 		Properties ctx = Env.getCtx();
 		String trxName = getTrxName();
 		Trx trx = Trx.get(trxName, false);
+		MPrintFormat simplePf = null;
+		try {
+			// 1. Toolbar flow: via Record_ID (Order_Header with Order_LineTax subreport)
+			ProcessInfo piToolbar = new ProcessInfo("Create Jasper", 0);
+			piToolbar.setClassName(PrintFormatJasperProcess.class.getName());
+			piToolbar.setRecord_ID(PF_ORDER_HEADER_TEMPLATE);
+			ProcessUtil.startJavaProcess(ctx, piToolbar, trx, false);
+			assertFalse(piToolbar.isError(), piToolbar.getSummary());
+			assertNotNull(piToolbar.getExportFile());
+			tempDirs.add(piToolbar.getExportFile().getParentFile());
+			assertTrue(piToolbar.getExportFile().length() > 0);
+			assertTrue(piToolbar.getExportFile().getName().endsWith(".zip"));
+			assertCompiledZipContainsValidJasperFiles(piToolbar.getExportFile(), 2);
 
-		// 1. Toolbar flow: via Record_ID
-		ProcessInfo piToolbar = new ProcessInfo("Create Jasper", 0);
-		piToolbar.setClassName(PrintFormatJasperProcess.class.getName());
-		piToolbar.setRecord_ID(PF_ORDER_HEADER_TEMPLATE);
-		ProcessUtil.startJavaProcess(ctx, piToolbar, trx, false);
-		assertFalse(piToolbar.isError(), piToolbar.getSummary());
-		assertNotNull(piToolbar.getExportFile());
-		tempDirs.add(piToolbar.getExportFile().getParentFile());
-		assertTrue(piToolbar.getExportFile().length() > 0);
-		assertTrue(piToolbar.getExportFile().getName().endsWith(".zip"));
+			// 2. Menu flow: via AD_PrintFormat_ID parameter
+			ProcessInfo piMenu = new ProcessInfo("Create Jasper", 0);
+			piMenu.setClassName(PrintFormatJasperProcess.class.getName());
+			piMenu.setParameter(new ProcessInfoParameter[] {
+					new ProcessInfoParameter(MPrintFormat.COLUMNNAME_AD_PrintFormat_ID,
+							Integer.valueOf(PF_ORDER_HEADER_TEMPLATE), null, null, null)
+			});
+			ProcessUtil.startJavaProcess(ctx, piMenu, trx, false);
+			assertFalse(piMenu.isError(), piMenu.getSummary());
+			assertNotNull(piMenu.getExportFile());
+			tempDirs.add(piMenu.getExportFile().getParentFile());
+			assertTrue(piMenu.getExportFile().length() > 0);
+			assertTrue(piMenu.getExportFile().getName().endsWith(".zip"));
+			assertCompiledZipContainsValidJasperFiles(piMenu.getExportFile(), 2);
 
-		// 2. Menu flow: via AD_PrintFormat_ID parameter
-		ProcessInfo piMenu = new ProcessInfo("Create Jasper", 0);
-		piMenu.setClassName(PrintFormatJasperProcess.class.getName());
-		piMenu.setParameter(new ProcessInfoParameter[] {
-				new ProcessInfoParameter(MPrintFormat.COLUMNNAME_AD_PrintFormat_ID,
-						Integer.valueOf(PF_ORDER_HEADER_TEMPLATE), null, null, null)
-		});
-		ProcessUtil.startJavaProcess(ctx, piMenu, trx, false);
-		assertFalse(piMenu.isError(), piMenu.getSummary());
-		assertNotNull(piMenu.getExportFile());
-		tempDirs.add(piMenu.getExportFile().getParentFile());
-		assertTrue(piMenu.getExportFile().length() > 0);
+			// 3. Single tabular report without subreports: process still outputs .zip with both .jrxml and .jasper
+			MTable orderTable = MTable.get(ctx, MOrder.Table_Name, trxName);
+			simplePf = new MPrintFormat(ctx, 0, trxName);
+			simplePf.setName("Simple Tabular Jasper Test " + System.nanoTime());
+			simplePf.setAD_Table_ID(orderTable.getAD_Table_ID());
+			simplePf.setAD_PrintPaper_ID(100);
+			simplePf.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
+			simplePf.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
+			simplePf.setIsForm(false);
+			simplePf.setIsTableBased(true);
+			simplePf.setIsStandardHeaderFooter(false);
+			simplePf.saveEx();
+			addColumnItem(simplePf, orderTable, MOrder.COLUMNNAME_DocumentNo, 10,
+					false, false, false, false, false, false, false, false, null);
+			simplePf.reloadItems();
+
+			ProcessInfo piSimple = new ProcessInfo("Create Jasper", 0);
+			piSimple.setClassName(PrintFormatJasperProcess.class.getName());
+			piSimple.setRecord_ID(simplePf.getAD_PrintFormat_ID());
+			ProcessUtil.startJavaProcess(ctx, piSimple, trx, false);
+			assertFalse(piSimple.isError(), piSimple.getSummary());
+			assertNotNull(piSimple.getExportFile());
+			tempDirs.add(piSimple.getExportFile().getParentFile());
+			assertTrue(piSimple.getExportFile().length() > 0);
+			assertTrue(piSimple.getExportFile().getName().endsWith(".zip"));
+			assertCompiledZipContainsValidJasperFiles(piSimple.getExportFile(), 1);
+		} finally {
+			rollback();
+			deletePrintFormat(simplePf);
+		}
+	}
+
+	private void assertCompiledZipContainsValidJasperFiles(File zipFile, int expectedJrxmlCount) throws Exception {
+		Set<String> entryNames = new HashSet<String>();
+		try (ZipFile zf = new ZipFile(zipFile)) {
+			zf.stream().map(ZipEntry::getName).forEach(entryNames::add);
+			List<String> jrxmlEntries = new ArrayList<String>();
+			for (String name : entryNames) {
+				if (name.endsWith(".jrxml")) {
+					jrxmlEntries.add(name);
+				}
+			}
+			assertEquals(expectedJrxmlCount, jrxmlEntries.size(),
+					"Unexpected .jrxml count in archive: " + entryNames);
+			for (String jrxmlName : jrxmlEntries) {
+				String jasperName = jrxmlName.substring(0, jrxmlName.length() - ".jrxml".length()) + ".jasper";
+				assertTrue(entryNames.contains(jasperName),
+						"Missing compiled " + jasperName + " in archive: " + entryNames);
+				ZipEntry jasperEntry = zf.getEntry(jasperName);
+				assertNotNull(jasperEntry);
+				try (InputStream is = zf.getInputStream(jasperEntry)) {
+					JasperReport compiled = (JasperReport) JRLoader.loadObject(is);
+					assertNotNull(compiled, "Failed to load compiled JasperReport: " + jasperName);
+					assertNotNull(compiled.getName());
+				}
+			}
+		}
 	}
 
 	@Test
@@ -811,6 +1019,12 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			rollback();
 			deletePrintFormat(pf);
 		}
+	}
+
+	private String extractTextFieldBlock(String jrxml, String marker) {
+		int innerIdx = jrxml.indexOf(marker);
+		assertTrue(innerIdx >= 0, "Missing expected marker '" + marker + "' in JRXML:\n" + jrxml);
+		return extractTextFieldBlock(jrxml, innerIdx);
 	}
 
 	private String extractTextFieldBlock(String jrxml, int innerIdx) {
@@ -1255,11 +1469,11 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 					"Subreport query must enforce role/org access filtering:\n" + subJrxml);
 
 			// 2. Form on a table/view without a resolvable key column must fail instead of emitting unfiltered SQL
-			MTable rvFactAcct = MTable.get(ctx, "RV_Fact_Acct", trxName);
-			assertNotNull(rvFactAcct, "RV_Fact_Acct table must exist");
+			MTable rvFactAcctDay = MTable.get(ctx, "RV_Fact_Acct_Day", trxName);
+			assertNotNull(rvFactAcctDay, "RV_Fact_Acct_Day table must exist");
 			unkeyedForm = new MPrintFormat(ctx, 0, trxName);
 			unkeyedForm.setName("Test Unkeyed Form " + System.nanoTime());
-			unkeyedForm.setAD_Table_ID(rvFactAcct.getAD_Table_ID());
+			unkeyedForm.setAD_Table_ID(rvFactAcctDay.getAD_Table_ID());
 			unkeyedForm.setAD_PrintPaper_ID(100);
 			unkeyedForm.setAD_PrintColor_ID(getDefaultPrintColorId(ctx, trxName));
 			unkeyedForm.setAD_PrintFont_ID(getDefaultPrintFontId(ctx, trxName));
@@ -1648,20 +1862,15 @@ public class PrintFormatToJasperTest extends AbstractTestCase {
 			ConversionResult result = converter.convert(ctx, pf, trxName);
 			String jrxml = result.getMainJrxml();
 
-			// @*MultiPageInfo@ must split into NOW ("Page <PAGE_NUMBER> of ") + Report ("<PAGE_NUMBER>")
+			// @*MultiPageInfo@ must evaluate at Master time using MASTER_TOTAL_PAGES > 1 so single-page reports stay blank
 			int pageKeyIdx = jrxml.indexOf("str(\"Page\")");
 			assertTrue(pageKeyIdx > 0, "@*MultiPageInfo@ must expand to localized Page/of page counter:\n" + jrxml);
-			String mpNowBlock = extractTextFieldBlock(jrxml, pageKeyIdx);
-			assertFalse(mpNowBlock.contains("evaluationTime=\"Report\""),
-					"Current-page half of @*MultiPageInfo@ must evaluate at NOW time:\n" + mpNowBlock);
-			assertTrue(mpNowBlock.contains("str(\"of\")") && mpNowBlock.contains("$V{PAGE_NUMBER}"),
-					"Current-page half of @*MultiPageInfo@ must include Page, PAGE_NUMBER, and of:\n" + mpNowBlock);
-			int mpNowEnd = jrxml.indexOf("</textField>", pageKeyIdx);
-			int mpRepStart = jrxml.indexOf("<textField", mpNowEnd);
-			int mpRepEnd = jrxml.indexOf("</textField>", mpRepStart);
-			String mpRepBlock = jrxml.substring(mpRepStart, mpRepEnd);
-			assertTrue(mpRepBlock.contains("evaluationTime=\"Report\"") && mpRepBlock.contains("$V{PAGE_NUMBER}"),
-					"Total-page half of @*MultiPageInfo@ must evaluate at Report time:\n" + mpRepBlock);
+			String mpBlock = extractTextFieldBlock(jrxml, pageKeyIdx);
+			assertTrue(mpBlock.contains("evaluationTime=\"Master\""),
+					"@*MultiPageInfo@ must evaluate at Master time:\n" + mpBlock);
+			assertTrue(mpBlock.contains("$V{MASTER_TOTAL_PAGES}") && mpBlock.contains(".intValue() > 1")
+					&& mpBlock.contains("$V{MASTER_CURRENT_PAGE}") && mpBlock.contains("str(\"of\")"),
+					"@*MultiPageInfo@ must check MASTER_TOTAL_PAGES > 1 and format MASTER_CURRENT_PAGE of MASTER_TOTAL_PAGES:\n" + mpBlock);
 
 			// @*Header@ must reference HEADER_INFO with fallback to AD_USER_NAME@AD_CLIENT_NAME.AD_ORG_NAME
 			assertTrue(jrxml.contains("$P{HEADER_INFO}") && jrxml.contains("$P{AD_USER_NAME}")

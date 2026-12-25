@@ -41,8 +41,11 @@ import org.compiere.process.SvrProcess;
 import org.compiere.util.CLogger;
 import org.compiere.util.Msg;
 
+import net.sf.jasperreports.engine.JRException;
+
 /**
- * Process to generate JasperReports JRXML design file(s) from an {@link MPrintFormat}.
+ * Process to generate JasperReports JRXML design file(s) and compiled {@code .jasper}
+ * binary file(s) from an {@link MPrintFormat}.
  * Can be invoked from the Print Format window toolbar (using {@code Record_ID})
  * or as a standalone menu process (using {@code AD_PrintFormat_ID} parameter).
  * <p>
@@ -108,7 +111,13 @@ public class PrintFormatJasperProcess extends SvrProcess {
 		File tempDir = Files.createTempDirectory(TEMP_DIR_PREFIX + printFormat.get_ID() + "_").toFile();
 		File outputFile;
 		try {
-			outputFile = result.writeOutputFile(tempDir);
+			outputFile = result.writeCompiledOutputFile(tempDir);
+		} catch (JRException e) {
+			deleteRecursively(tempDir.toPath());
+			String detail = JasperCompilerUtil.formatCompileError(e);
+			log.log(Level.WARNING, "Failed to compile generated JRXML for " + printFormat.getName() + ": " + detail, e);
+			throw new AdempiereException(getMessageOrDefault("JasperCompileFailed", "Failed to compile generated JRXML")
+					+ ": " + detail, e);
 		} catch (Exception e) {
 			deleteRecursively(tempDir.toPath());
 			throw e;

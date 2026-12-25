@@ -30,7 +30,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
-import java.util.logging.Level;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -231,7 +230,7 @@ class PrintFormatQueryBuilder {
 					if (item.isPrinted() || item.isGroupBy() || item.getSortNo() != 0) {
 						String sqlExpr = script.trim().substring(SQL_SCRIPT_PREFIX.length()).trim();
 						if (!Util.isEmpty(sqlExpr, true)) {
-							sqlExpr = replaceContextParams(sqlExpr);
+							sqlExpr = replaceContextParams(sqlExpr, "Script of " + item.getName());
 							if (translateTablePattern != null) {
 								sqlExpr = translateTablePattern.matcher(sqlExpr).replaceAll(queryTableName);
 							}

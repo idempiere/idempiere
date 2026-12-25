@@ -39,6 +39,7 @@ import org.compiere.util.Util;
 
 import net.sf.jasperreports.engine.JRParameter;
 import net.sf.jasperreports.engine.design.JasperDesign;
+import net.sf.jasperreports.engine.type.EvaluationTimeEnum;
 
 /**
  * Generates Java 1.5-compatible, Jaspersoft Studio-safe JRXML expressions
@@ -58,20 +59,20 @@ class PrintFormatExpressionBuilder {
 	 */
 	static final class LabelSegment {
 		final String expression;
-		final boolean reportTime;
+		final EvaluationTimeEnum evaluationTime;
 		final int estimatedChars;
 
-		LabelSegment(String expression, boolean reportTime, int estimatedChars) {
+		LabelSegment(String expression, EvaluationTimeEnum evaluationTime, int estimatedChars) {
 			this.expression = expression;
-			this.reportTime = reportTime;
+			this.evaluationTime = evaluationTime != null ? evaluationTime : EvaluationTimeEnum.NOW;
 			this.estimatedChars = Math.max(1, estimatedChars);
 		}
 	}
 
 	/**
-	 * Result of building a label expression that may require report-time evaluation
-	 * for {@code @*PageCount@} (either as a single text field or split into adjacent
-	 * immediate and report-evaluated text fields).
+	 * Result of building a label expression that may require report-time or master-time evaluation
+	 * for {@code @*PageCount@} / {@code @*MultiPageInfo@} (either as a single text field or split
+	 * into adjacent text fields).
 	 */
 	static final class LabelExpression {
 		final List<LabelSegment> segments;
@@ -80,9 +81,9 @@ class PrintFormatExpressionBuilder {
 			this.segments = segments;
 		}
 
-		static LabelExpression single(String expr, boolean reportTime, int estimatedChars) {
+		static LabelExpression single(String expr, EvaluationTimeEnum evaluationTime, int estimatedChars) {
 			List<LabelSegment> list = new ArrayList<LabelSegment>(1);
-			list.add(new LabelSegment(expr, reportTime, estimatedChars));
+			list.add(new LabelSegment(expr, evaluationTime, estimatedChars));
 			return new LabelExpression(list);
 		}
 
@@ -92,6 +93,21 @@ class PrintFormatExpressionBuilder {
 
 		boolean isSplit() {
 			return segments.size() > 1;
+		}
+	}
+
+	/**
+	 * One item inside a coalesced Form field block (same-line or stacked address lines).
+	 */
+	static final class CoalescedSegment {
+		final MPrintFormatItem item;
+		final FieldInfo fieldInfo;
+		final String separatorBefore;
+
+		CoalescedSegment(MPrintFormatItem item, FieldInfo fieldInfo, String separatorBefore) {
+			this.item = item;
+			this.fieldInfo = fieldInfo;
+			this.separatorBefore = separatorBefore != null ? separatorBefore : " ";
 		}
 	}
 
@@ -121,25 +137,58 @@ class PrintFormatExpressionBuilder {
 
 	/**
 	 * Build label expression parts, separating {@code @*PageCount@} into report-time
-	 * segment(s) so it evaluates to total pages while immediate tokens (such as {@code @*Page@}
-	 * or field references) on either or both sides still evaluate at current-page time.
+	 * segment(s) and evaluating {@code @*MultiPageInfo@} at master time (using
+	 * {@code MASTER_CURRENT_PAGE} / {@code MASTER_TOTAL_PAGES} so single-page reports
+	 * suppress page numbers, matching {@code Page.java}).
 	 */
 	LabelExpression buildLabelExpressionParts(MPrintFormatItem item, MColumn column, Language lang,
 			QueryResult queryResult, String reportTitle) {
 		String printName = normalizeLabelTemplate(item, lang);
-		if (MULTI_PAGE_INFO_TOKEN_PATTERN.matcher(printName).find()) {
-			printName = MULTI_PAGE_INFO_TOKEN_PATTERN.matcher(printName)
-					.replaceAll("@*MsgPage@ @*Page@ @*MsgOf@ @*PageCount@");
+		Matcher mpMatcher = MULTI_PAGE_INFO_TOKEN_PATTERN.matcher(printName);
+		List<int[]> mpRanges = new ArrayList<int[]>();
+		while (mpMatcher.find()) {
+			mpRanges.add(new int[] { mpMatcher.start(), mpMatcher.end() });
 		}
 		Matcher pcMatcher = PAGE_COUNT_TOKEN_PATTERN.matcher(printName);
 		List<int[]> pcRanges = new ArrayList<int[]>();
 		while (pcMatcher.find()) {
 			pcRanges.add(new int[] { pcMatcher.start(), pcMatcher.end() });
 		}
+
+		if (pcRanges.isEmpty() && !mpRanges.isEmpty()) {
+			if (!containsImmediateToken(printName, queryResult)) {
+				return LabelExpression.single(
+						buildTokenizedExpression(printName, lang, queryResult, reportTitle, false),
+						EvaluationTimeEnum.MASTER, estimateRenderedChars(printName));
+			}
+			List<LabelSegment> segs = new ArrayList<LabelSegment>(mpRanges.size() * 2 + 1);
+			int cursor = 0;
+			for (int[] range : mpRanges) {
+				if (range[0] > cursor) {
+					String nowPart = printName.substring(cursor, range[0]);
+					segs.add(new LabelSegment(
+							buildTokenizedExpression(nowPart, lang, queryResult, reportTitle, false),
+							EvaluationTimeEnum.NOW, estimateRenderedChars(nowPart)));
+				}
+				String mpPart = printName.substring(range[0], range[1]);
+				segs.add(new LabelSegment(
+						buildTokenizedExpression(mpPart, lang, queryResult, reportTitle, false),
+						EvaluationTimeEnum.MASTER, 12));
+				cursor = range[1];
+			}
+			if (cursor < printName.length()) {
+				String tailPart = printName.substring(cursor);
+				segs.add(new LabelSegment(
+						buildTokenizedExpression(tailPart, lang, queryResult, reportTitle, false),
+						EvaluationTimeEnum.NOW, estimateRenderedChars(tailPart)));
+			}
+			return LabelExpression.of(segs);
+		}
+
 		if (pcRanges.isEmpty()) {
 			return LabelExpression.single(
 					buildLabelExpression(item, column, lang, queryResult, reportTitle),
-					false, printName.length());
+					EvaluationTimeEnum.NOW, printName.length());
 		}
 
 		if (pcRanges.size() == 1) {
@@ -153,7 +202,7 @@ class PrintFormatExpressionBuilder {
 			if (!hasImmediateBefore && !hasImmediateAfter) {
 				return LabelExpression.single(
 						buildTokenizedExpression(printName, lang, queryResult, reportTitle, true),
-						true, estimateRenderedChars(printName));
+						EvaluationTimeEnum.REPORT, estimateRenderedChars(printName));
 			}
 
 			if (hasImmediateBefore && !hasImmediateAfter) {
@@ -161,10 +210,10 @@ class PrintFormatExpressionBuilder {
 				List<LabelSegment> segs = new ArrayList<LabelSegment>(2);
 				segs.add(new LabelSegment(
 						buildTokenizedExpression(before, lang, queryResult, reportTitle, false),
-						false, estimateRenderedChars(before)));
+						EvaluationTimeEnum.NOW, estimateRenderedChars(before)));
 				segs.add(new LabelSegment(
 						buildTokenizedExpression(reportTemplate, lang, queryResult, reportTitle, true),
-						true, estimateRenderedChars(reportTemplate)));
+						EvaluationTimeEnum.REPORT, estimateRenderedChars(reportTemplate)));
 				return LabelExpression.of(segs);
 			}
 
@@ -173,10 +222,10 @@ class PrintFormatExpressionBuilder {
 				List<LabelSegment> segs = new ArrayList<LabelSegment>(2);
 				segs.add(new LabelSegment(
 						buildTokenizedExpression(reportTemplate, lang, queryResult, reportTitle, true),
-						true, estimateRenderedChars(reportTemplate)));
+						EvaluationTimeEnum.REPORT, estimateRenderedChars(reportTemplate)));
 				segs.add(new LabelSegment(
 						buildTokenizedExpression(after, lang, queryResult, reportTitle, false),
-						false, estimateRenderedChars(after)));
+						EvaluationTimeEnum.NOW, estimateRenderedChars(after)));
 				return LabelExpression.of(segs);
 			}
 		}
@@ -186,7 +235,7 @@ class PrintFormatExpressionBuilder {
 		if (!containsImmediateToken(printName, queryResult)) {
 			return LabelExpression.single(
 					buildTokenizedExpression(printName, lang, queryResult, reportTitle, true),
-					true, estimateRenderedChars(printName));
+					EvaluationTimeEnum.REPORT, estimateRenderedChars(printName));
 		}
 
 		List<LabelSegment> segs = new ArrayList<LabelSegment>(pcRanges.size() * 2 + 1);
@@ -196,19 +245,19 @@ class PrintFormatExpressionBuilder {
 				String nowPart = printName.substring(cursor, range[0]);
 				segs.add(new LabelSegment(
 						buildTokenizedExpression(nowPart, lang, queryResult, reportTitle, false),
-						false, estimateRenderedChars(nowPart)));
+						EvaluationTimeEnum.NOW, estimateRenderedChars(nowPart)));
 			}
 			String pcPart = printName.substring(range[0], range[1]);
 			segs.add(new LabelSegment(
 					buildTokenizedExpression(pcPart, lang, queryResult, reportTitle, true),
-					true, 3));
+					EvaluationTimeEnum.REPORT, 3));
 			cursor = range[1];
 		}
 		if (cursor < printName.length()) {
 			String tailPart = printName.substring(cursor);
 			segs.add(new LabelSegment(
 					buildTokenizedExpression(tailPart, lang, queryResult, reportTitle, false),
-					false, estimateRenderedChars(tailPart)));
+					EvaluationTimeEnum.NOW, estimateRenderedChars(tailPart)));
 		}
 		return LabelExpression.of(segs);
 	}
@@ -253,14 +302,16 @@ class PrintFormatExpressionBuilder {
 			return "\"\"";
 		}
 
-		// Normalize tabs in PrintName so PDF rendering doesn't collapse them
-		String normalizedPrintName = printName.replace('\t', ' ');
+		// Preserve tabs so JasperReports tab stops (30pt, matching StringElement.getTabPos) align colons
+		if (printName.indexOf('\t') >= 0) {
+			return "\"" + escapeJavaString(printName) + "\"";
+		}
 
 		// Custom text: use str() if a matching translation key exists, otherwise preserve literal
-		if (lang != null && Msg.hasTranslation(lang.getAD_Language(), normalizedPrintName.trim())) {
-			return buildStrExpression(normalizedPrintName.trim(), normalizedPrintName);
+		if (lang != null && Msg.hasTranslation(lang.getAD_Language(), printName.trim())) {
+			return buildStrExpression(printName.trim(), printName);
 		}
-		return "\"" + escapeJavaString(normalizedPrintName) + "\"";
+		return "\"" + escapeJavaString(printName) + "\"";
 	}
 
 	private boolean containsImmediateToken(String segment, QueryResult queryResult) {
@@ -320,7 +371,9 @@ class PrintFormatExpressionBuilder {
 				parts.add("($P{COPY_INFO} != null ? $P{COPY_INFO} : \"\")");
 			} else if ("*MultiPageInfo".equalsIgnoreCase(token)) {
 				parts.add("($P{MULTI_PAGE_INFO} != null && $P{MULTI_PAGE_INFO}.length() > 0 ? $P{MULTI_PAGE_INFO} : "
-						+ buildStrExpression("Page", "Page") + " + \" \" + String.valueOf($V{PAGE_NUMBER}))");
+						+ "($V{MASTER_TOTAL_PAGES} != null && $V{MASTER_TOTAL_PAGES}.intValue() > 1 ? "
+						+ buildStrExpression("Page", "Page") + " + \" \" + String.valueOf($V{MASTER_CURRENT_PAGE}) + \" \" + "
+						+ buildStrExpression("of", "of") + " + \" \" + String.valueOf($V{MASTER_TOTAL_PAGES}) : \"\"))");
 			} else {
 				FieldInfo fi = queryResult != null ? queryResult.getFieldByColumnName(token) : null;
 				if (fi != null) {
@@ -395,31 +448,48 @@ class PrintFormatExpressionBuilder {
 	}
 
 	/**
-	 * Build a single multi-line Java 1.5-compatible expression for a coalesced Form block
-	 * (such as an address stack: {@code BPGreeting + Name / Name2 / BPContactGreeting + Title + ContactName / C_Location_ID}).
-	 * Inline items on the same line are separated by a single space; non-empty lines are separated by {@code \n}.
-	 * Null or whitespace-only values are skipped cleanly so there is no leading indent or blank line gap.
+	 * Build a single Java 1.5-compatible expression for a coalesced Form block
+	 * (such as an address stack or an inline document title row like
+	 * {@code DocumentType + DocumentNo + MovementDate}).
+	 * Inline items on the same line use their configured separator; non-empty lines
+	 * are separated by {@code \n}. Null or whitespace-only values are skipped cleanly.
 	 */
-	String buildCoalescedBlockExpression(List<List<FieldInfo>> lines, String tableName) {
+	String buildCoalescedBlockExpression(List<List<CoalescedSegment>> lines, Language lang,
+			QueryResult queryResult, String reportTitle) {
+		String tableName = queryResult.getTableName();
 		List<String> lineConds = new ArrayList<String>();
 		List<String> lineExprs = new ArrayList<String>();
 
-		for (List<FieldInfo> line : lines) {
+		for (List<CoalescedSegment> line : lines) {
 			if (line == null || line.isEmpty()) {
 				continue;
 			}
 			List<String> itemConds = new ArrayList<String>();
 			List<String> itemVals = new ArrayList<String>();
-			for (FieldInfo fi : line) {
+			List<String> itemSeps = new ArrayList<String>();
+			for (CoalescedSegment seg : line) {
+				MPrintFormatItem segItem = seg.item;
+				FieldInfo fi = seg.fieldInfo;
 				String ref = "$F{" + fi.getFieldName() + "}";
 				String cond = (fi.getValueClass() == String.class)
 						? "(" + ref + " != null && " + ref + ".trim().length() > 0)"
 						: "(" + ref + " != null)";
-				String val = (fi.getValueClass() == String.class && !usesColumnLookup(fi))
-						? ref + ".trim()"
-						: buildRawOrLookupExpression(fi, tableName);
+				String printName = segItem != null ? segItem.getPrintName(lang) : null;
+				String suffix = segItem != null ? segItem.getPrintNameSuffix(lang) : null;
+				boolean hasAffix = !Util.isEmpty(printName, false) || !Util.isEmpty(suffix, false);
+				String val;
+				if (hasAffix) {
+					val = buildFormFieldExpression(segItem, fi, lang, queryResult, reportTitle);
+				} else if (DisplayType.isDate(fi.getDisplayType()) || DisplayType.isNumeric(fi.getDisplayType())) {
+					val = buildFormattedValueStringExpression(segItem, fi, tableName);
+				} else if (fi.getValueClass() == String.class && !usesColumnLookup(fi)) {
+					val = ref + ".trim()";
+				} else {
+					val = buildRawOrLookupExpression(fi, tableName);
+				}
 				itemConds.add(cond);
 				itemVals.add(val);
+				itemSeps.add(seg.separatorBefore);
 			}
 
 			String lineCond = joinConditionsOr(itemConds);
@@ -436,8 +506,9 @@ class PrintFormatExpressionBuilder {
 						lb.append("(").append(itemConds.get(i)).append(" ? ").append(itemVals.get(i)).append(" : \"\")");
 					} else {
 						String prevAny = joinConditionsOr(itemConds.subList(0, i));
+						String sepLiteral = "\"" + escapeJavaString(itemSeps.get(i)) + "\"";
 						lb.append("(").append(itemConds.get(i)).append(" ? (").append(prevAny)
-								.append(" ? \" \" : \"\") + ").append(itemVals.get(i)).append(" : \"\")");
+								.append(" ? ").append(sepLiteral).append(" : \"\") + ").append(itemVals.get(i)).append(" : \"\")");
 					}
 				}
 				lineExpr = lb.toString();
