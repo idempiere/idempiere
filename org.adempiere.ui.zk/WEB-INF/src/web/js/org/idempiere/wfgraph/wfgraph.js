@@ -936,14 +936,15 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 		}
 		var t = el('text', { 'class': 'wf-seq-badge-text', 'x': exit.x, 'y': exit.y + 3.5 }, g);
 		t.textContent = String(edge.seq);
-		// touch: badges are tappable and open the edge menu (desktop
-		// keeps them click-through so line clicks keep working)
-		if (openMenuFn && isCoarsePointer()) {
+		// badges open the edge menu on click/tap when the editor menu is enabled
+		if (openMenuFn) {
+			g.classList.add('wf-clickable');
 			g.addEventListener('click', function (cev) {
 				cev.stopPropagation();
 				if (isClickSuppressed())
 					return;
-				openMenuFn(g, cev);
+				if (!consumeJustClosed('edge:' + edge.id))
+					openMenuFn(g, cev);
 			});
 		}
 	}
@@ -1089,7 +1090,7 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 			var hint = document.createElement('span');
 			hint.className = 'wf-hint';
 			hint.style.cssText = 'margin-left:auto;color:#57606a;';
-			hint.textContent = opts.hint || 'Drag nodes to move • Right-click for actions';
+			hint.textContent = opts.hint || 'Drag nodes to move • Click for actions';
 			bar.appendChild(hint);
 		}
 		root.appendChild(bar);
@@ -1098,6 +1099,19 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 	/* --- Client side menus and connect-by-drag (setup editor) ------------ */
 
 	var openMenu = null;
+	var justClosedOwner = null;
+	var justClosedAt = 0;
+
+	/* True (once) when the menu for ownerKey was just closed on pointerdown,
+	 * so clicking the same node/edge toggles its menu closed instead of
+	 * immediately reopening it. */
+	function consumeJustClosed(ownerKey) {
+		if (ownerKey && justClosedOwner === ownerKey && (Date.now() - justClosedAt) < 400) {
+			justClosedOwner = null;
+			return true;
+		}
+		return false;
+	}
 
 	/* Clicks arriving right after a long press, a node drag or a connect
 	 * gesture belong to that gesture (touch fires click on pointer up), so
@@ -1127,7 +1141,7 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 		];
 		if (node.editable !== false) {
 			if (node.pinned) {
-				items.push({ label: opts.menuUnpinPosition || 'Release position', action: 'unpinPosition' });
+				items.push({ label: opts.menuUnpinPosition || 'Unpin position', action: 'unpinPosition' });
 			} else {
 				items.push({ label: opts.menuPinPosition || 'Pin position', action: 'pinPosition' });
 			}
@@ -1157,8 +1171,8 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 		return items;
 	}
 
-	/* Open a floating client menu at (x, y), clamped into the viewport. */
-	function showMenu(items, x, y, onPick) {
+	/* Open a floating client menu near (x, y), clamped into the viewport. */
+	function showMenu(items, x, y, onPick, ownerKey) {
 		hideMenu();
 		var menu = document.createElement('div');
 		menu.style.cssText = 'position:fixed;z-index:100000;min-width:150px;background:#fff;'
@@ -1186,19 +1200,25 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 			})(items[i]);
 		}
 		document.body.appendChild(menu);
-		// keep the menu inside the viewport
+		// offset slightly from the pointer so a double click lands on the
+		// underlying node/edge rather than the first menu item, and keep
+		// the menu inside the viewport
+		var mx = x + 4, my = y + 4;
 		var w = menu.offsetWidth, h = menu.offsetHeight;
-		if (x + w > window.innerWidth - 8)
-			x = Math.max(8, window.innerWidth - w - 8);
-		if (y + h > window.innerHeight - 8)
-			y = Math.max(8, window.innerHeight - h - 8);
-		menu.style.left = x + 'px';
-		menu.style.top = y + 'px';
+		if (mx + w > window.innerWidth - 8)
+			mx = Math.max(8, x - w - 4);
+		if (my + h > window.innerHeight - 8)
+			my = Math.max(8, y - h - 4);
+		menu.style.left = mx + 'px';
+		menu.style.top = my + 'px';
 		openMenu = {
 			el: menu,
+			ownerKey: ownerKey || null,
 			close: function (ev) {
 				if (ev && menu.contains(ev.target))
 					return;
+				justClosedOwner = ownerKey || null;
+				justClosedAt = Date.now();
 				hideMenu();
 			}
 		};
@@ -1225,61 +1245,20 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 		openMenu = null;
 	}
 
-	/* True on touch-first devices (phones, most tablets): hover, right
-	 * click, double click and precise 1px targets cannot be relied on, so
-	 * touch alternatives (long press, second tap, always visible ports and
-	 * tappable chips) are enabled. Desktop behaviour is unchanged. */
+	/* True on touch-first devices (phones, most tablets): hover cannot be
+	 * relied on, so touch alternatives (larger hit targets and always
+	 * visible ports) are enabled. */
 	function isCoarsePointer() {
 		return !!(window.matchMedia && window.matchMedia('(pointer:coarse)').matches);
 	}
 
-	/* Long press gesture for touch/pen: fires fn once after delay ms while
-	 * the pointer stays within tolerance px. Mouse is ignored entirely
-	 * (it has contextmenu and hover), so desktop behaviour is unchanged.
-	 * fn receives {clientX, clientY, pid}. */
-	function addLongPress(target, fn, delay) {
-		var timer = null, sx = 0, sy = 0, pid = null;
-		function cancel() {
-			if (timer) { clearTimeout(timer); timer = null; }
-			pid = null;
-		}
-		target.addEventListener('pointerdown', function (ev) {
-			if (ev.pointerType === 'mouse')
-				return;
-			cancel();
-			sx = ev.clientX; sy = ev.clientY; pid = ev.pointerId;
-			var cx = sx, cy = sy, cpid = pid;
-			timer = setTimeout(function () {
-				timer = null;
-				noteSuppressingGesture();
-				fn({ clientX: cx, clientY: cy, pid: cpid });
-			}, delay || 550);
-		});
-		target.addEventListener('pointermove', function (ev) {
-			if (timer && ev.pointerId === pid
-					&& Math.abs(ev.clientX - sx) + Math.abs(ev.clientY - sy) > 10)
-				cancel();
-		});
-		target.addEventListener('pointerup', cancel);
-		target.addEventListener('pointercancel', cancel);
-	}
-
-	/* Open the node menu at the event position. */
-	function showNodeMenuClient(node, ev, opts, wgt) {
-		var x = ev && ev.clientX !== undefined ? ev.clientX : window.innerWidth / 2;
-		var y = ev && ev.clientY !== undefined ? ev.clientY : window.innerHeight / 2;
-		showMenu(nodeMenuItems(node, opts, wgt), x, y, function (item) {
-			menuAction(wgt, 'node', node.id, item.action);
-		});
-	}
-
-	/* Open an edge menu below a target rectangle. */
-	function showMenuAt(rect, items) {
-		var x = rect ? rect.left + rect.width / 2 : window.innerWidth / 2;
+	/* Open a menu below a target rectangle. */
+	function showMenuAt(rect, items, ownerKey) {
+		var x = rect ? rect.left : window.innerWidth / 2;
 		var y = rect ? rect.bottom + 4 : window.innerHeight / 2;
 		showMenu(items, x, y, function (item) {
 			menuAction(item.kind ? item.wgt : null, item.kind, item.id, item.action);
-		});
+		}, ownerKey);
 	}
 
 	/* Convert client pixels to svg coordinates. */
@@ -1291,8 +1270,19 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 		return ctm ? pt.matrixTransform(ctm.inverse()) : { x: clientX, y: clientY };
 	}
 
+	/* Match pointer events belonging to the active gesture. Some desktop
+	 * compositors / remote-display stacks report a different pointerId on
+	 * mouse/pen pointermove than on pointerdown/pointerup; keep strict
+	 * pointerId matching for multi-touch and ignore pointerId mismatches
+	 * for non-touch pointers. */
+	function samePointer(ev, gestureType, gesturePid) {
+		if (gestureType === 'touch')
+			return ev.pointerId === gesturePid;
+		return ev.pointerType !== 'touch';
+	}
+
 	/* Drag a new transition from a node port to a target node. */
-	function startConnect(g, port, node, layer, svg, model, opts, wgt, pid, portLayer) {
+	function startConnect(g, port, node, layer, svg, model, opts, wgt, pid, ptype, portLayer) {
 		var fromX = node.x + model.nodeW;
 		var fromY = node.y + model.nodeH / 2;
 		var line = el('path', {
@@ -1301,6 +1291,7 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 		}, svg);
 		var hovered = null;
 		var targetPort = null;
+		var dragged = false;
 		function highlight(target) {
 			if (hovered === target)
 				return;
@@ -1330,22 +1321,24 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 		function nodeAt(p) {
 			for (var i = 0; i < model.nodes.length; i++) {
 				var n = model.nodes[i];
-				if (n.id !== node.id && p.x >= n.x && p.x <= n.x + model.nodeW
+				if ((n.id !== node.id || dragged) && p.x >= n.x && p.x <= n.x + model.nodeW
 						&& p.y >= n.y && p.y <= n.y + model.nodeH)
 					return n;
 			}
 			return null;
 		}
 		function onMove(ev) {
-			if (ev.pointerId !== pid)
+			if (!samePointer(ev, ptype, pid))
 				return;
 			ev.preventDefault();
 			var p = clientToSvg(svg, ev.clientX, ev.clientY);
+			if (!dragged && Math.hypot(p.x - fromX, p.y - fromY) > 16)
+				dragged = true;
 			line.setAttribute('d', 'M ' + fromX + ' ' + fromY + ' L ' + p.x + ' ' + p.y);
 			highlight(nodeAt(p));
 		}
 		function onUp(ev) {
-			if (ev.pointerId !== pid)
+			if (!samePointer(ev, ptype, pid))
 				return;
 			noteSuppressingGesture();
 			var p = clientToSvg(svg, ev.clientX, ev.clientY);
@@ -1355,7 +1348,7 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 				sendEvent(wgt, 'onEdgeCreate', { fromId: node.id, toId: target.id });
 		}
 		function onCancel(ev) {
-			if (ev.pointerId !== pid)
+			if (!samePointer(ev, ptype, pid))
 				return;
 			noteSuppressingGesture();
 			cleanup();
@@ -1365,9 +1358,9 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 				cleanup();
 		}
 		function cleanup() {
-			window.removeEventListener('pointermove', onMove);
-			window.removeEventListener('pointerup', onUp);
-			window.removeEventListener('pointercancel', onCancel);
+			window.removeEventListener('pointermove', onMove, true);
+			window.removeEventListener('pointerup', onUp, true);
+			window.removeEventListener('pointercancel', onCancel, true);
 			window.removeEventListener('keydown', onKey, true);
 			if (line.parentNode)
 				line.parentNode.removeChild(line);
@@ -1376,9 +1369,9 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 			targetPort = null;
 			highlight(null);
 		}
-		window.addEventListener('pointermove', onMove);
-		window.addEventListener('pointerup', onUp);
-		window.addEventListener('pointercancel', onCancel);
+		window.addEventListener('pointermove', onMove, true);
+		window.addEventListener('pointerup', onUp, true);
+		window.addEventListener('pointercancel', onCancel, true);
 		window.addEventListener('keydown', onKey, true);
 	}
 
@@ -1418,7 +1411,7 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 		}
 
 		var title = el('text', { 'class': 'wf-title', 'x': '34', 'y': '22' }, g);
-		title.textContent = truncate(node.name, 17);
+		title.textContent = truncate(node.name, opts.menuEnabled ? 12 : 17);
 
 		el('line', { 'class': 'wf-sep', 'x1': '8', 'y1': '32', 'x2': String(nw - 8), 'y2': '32' }, g);
 
@@ -1440,20 +1433,63 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 				boxes[k].classList.remove('selected');
 			g.classList.add('selected');
 		}
+		if (opts.menuEnabled) {
+			var coarseMenu = isCoarsePointer();
+			var btnW = coarseMenu ? 28 : 22;
+			var btnH = coarseMenu ? 28 : 24;
+			var btnX = nw - btnW - (coarseMenu ? 2 : 4);
+			var btnY = coarseMenu ? 2 : 4;
+			var dotX = btnX + btnW / 2;
+			var dotMidY = btnY + btnH / 2;
+			var menuBtn = el('g', {
+				'class': 'wf-menu-btn',
+				'role': 'button',
+				'tabindex': '0',
+				'aria-label': opts.menuProperties || 'Actions'
+			}, g);
+			el('rect', {
+				'class': 'wf-menu-btn-bg',
+				'x': String(btnX), 'y': String(btnY),
+				'width': String(btnW), 'height': String(btnH), 'rx': '4'
+			}, menuBtn);
+			el('circle', { 'class': 'wf-menu-btn-dot', 'cx': String(dotX), 'cy': String(dotMidY - 5), 'r': '1.6' }, menuBtn);
+			el('circle', { 'class': 'wf-menu-btn-dot', 'cx': String(dotX), 'cy': String(dotMidY), 'r': '1.6' }, menuBtn);
+			el('circle', { 'class': 'wf-menu-btn-dot', 'cx': String(dotX), 'cy': String(dotMidY + 5), 'r': '1.6' }, menuBtn);
+			// stop pointerdown so clicking/tapping the menu icon never starts a node drag
+			menuBtn.addEventListener('pointerdown', function (ev) {
+				ev.stopPropagation();
+			});
+			menuBtn.addEventListener('dblclick', function (ev) {
+				ev.preventDefault();
+				ev.stopPropagation();
+			});
+			menuBtn.addEventListener('click', function (ev) {
+				ev.preventDefault();
+				ev.stopPropagation();
+				if (isClickSuppressed())
+					return;
+				select();
+				if (!consumeJustClosed('node:' + node.id))
+					showMenuAt(menuBtn.getBoundingClientRect(), nodeMenuItems(node, opts, wgt), 'node:' + node.id);
+			});
+			menuBtn.addEventListener('keydown', function (ev) {
+				if (ev.key === 'Enter' || ev.key === ' ') {
+					ev.preventDefault();
+					ev.stopPropagation();
+					select();
+					showMenuAt(menuBtn.getBoundingClientRect(), nodeMenuItems(node, opts, wgt), 'node:' + node.id);
+				}
+			});
+		}
 		g.addEventListener('click', function (ev) {
 			ev.stopPropagation();
 			if (isClickSuppressed())
 				return;
 			if (ev.detail > 1)
 				return;
-			var wasSelected = (st.selected === node.id);
 			select();
-			// left click only selects; the menu opens via right click,
-			// long press, second tap (touch) or keyboard
 			if (!opts.menuEnabled)
 				sendEvent(wgt, 'onNodeClick', { nodeId: node.id });
-			else if (wasSelected && isCoarsePointer())
-				showNodeMenuClient(node, ev, opts, wgt);
 		});
 		g.addEventListener('dblclick', function (ev) {
 			ev.preventDefault();
@@ -1461,34 +1497,15 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 			if (opts.menuEnabled)
 				menuAction(wgt, 'node', node.id, 'properties');
 		});
-		g.addEventListener('contextmenu', function (ev) {
-			ev.preventDefault();
-			ev.stopPropagation();
-			if (opts.menuEnabled) {
-				select();
-				showNodeMenuClient(node, ev, opts, wgt);
-			} else {
-				sendEvent(wgt, 'onNodeContext', { nodeId: node.id });
-			}
-		});
-		// touch: long press replaces right click (menu only; the display
-		// panel has no menu, its tap behaviour stays untouched)
-		if (opts.menuEnabled) {
-			addLongPress(g, function (pos) {
-				select();
-				st.longPressPid = pos.pid;
-				showNodeMenuClient(node, pos, opts, wgt);
-			});
-		}
 		g.addEventListener('keydown', function (ev) {
 			if (ev.key === 'Enter' || ev.key === ' ') {
 				ev.preventDefault();
 				if (opts.menuEnabled) {
-					showMenuAt(ev.currentTarget.getBoundingClientRect(), nodeMenuItems(node, opts, wgt));
+					showMenuAt(ev.currentTarget.getBoundingClientRect(), nodeMenuItems(node, opts, wgt), 'node:' + node.id);
 				} else {
 					sendEvent(wgt, 'onNodeClick', { nodeId: node.id });
 				}
-			} else if (opts.menuEnabled && (ev.key === 'Delete' || ev.key === 'Backspace')) {
+			} else if (opts.menuEnabled && node.editable !== false && (ev.key === 'Delete' || ev.key === 'Backspace')) {
 				ev.preventDefault();
 				menuAction(wgt, 'node', node.id, 'deleteNode');
 			}
@@ -1533,7 +1550,7 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 					return;
 				ev.preventDefault();
 				ev.stopPropagation();
-				startConnect(g, port, node, layer, g.ownerSVGElement, model, opts, wgt, ev.pointerId, portLayer);
+				startConnect(g, port, node, layer, g.ownerSVGElement, model, opts, wgt, ev.pointerId, ev.pointerType, portLayer);
 			}
 			function badgeAt(ev) {
 				var svg = g.ownerSVGElement;
@@ -1562,43 +1579,55 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 		}
 
 		// non-editable nodes are locked: no drag, grayed out look
-		if (opts.editable && !locked)
+		if (opts.editable && !locked) {
+			g.classList.add('wf-node-draggable');
 			attachDrag(g, model, node, st, wgt, opts, rerender, port, halo);
+		}
 	}
 
 	/* Make a node card draggable between grid cells. */
 	function attachDrag(g, model, node, st, wgt, opts, rerender, port, halo) {
 		g.style.touchAction = 'none';
+		g.addEventListener('dragstart', function (ev) {
+			ev.preventDefault();
+		});
+		g.addEventListener('touchstart', function (tev) {
+			if (tev.target && tev.target.closest && tev.target.closest('.wf-menu-btn'))
+				return;
+			tev.preventDefault();
+		}, { passive: false });
 		g.addEventListener('pointerdown', function (ev) {
 			if (ev.pointerType === 'mouse' && ev.button !== 0)
 				return;
+			if (ev.target && ev.target.closest && ev.target.closest('.wf-menu-btn'))
+				return;
+			ev.preventDefault();
 			ev.stopPropagation();
 			var svg = g.ownerSVGElement;
 			var gesturePid = ev.pointerId;
+			var gestureType = ev.pointerType;
 			var startPX = ev.clientX, startPY = ev.clientY;
+			var startSvg = (svg && svg.createSVGPoint) ? clientToSvg(svg, startPX, startPY) : null;
 			var origX = node.x, origY = node.y;
 			var dragging = false;
-			try { g.setPointerCapture(ev.pointerId); } catch (ignore) { /* noop */ }
 
-			function toSvg(dx, dy) {
+			function deltaSvg(clientX, clientY) {
+				if (startSvg && svg && svg.createSVGPoint) {
+					var cur = clientToSvg(svg, clientX, clientY);
+					return { dx: cur.x - startSvg.x, dy: cur.y - startSvg.y };
+				}
 				var scale = st.scale || 1;
-				return { dx: dx / scale, dy: dy / scale };
+				return { dx: (clientX - startPX) / scale, dy: (clientY - startPY) / scale };
 			}
 			function unhook() {
-				window.removeEventListener('pointermove', onMove);
-				window.removeEventListener('pointerup', onUp);
-				window.removeEventListener('pointercancel', onCancel);
+				window.removeEventListener('pointermove', onMove, true);
+				window.removeEventListener('pointerup', onUp, true);
+				window.removeEventListener('pointercancel', onCancel, true);
 			}
 			function onMove(mev) {
-				if (mev.pointerId !== gesturePid)
+				if (!samePointer(mev, gestureType, gesturePid))
 					return;
-				if (st.longPressPid === gesturePid) {
-					// long press opened the menu: this gesture is no drag
-					st.longPressPid = null;
-					unhook();
-					return;
-				}
-				var d = toSvg(mev.clientX - startPX, mev.clientY - startPY);
+				var d = deltaSvg(mev.clientX, mev.clientY);
 				if (!dragging && Math.abs(d.dx) + Math.abs(d.dy) > 4) {
 					dragging = true;
 					g.classList.add('dragging');
@@ -1622,10 +1651,8 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 				mev.preventDefault();
 			}
 			function onUp(uev) {
-				if (uev.pointerId !== gesturePid)
+				if (!samePointer(uev, gestureType, gesturePid))
 					return;
-				if (st.longPressPid === gesturePid)
-					st.longPressPid = null;
 				unhook();
 				g.classList.remove('dragging');
 				if (!dragging)
@@ -1661,10 +1688,8 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 				uev.stopPropagation();
 			}
 			function onCancel(cev) {
-				if (cev.pointerId !== gesturePid)
+				if (!samePointer(cev, gestureType, gesturePid))
 					return;
-				if (st.longPressPid === gesturePid)
-					st.longPressPid = null;
 				unhook();
 				g.classList.remove('dragging');
 				if (dragging) {
@@ -1675,9 +1700,9 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 				noteSuppressingGesture();
 				cev.stopPropagation();
 			}
-			window.addEventListener('pointermove', onMove);
-			window.addEventListener('pointerup', onUp);
-			window.addEventListener('pointercancel', onCancel);
+			window.addEventListener('pointermove', onMove, true);
+			window.addEventListener('pointerup', onUp, true);
+			window.addEventListener('pointercancel', onCancel, true);
 		});
 	}
 
@@ -1822,43 +1847,32 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 				}
 				function openEdgeMenu(target, ev) {
 					var items = edgeMenuItems(edge, menuOpts, wgt);
+					var ownerKey = 'edge:' + edge.id;
 					if (ev && ev.clientX !== undefined) {
 						showMenu(items, ev.clientX, ev.clientY, function (item) {
 							menuAction(wgt, 'edge', edge.id, item.action);
-						});
+						}, ownerKey);
 					} else {
-						showMenuAt(target.getBoundingClientRect(), items);
+						showMenuAt(target.getBoundingClientRect(), items, ownerKey);
 					}
 				}
-				function edgeMenu(ev) {
-					ev.preventDefault();
-					ev.stopPropagation();
-					openEdgeMenu(ev.currentTarget, ev);
-				}
-				// left click only stops propagation; the menu opens via
-				// right click, long press, tap (touch) or keyboard
+				// click/tap opens the action menu directly (works on both desktop
+				// and mobile); clicking the same edge again toggles it closed
 				function edgeClick(ev) {
 					ev.stopPropagation();
 					if (isClickSuppressed())
 						return;
+					if (ev.detail > 1)
+						return;
 					if (!menuOpts.menuEnabled)
 						fireEdgeClick(ev);
-					else if (isCoarsePointer())
+					else if (!consumeJustClosed('edge:' + edge.id))
 						openEdgeMenu(ev.currentTarget, ev);
 				}
 				wireEdgeHover(p, svg, nodeLayer, edge);
 				wireEdgeHover(hit, svg, nodeLayer, edge);
 				p.addEventListener('click', edgeClick);
 				hit.addEventListener('click', edgeClick);
-				// touch: long press replaces right click (menu only)
-				if (menuOpts.menuEnabled) {
-					addLongPress(hit, function (pos) {
-						showMenuAt({ left: pos.clientX, top: pos.clientY, width: 0, height: 0,
-							right: pos.clientX, bottom: pos.clientY }, edgeMenuItems(edge, menuOpts, wgt));
-					});
-				}
-				p.addEventListener('contextmenu', edgeMenu);
-				hit.addEventListener('contextmenu', edgeMenu);
 				function edgeDblClick(ev) {
 					ev.preventDefault();
 					ev.stopPropagation();
@@ -1872,11 +1886,11 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 						ev.preventDefault();
 						if (menuOpts.menuEnabled) {
 							var rect = ev.currentTarget.getBoundingClientRect();
-							showMenuAt(rect, edgeMenuItems(edge, menuOpts, wgt));
+							showMenuAt(rect, edgeMenuItems(edge, menuOpts, wgt), 'edge:' + edge.id);
 						} else {
 							fireEdgeClick(ev);
 						}
-					} else if (menuOpts.menuEnabled && (ev.key === 'Delete' || ev.key === 'Backspace')) {
+					} else if (menuOpts.menuEnabled && edge.editable !== false && (ev.key === 'Delete' || ev.key === 'Backspace')) {
 						ev.preventDefault();
 						menuAction(wgt, 'edge', edge.id, 'deleteLine');
 					}
@@ -1935,12 +1949,14 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 					}
 					if (mid.vertical)
 						gchip.setAttribute('transform', 'rotate(90 ' + mid.x + ' ' + mid.y + ')');
-					if (menuOpts.menuEnabled && isCoarsePointer()) {
+					if (menuOpts.menuEnabled) {
+						gchip.classList.add('wf-clickable');
 						gchip.addEventListener('click', function (cev) {
 							cev.stopPropagation();
 							if (isClickSuppressed())
 								return;
-							openEdgeMenu(gchip, cev);
+							if (!consumeJustClosed('edge:' + edge.id))
+								openEdgeMenu(gchip, cev);
 						});
 					}
 				}
@@ -1961,9 +1977,10 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 			+ p + '.wf-node-box{fill:#fff;stroke:#8c959f;stroke-width:1.2;'
 			+ 'filter:url(#' + uuid + '-cardshadow)}'
 			+ p + '.wf-node{cursor:pointer}'
+			+ p + '.wf-node.wf-node-draggable{cursor:grab}'
 			+ p + '.wf-node:hover .wf-node-box{stroke:#0969da;stroke-width:2}'
 			+ p + '.wf-node.selected .wf-node-box{stroke:#0969da;stroke-width:2.5;fill:#ddf4ff}'
-			+ p + '.wf-node.dragging{opacity:.75}'
+			+ p + '.wf-node.dragging{opacity:.75;cursor:grabbing}'
 			+ p + '.wf-node:focus{outline:none}'
 			+ p + '.wf-node:focus .wf-node-box{stroke:#0969da;stroke-width:2.5;stroke-dasharray:5 2}'
 			+ p + '.wf-glyph{fill:#57606a}'
@@ -1995,6 +2012,19 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 			+ p + '.wf-node-locked:hover .wf-node-box{stroke:#c3c8cf;stroke-width:1.2}'
 			+ p + '.wf-node-locked:focus .wf-node-box{stroke:#c3c8cf;stroke-width:1.2;stroke-dasharray:none}'
 			+ p + '.wf-node-locked .wf-node-image{filter:grayscale(1);opacity:.55}'
+			// node card action menu button (three vertical dots in header)
+			+ p + '.wf-menu-btn{cursor:pointer}'
+			+ p + '.wf-menu-btn-bg{fill:transparent}'
+			+ p + '.wf-menu-btn:hover .wf-menu-btn-bg{fill:#e8eef5}'
+			+ p + '.wf-menu-btn-dot{fill:#57606a;pointer-events:none}'
+			+ p + '.wf-menu-btn:hover .wf-menu-btn-dot{fill:#0969da}'
+			+ p + '.wf-menu-btn:focus{outline:none}'
+			+ p + '.wf-menu-btn:focus .wf-menu-btn-bg{stroke:#0969da;stroke-width:1.2}'
+			+ p + '.wf-edge-chip.wf-clickable{pointer-events:all;cursor:pointer}'
+			+ p + '.wf-edge-chip.wf-clickable .wf-edge-label-bg{pointer-events:all}'
+			+ p + '.wf-seq-badge.wf-clickable{pointer-events:all;cursor:pointer}'
+			+ p + '.wf-seq-badge.wf-clickable .wf-seq-badge-circle{pointer-events:all}'
+			+ p + '.wf-seq-badge.wf-clickable .wf-cond-badge-diamond{pointer-events:all}'
 			// connection port and connect-by-drag feedback
 			+ p + '.wf-port{fill:#0969da;stroke:#fff;stroke-width:1.5;opacity:0;cursor:crosshair;transition:opacity .12s}'
 			+ p + '.wf-port:hover{opacity:1}'
@@ -2004,10 +2034,9 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 			+ p + '.wf-edge-std{stroke-dasharray:7 4}'
 			+ p + '.wf-edge-badge{pointer-events:none}'
 			+ p + '.wf-edge-badge-text{fill:#fff;font-size:9px;font-weight:bold;font-family:sans-serif;text-anchor:middle;pointer-events:none}'
-			// touch (iPhone/iPad): no hover, right click or double click, so
-			// targets grow, ports and chips stay tappable and the desktop
-			// hint (right click wording) is hidden; the svg <style> block
-			// applies document wide, hence the global selectors below
+			// touch (iPhone/iPad): grow toolbar/menu touch targets and hide
+			// the toolbar hint; the svg <style> block applies document wide,
+			// hence the global selectors below
 			+ '@media (pointer:coarse){'
 			+ '.wf-toolbar .wf-tbtn{min-width:44px;min-height:44px;font-size:14px;padding:6px 12px}'
 			+ '.wf-toolbar .wf-hint{display:none}'
@@ -2015,14 +2044,7 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 			+ '}'
 			+ '#' + uuid + '-svg{-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}'
 			+ '#' + uuid + '-svg text{user-select:none;-webkit-user-select:none}'
-			+ '.wf-toolbar{user-select:none;-webkit-user-select:none}'
-			+ '@media (pointer:coarse){'
-			+ p + '.wf-edge-chip{pointer-events:all;cursor:pointer}'
-			+ p + '.wf-seq-badge{pointer-events:all;cursor:pointer}'
-			+ p + '.wf-edge-chip .wf-edge-label-bg{pointer-events:all}'
-			+ p + '.wf-seq-badge-circle{pointer-events:all}'
-			+ p + '.wf-cond-badge-diamond{pointer-events:all}'
-			+ '}';
+			+ '.wf-toolbar{user-select:none;-webkit-user-select:none}';
 		return style;
 	}
 
@@ -2052,6 +2074,7 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 		var root = wgt ? wgt.$n() : document.getElementById(uuid);
 		if (!root)
 			return;
+		hideMenu();
 		var st = getState(uuid, model);
 
 		var savedScroll = saveScroll(root);
@@ -2203,8 +2226,9 @@ if (typeof window.idempiere.wfgraph === 'undefined')
 	};
 	// bump when the script changes, so a deployment can be verified in the
 	// browser console via idempiere.wfgraph.version
-	window.idempiere.wfgraph.version = '43-locked-connect';
+	window.idempiere.wfgraph.version = '46-title-truncate';
 	window.idempiere.wfgraph.dispose = function (uuid) {
+		hideMenu();
 		delete stateByUuid[uuid];
 	};
 })();

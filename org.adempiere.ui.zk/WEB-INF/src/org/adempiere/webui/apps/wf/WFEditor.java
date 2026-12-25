@@ -12,6 +12,9 @@
  *****************************************************************************/
 package org.adempiere.webui.apps.wf;
 
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import java.util.logging.Level;
 
 import org.adempiere.util.Callback;
@@ -38,6 +41,7 @@ import org.compiere.model.MSysConfig;
 import org.compiere.util.Env;
 import org.compiere.util.KeyNamePair;
 import org.compiere.util.Msg;
+import org.compiere.util.Trx;
 import org.compiere.util.Util;
 import org.compiere.wf.MWFNode;
 import org.compiere.wf.MWFNodeNext;
@@ -72,7 +76,7 @@ public class WFEditor extends ADForm {
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = 4293422396394778274L;
+	private static final long serialVersionUID = 5147829036412985712L;
 
 	/** Workflows dropdown list */
 	private Listbox workflowList;
@@ -80,6 +84,7 @@ public class WFEditor extends ADForm {
 	private Toolbarbutton zoomButton;
 	private Toolbarbutton refreshButton;
 	private Toolbarbutton newButton;
+	private Toolbarbutton autoLayoutButton;
 	private Toolbarbutton zoomOutButton;
 	private Toolbarbutton zoomInButton;
 	private Toolbarbutton zoomFitButton;
@@ -149,6 +154,16 @@ public class WFEditor extends ADForm {
 		toolbar.appendChild(refreshButton);
 		refreshButton.addEventListener(Events.ON_CLICK, this);
 		refreshButton.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "Refresh")));
+		// Auto Layout
+		autoLayoutButton = new Toolbarbutton();
+		if (ThemeManager.isUseFontIconForImage())
+			autoLayoutButton.setIconSclass(Icon.getIconSclass(Icon.SITEMAP));
+		else
+			autoLayoutButton.setImage(ThemeManager.getThemeResource("images/WorkFlow16.png"));
+		toolbar.appendChild(autoLayoutButton);
+		autoLayoutButton.addEventListener(Events.ON_CLICK, this);
+		autoLayoutButton.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "WFAutoLayout")));
+		autoLayoutButton.setDisabled(true);
 		// canvas zoom of the client side graph (its own zoom row is hidden,
 		// these buttons drive it through idempiere.wfgraph.zoom); separated
 		// with a bar so the zoom plus is not confused with the new button.
@@ -218,8 +233,6 @@ public class WFEditor extends ADForm {
 		center.setAutoscroll(true);
 		center.appendChild(graph);
 
-		ConfirmPanel confirmPanel = new ConfirmPanel(true);
-		confirmPanel.addActionListener(this);
 		South south = new South();
 		layout.appendChild(south);
 		Div southDiv = new Div();
@@ -227,20 +240,15 @@ public class WFEditor extends ADForm {
 		Label hintLabel = new Label(Msg.getMsg(Env.getCtx(), "WFGraphHint"));
 		hintLabel.setStyle("color:#57606a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;");
 		southDiv.appendChild(hintLabel);
-		southDiv.appendChild(confirmPanel);
 		south.appendChild(southDiv);
-		ZKUpdateUtil.setHeight(south, "36px");
+		ZKUpdateUtil.setHeight(south, "28px");
 	}
 
 	@Override
 	public void onEvent(Event event) throws Exception {
 		super.onEvent(event);
 
-		if (event.getTarget().getId().equals(ConfirmPanel.A_CANCEL))
-			this.detach();
-		else if (event.getTarget().getId().equals(ConfirmPanel.A_OK))
-			this.detach();
-		else if (event.getTarget() == workflowList) {
+		if (event.getTarget() == workflowList) {
 			ListItem item = workflowList.getSelectedItem();
 			KeyNamePair knp = item != null ? item.toKeyNamePair() : null;
 			if (knp != null && knp.getKey() > 0) {
@@ -275,6 +283,10 @@ public class WFEditor extends ADForm {
 		else if (event.getTarget() == newButton) {
 			if (workflowList.getSelectedIndex() > 0)
 				createNewNode();
+		}
+		else if (event.getTarget() == autoLayoutButton) {
+			if (workflowList.getSelectedIndex() > 0)
+				autoLayout();
 		}
 		else if (event.getTarget() instanceof WFPopupItem) {
 			WFPopupItem item = (WFPopupItem) event.getTarget();
@@ -323,7 +335,8 @@ public class WFEditor extends ADForm {
 			// a drop is allowed into an empty cell or onto an unpinned node
 			boolean occupiedFree = blockedBy == null
 					|| blockedBy.getAD_WF_Node_ID() == nodeId
-					|| (blockedBy.getXPosition() <= 0 || blockedBy.getYPosition() <= 0);
+					|| !(blockedBy.getXPosition() == occupied.getColumn()
+							&& blockedBy.getYPosition() == occupied.getRow());
 			if (canEditNode(node)
 					&& col <= WFNodeContainer.MAX_COLUMN_COUNT
 					&& row <= WFNodeContainer.MAX_ROW_COUNT
@@ -421,10 +434,81 @@ public class WFEditor extends ADForm {
 			m_wf.reloadNodes();
 		}
 		nodeContainer.load(m_wf, true);
-		// the setup editor is always interactive; editability is decided per
-		// node by role access (see canEditNode and the grayed out nodes)
-		graph.setEditable(true);
 		graph.setModel(nodeContainer.toJson());
+		if (autoLayoutButton != null)
+			autoLayoutButton.setDisabled(!hasEditableNodes());
+	}
+
+	/**
+	 * Check whether at least one node in the loaded workflow can be edited by the current role.
+	 * @return true if at least one node is editable
+	 */
+	private boolean hasEditableNodes() {
+		if (nodeContainer == null)
+			return false;
+		for (WFNodeWidget widget : nodeContainer.getWidgets()) {
+			if (canEditNode(widget.getModel()))
+				return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Prompt for confirmation and automatically arrange all editable nodes
+	 * of the current workflow into a layered grid layout.
+	 */
+	protected void autoLayout() {
+		if (m_workflowId <= 0 || nodeContainer == null || !hasEditableNodes())
+			return;
+		Dialog.ask(getWindowNo(), "WFAutoLayoutConfirm", new Callback<Boolean>() {
+			@Override
+			public void onCallback(Boolean result) {
+				if (Boolean.TRUE.equals(result)) {
+					applyAutoLayout();
+				}
+			}
+		});
+	}
+
+	/**
+	 * Compute and persist auto-layout grid coordinates for all editable nodes
+	 * in the loaded workflow.
+	 */
+	private void applyAutoLayout() {
+		if (m_workflowId <= 0 || nodeContainer == null)
+			return;
+		Set<Integer> lockedIds = new HashSet<>();
+		for (WFNodeWidget widget : nodeContainer.getWidgets()) {
+			MWFNode node = widget.getModel();
+			if (!canEditNode(node))
+				lockedIds.add(node.getAD_WF_Node_ID());
+		}
+		Map<Integer, int[]> positions = nodeContainer.computeAutoLayout(lockedIds);
+		try {
+			Trx.run(trxName -> {
+				for (Map.Entry<Integer, int[]> entry : positions.entrySet()) {
+					int nodeId = entry.getKey();
+					if (lockedIds.contains(nodeId))
+						continue;
+					WFNodeWidget widget = nodeContainer.findNode(nodeId);
+					if (widget == null || !canEditNode(widget.getModel()))
+						continue;
+					int[] pos = entry.getValue();
+					MWFNode current = widget.getModel();
+					if (current.getXPosition() == pos[0] && current.getYPosition() == pos[1])
+						continue;
+					MWFNode toSave = new MWFNode(Env.getCtx(), nodeId, trxName);
+					toSave.setXPosition(pos[0]);
+					toSave.setYPosition(pos[1]);
+					toSave.saveEx();
+				}
+			});
+		} catch (Exception e) {
+			logger.log(Level.SEVERE, e.getLocalizedMessage(), e);
+			Dialog.error(getWindowNo(), "Error", e.getLocalizedMessage());
+		} finally {
+			reload(m_workflowId, true);
+		}
 	}
 
 	/**
@@ -452,6 +536,8 @@ public class WFEditor extends ADForm {
 		if ("properties".equals(action))
 			popupAction = WFPopupItem.WFPOPUPITEM_PROPERTIES;
 		else if ("deleteNode".equals(action)) {
+			if (!canEditNode(node))
+				return;
 			Dialog.ask(getWindowNo(), "DeleteRecord?", new Callback<Boolean>() {
 				@Override
 				public void onCallback(Boolean result) {
@@ -470,15 +556,26 @@ public class WFEditor extends ADForm {
 	}
 
 	/**
-	 * Pin a node to its current grid cell or release it back to automatic
-	 * layout, then reload the workflow.
+	 * Check whether a node is pinned to its displayed grid cell.
 	 * @param node workflow node
-	 * @param pin true to pin, false to release
+	 * @return true if the stored position matches the displayed grid cell
 	 */
-	void pinNodePosition(MWFNode node, boolean pin) {
-		if (!canEditNode(node))
-			return;
+	boolean isNodePinned(MWFNode node) {
+		if (node == null || nodeContainer == null)
+			return false;
 		WFNodeWidget widget = nodeContainer.findNode(node.getAD_WF_Node_ID());
+		return widget != null
+				&& widget.getColumn() == node.getXPosition()
+				&& widget.getRow() == node.getYPosition();
+	}
+
+	/**
+	 * Apply pin/unpin coordinates to a node without saving.
+	 * @param node workflow node
+	 * @param pin true to pin to the current cell, false to release
+	 */
+	void applyNodePinPosition(MWFNode node, boolean pin) {
+		WFNodeWidget widget = nodeContainer != null ? nodeContainer.findNode(node.getAD_WF_Node_ID()) : null;
 		if (pin) {
 			if (widget != null) {
 				node.setXPosition(widget.getColumn());
@@ -488,6 +585,18 @@ public class WFEditor extends ADForm {
 			node.setXPosition(0);
 			node.setYPosition(0);
 		}
+	}
+
+	/**
+	 * Pin a node to its current grid cell or release it back to automatic
+	 * layout, then reload the workflow.
+	 * @param node workflow node
+	 * @param pin true to pin, false to release
+	 */
+	void pinNodePosition(MWFNode node, boolean pin) {
+		if (!canEditNode(node))
+			return;
+		applyNodePinPosition(node, pin);
 		node.saveEx();
 		reload(m_workflowId, true);
 	}
@@ -503,6 +612,8 @@ public class WFEditor extends ADForm {
 			return;
 		WFPopupItem item;
 		if ("deleteLine".equals(action)) {
+			if (!canEditTransition(line))
+				return;
 			Dialog.ask(getWindowNo(), "DeleteRecord?", new Callback<Boolean>() {
 				@Override
 				public void onCallback(Boolean result) {

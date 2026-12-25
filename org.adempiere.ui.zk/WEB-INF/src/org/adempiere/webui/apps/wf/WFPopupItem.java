@@ -24,6 +24,8 @@
  **********************************************************************/
 package org.adempiere.webui.apps.wf;
 
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.logging.Level;
 
 import org.adempiere.webui.apps.AEnv;
@@ -32,11 +34,14 @@ import org.adempiere.webui.component.Checkbox;
 import org.adempiere.webui.component.Textbox;
 import org.adempiere.webui.component.Window;
 import org.adempiere.webui.event.DialogEvents;
+import org.adempiere.webui.window.Dialog;
 import org.compiere.model.MQuery;
 import org.compiere.model.MTable;
 import org.compiere.util.CLogger;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
+import org.compiere.util.Util;
+import org.compiere.util.ValueNamePair;
 import org.compiere.wf.MWFNode;
 import org.compiere.wf.MWFNodeNext;
 import org.zkoss.zk.ui.event.Event;
@@ -61,7 +66,7 @@ public class WFPopupItem extends Menuitem {
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = -8409752634782368108L;
+	private static final long serialVersionUID = 5392817462019384715L;
 
 	/** Node actions */
 	
@@ -168,7 +173,12 @@ public class WFPopupItem extends Menuitem {
 			}
 			if (log.isLoggable(Level.INFO))
 				log.info("Delete Node: " + m_node);
-			m_node.delete(false);
+			if (!m_node.delete(false)) {
+				ValueNamePair err = CLogger.retrieveError();
+				String msg = err != null ? err.getName() : null;
+				Dialog.error(wfp.getWindowNo(), "DeleteError", msg);
+				return;
+			}
 			wfp.reload(m_AD_Workflow_ID, true);
 		}
 		//	Zoom to Transition
@@ -200,7 +210,12 @@ public class WFPopupItem extends Menuitem {
 			}
 			if (log.isLoggable(Level.INFO))
 				log.info("Delete Line: " + m_line);
-			m_line.delete(false);
+			if (!m_line.delete(false)) {
+				ValueNamePair err = CLogger.retrieveError();
+				String msg = err != null ? err.getName() : null;
+				Dialog.error(wfp.getWindowNo(), "DeleteError", msg);
+				return;
+			}
 			wfp.reload(m_AD_Workflow_ID, true);
 		}
 		else
@@ -279,12 +294,12 @@ public class WFPopupItem extends Menuitem {
 			textDescription.setDisabled(true);
 			panel.getButton(ConfirmPanel.A_OK).setDisabled(true);
 		}
+		final AtomicBoolean confirmed = new AtomicBoolean(false);
 		panel.addActionListener(Events.ON_CLICK, new EventListener<Event>() {
 
 			public void onEvent(Event event) throws Exception {
-				if (event.getTarget() == panel.getButton(ConfirmPanel.A_CANCEL)) {
-					intSeqNo.setValue(m_line.getSeqNo());
-					textDescription.setText(m_line.getDescription());
+				if (event.getTarget() == panel.getButton(ConfirmPanel.A_OK)) {
+					confirmed.set(true);
 				}
 				w.onClose();
 			}
@@ -296,17 +311,23 @@ public class WFPopupItem extends Menuitem {
 
 			@Override
 			public void onEvent(Event event) throws Exception {
-				if (readOnly)
+				if (readOnly || !confirmed.get())
 					return;
 				Integer seqNo = intSeqNo.getValue();
-				if (seqNo != null && seqNo.intValue() != m_line.getSeqNo()
-						|| (textDescription.getText() != null
-							&& !textDescription.getText().equals(m_line.getDescription())))
+				String newDesc = textDescription.getText();
+				String oldDesc = m_line.getDescription();
+				boolean seqChanged = seqNo != null && seqNo.intValue() != m_line.getSeqNo();
+				boolean descChanged = !Objects.equals(
+						newDesc != null ? newDesc : "",
+						oldDesc != null ? oldDesc : "");
+				if (seqChanged || descChanged)
 				{
 					if (!wfp.canEditTransition(m_line))
 						return;
-					m_line.setSeqNo(seqNo != null ? seqNo.intValue() : m_line.getSeqNo());
-					m_line.setDescription(textDescription.getText());
+					if (seqChanged)
+						m_line.setSeqNo(seqNo.intValue());
+					if (descChanged)
+						m_line.setDescription(Util.isEmpty(newDesc) ? null : newDesc);
 					m_line.saveEx();
 					wfp.reload(m_AD_Workflow_ID, true);
 				}
@@ -341,7 +362,7 @@ public class WFPopupItem extends Menuitem {
 		// pinned position: dragging stores the cell of the node; unchecking
 		// clears the stored position so the layout places the node again
 		final Checkbox checkPin = new Checkbox();
-		checkPin.setChecked(m_node.getXPosition() > 0 && m_node.getYPosition() > 0);
+		checkPin.setChecked(wfp.isNodePinned(m_node));
 		appendPropertyRow(grid, Msg.getMsg(Env.getCtx(), "WFPinnedPosition"), checkPin);
 		//
 		vbox.appendChild(new Separator());
@@ -353,11 +374,12 @@ public class WFPopupItem extends Menuitem {
 			checkPin.setDisabled(true);
 			panel.getButton(ConfirmPanel.A_OK).setDisabled(true);
 		}
+		final AtomicBoolean confirmed = new AtomicBoolean(false);
 		panel.addActionListener(Events.ON_CLICK, new EventListener<Event>() {
 
 			public void onEvent(Event event) throws Exception {
-				if (event.getTarget() == panel.getButton(ConfirmPanel.A_CANCEL)) {
-					textName.setText("");
+				if (event.getTarget() == panel.getButton(ConfirmPanel.A_OK)) {
+					confirmed.set(true);
 				}
 				w.onClose();
 			}
@@ -369,19 +391,18 @@ public class WFPopupItem extends Menuitem {
 
 			@Override
 			public void onEvent(Event event) throws Exception {
-				if (readOnly)
+				if (readOnly || !confirmed.get())
 					return;
 				String name = textName.getText();
 				if (name != null && name.length() > 0 && wfp.canEditNode(m_node))
 				{
 					m_node.setName(name);
-					m_node.setDescription(textDescription.getText());
+					String newDesc = textDescription.getText();
+					m_node.setDescription(Util.isEmpty(newDesc) ? null : newDesc);
+					if (checkPin.isChecked() != wfp.isNodePinned(m_node))
+						wfp.applyNodePinPosition(m_node, checkPin.isChecked());
 					m_node.saveEx();
-					boolean pinned = m_node.getXPosition() > 0 && m_node.getYPosition() > 0;
-					if (checkPin.isChecked() != pinned)
-						wfp.pinNodePosition(m_node, checkPin.isChecked());
-					else
-						wfp.reload(m_AD_Workflow_ID, true);
+					wfp.reload(m_AD_Workflow_ID, true);
 				}
 			}
 		});

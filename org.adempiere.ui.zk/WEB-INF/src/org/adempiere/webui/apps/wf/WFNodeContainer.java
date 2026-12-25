@@ -16,19 +16,28 @@ import java.awt.Dimension;
 import java.awt.Rectangle;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.PriorityQueue;
+import java.util.Set;
 
 import org.adempiere.exceptions.AdempiereException;
 import org.compiere.apps.wf.WFGraphLayout;
 import org.compiere.apps.wf.WFNodeWidget;
 import org.compiere.model.MColumn;
+import org.compiere.model.MImage;
+import org.compiere.model.MRefList;
 import org.compiere.model.MRole;
 import org.compiere.model.X_AD_Workflow;
 import org.compiere.util.CLogger;
 import org.compiere.util.Env;
+import org.compiere.util.Msg;
+import org.compiere.util.Util;
 import org.compiere.wf.MWFNode;
 import org.compiere.wf.MWFNodeNext;
 import org.compiere.wf.MWFNextCondition;
@@ -49,6 +58,7 @@ import org.zkoss.json.JSONObject;
 public class WFNodeContainer
 {
 	private static final int DEFAULT_COLUMN_COUNT = 4;
+	private static final int AUTO_LAYOUT_MAX_COLUMNS = 5;
 	public static final int MAX_COLUMN_COUNT = 20;
 	public static final int MAX_ROW_COUNT = 50;
 
@@ -330,8 +340,12 @@ public class WFNodeContainer
 			// automatic layout and must not report pinned
 			o.put("pinned", widget.getColumn() == node.getXPosition()
 					&& widget.getRow() == node.getYPosition());
-			if (node.getAD_Image_ID() > 0)
-				o.put("imageId", node.getAD_Image_ID());
+			if (node.getAD_Image_ID() > 0) {
+				MImage image = MImage.get(Env.getCtx(), node.getAD_Image_ID());
+				byte[] data = image != null ? image.getData() : null;
+				if (data != null && data.length > 0)
+					o.put("imageId", node.getAD_Image_ID());
+			}
 			nodes.add(o);
 		}
 		model.put("nodes", nodes);
@@ -375,13 +389,17 @@ public class WFNodeContainer
 			if (i > 0)
 				tip.append("\n");
 			tip.append(cond.getSeqNo()).append(": ");
-			if (i > 0)
-				tip.append(cond.isOr() ? "OR " : "AND ");
+			if (i > 0) {
+				String andOr = MRefList.getListName(Env.getCtx(), MWFNextCondition.ANDOR_AD_Reference_ID, cond.getAndOr());
+				tip.append(!Util.isEmpty(andOr) ? andOr : (cond.isOr() ? "OR" : "AND")).append(" ");
+			}
 			String op = cond.getOperation();
 			if (cond.getAD_Column_ID() > 0) {
 				MColumn col = MColumn.get(Env.getCtx(), cond.getAD_Column_ID());
-				String colName = col != null ? col.getName() : null;
-				if (colName == null || colName.isEmpty())
+				String colName = col != null ? Msg.translate(Env.getCtx(), col.getColumnName()) : null;
+				if (Util.isEmpty(colName))
+					colName = col != null ? col.get_Translation(MColumn.COLUMNNAME_Name) : null;
+				if (Util.isEmpty(colName))
 					colName = col != null ? col.getColumnName() : ("Column#" + cond.getAD_Column_ID());
 				tip.append(colName).append(" ").append(displayOperation(op));
 				tip.append(" ").append(cond.getValue() != null ? cond.getValue() : "");
@@ -412,8 +430,10 @@ public class WFNodeContainer
 			return ">";
 		if (MWFNextCondition.OPERATION_Le.equals(op))
 			return "<";
-		if (MWFNextCondition.OPERATION_X.equals(op))
-			return "between";
+		if (MWFNextCondition.OPERATION_X.equals(op)) {
+			String label = MRefList.getListName(Env.getCtx(), MWFNextCondition.OPERATION_AD_Reference_ID, op);
+			return !Util.isEmpty(label) ? label : op;
+		}
 		if (MWFNextCondition.OPERATION_Sql.equals(op))
 			return "SQL";
 		return op != null ? op : "";
@@ -486,5 +506,364 @@ public class WFNodeContainer
 				addEdge(next);
 			}
 		}
+	}
+
+	/**
+	 * Compute a layered left-to-right grid layout ({@code [col, row]}, 1-based)
+	 * for all loaded nodes based on workflow transitions.
+	 *
+	 * <p>Nodes in {@code lockedNodeIds} keep their currently assigned grid cell
+	 * and editable nodes are placed around them without overlap. Cycles and
+	 * self-loops are broken via DFS starting from the workflow's start node so
+	 * the start node stays in column 1 and transitions flow left-to-right.</p>
+	 *
+	 * @param lockedNodeIds node IDs whose positions must not be changed (may be null)
+	 * @return map of {@code AD_WF_Node_ID -> int[] { col, row }} (1-based)
+	 */
+	public Map<Integer, int[]> computeAutoLayout(Set<Integer> lockedNodeIds) {
+		Map<Integer, int[]> result = new LinkedHashMap<>();
+		if (widgets.isEmpty())
+			return result;
+
+		Set<Integer> locked = lockedNodeIds != null ? lockedNodeIds : Collections.emptySet();
+		Map<Integer, Integer> orderIndex = new HashMap<>();
+		int idx = 0;
+		for (Integer id : widgets.keySet()) {
+			orderIndex.put(id, idx++);
+		}
+
+		Set<Long> occupied = new HashSet<>();
+		for (Integer id : locked) {
+			WFNodeWidget w = widgets.get(id);
+			if (w != null && w.getColumn() >= 1 && w.getRow() >= 1) {
+				int[] pos = new int[] { w.getColumn(), w.getRow() };
+				result.put(id, pos);
+				occupied.add(cellKey(pos[0], pos[1]));
+			}
+		}
+
+		// Build deduplicated outgoing adjacency ordered by transition SeqNo,
+		// plus undirected neighbors for connected-component grouping.
+		Map<Integer, List<MWFNodeNext>> rawOut = new HashMap<>();
+		Map<Integer, Set<Integer>> undirected = new HashMap<>();
+		for (Integer id : widgets.keySet()) {
+			rawOut.put(id, new ArrayList<>());
+			undirected.put(id, new HashSet<>());
+		}
+		for (MWFNodeNext edge : edges) {
+			int from = edge.getAD_WF_Node_ID();
+			int to = edge.getAD_WF_Next_ID();
+			if (from == to || !widgets.containsKey(from) || !widgets.containsKey(to))
+				continue;
+			rawOut.get(from).add(edge);
+			undirected.get(from).add(to);
+			undirected.get(to).add(from);
+		}
+		Map<Integer, List<Integer>> adj = new HashMap<>();
+		for (Integer id : widgets.keySet()) {
+			List<MWFNodeNext> list = rawOut.get(id);
+			list.sort(Comparator.comparingInt(MWFNodeNext::getSeqNo)
+					.thenComparingInt(e -> orderIndex.getOrDefault(e.getAD_WF_Next_ID(), Integer.MAX_VALUE)));
+			List<Integer> targets = new ArrayList<>();
+			Set<Integer> seen = new HashSet<>();
+			for (MWFNodeNext e : list) {
+				if (seen.add(e.getAD_WF_Next_ID()))
+					targets.add(e.getAD_WF_Next_ID());
+			}
+			adj.put(id, targets);
+		}
+
+		int startNodeId = (m_wf != null && widgets.containsKey(m_wf.getAD_WF_Node_ID()))
+				? m_wf.getAD_WF_Node_ID() : 0;
+
+		// Split into connected components: start-node component first, then
+		// multi-node components, with isolated singletons collected last.
+		List<List<Integer>> components = new ArrayList<>();
+		List<Integer> isolatedEditable = new ArrayList<>();
+		Set<Integer> compVisited = new HashSet<>();
+		List<Integer> seedOrder = new ArrayList<>();
+		if (startNodeId > 0)
+			seedOrder.add(startNodeId);
+		for (Integer id : widgets.keySet()) {
+			if (id != startNodeId)
+				seedOrder.add(id);
+		}
+		for (Integer seed : seedOrder) {
+			if (compVisited.contains(seed))
+				continue;
+			List<Integer> comp = new ArrayList<>();
+			List<Integer> queue = new ArrayList<>();
+			queue.add(seed);
+			compVisited.add(seed);
+			for (int qi = 0; qi < queue.size(); qi++) {
+				int cur = queue.get(qi);
+				comp.add(cur);
+				List<Integer> neighbors = new ArrayList<>(undirected.get(cur));
+				neighbors.sort(Comparator.comparingInt(orderIndex::get));
+				for (Integer nb : neighbors) {
+					if (compVisited.add(nb))
+						queue.add(nb);
+				}
+			}
+			comp.sort(Comparator.comparingInt(orderIndex::get));
+			if (comp.size() == 1 && seed != startNodeId) {
+				if (!result.containsKey(seed))
+					isolatedEditable.add(seed);
+			} else {
+				components.add(comp);
+			}
+		}
+
+		int step = useWideSpacing() ? 2 : 1;
+		int nextBaseRow = 1;
+		for (List<Integer> comp : components) {
+			int[] bounds = layoutComponent(comp, startNodeId, adj, orderIndex, occupied, result, nextBaseRow, step);
+			nextBaseRow = Math.max(nextBaseRow, bounds[1] + step);
+		}
+
+		// Place disconnected singleton editable nodes neatly in rows below.
+		if (!isolatedEditable.isEmpty()) {
+			int col = 1;
+			int row = nextBaseRow;
+			for (Integer id : isolatedEditable) {
+				while (row <= MAX_ROW_COUNT && occupied.contains(cellKey(col, row))) {
+					col += step;
+					if (col > AUTO_LAYOUT_MAX_COLUMNS) {
+						col = 1;
+						row += step;
+					}
+				}
+				int[] pos = row <= MAX_ROW_COUNT
+						? new int[] { col, row }
+						: findFirstFreeCell(occupied);
+				result.put(id, pos);
+				occupied.add(cellKey(pos[0], pos[1]));
+				col += step;
+				if (col > AUTO_LAYOUT_MAX_COLUMNS) {
+					col = 1;
+					row += step;
+				}
+			}
+		}
+
+		return result;
+	}
+
+	/**
+	 * Use 2-cell spacing for non-General workflows (such as Document Process
+	 * workflows) or any workflow whose transitions carry labels, badges, or
+	 * conditions, so transition chips have room between cards.
+	 * @return true when auto-layout should leave an empty cell between layers/rows
+	 */
+	private boolean useWideSpacing() {
+		if (m_wf != null && !X_AD_Workflow.WORKFLOWTYPE_General.equals(m_wf.getWorkflowType()))
+			return true;
+		for (MWFNodeNext edge : edges) {
+			int from = edge.getAD_WF_Node_ID();
+			int to = edge.getAD_WF_Next_ID();
+			if (!widgets.containsKey(from) || !widgets.containsKey(to))
+				continue;
+			if (!Util.isEmpty(edge.getDescription(), true)
+					|| edge.isStdUserWorkflow()
+					|| edge.getConditions(false).length > 0)
+				return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Lay out one connected component starting at {@code baseRow}.
+	 * @return {@code int[] { maxColUsed, maxRowUsed }}
+	 */
+	private int[] layoutComponent(List<Integer> comp, int startNodeId,
+			Map<Integer, List<Integer>> adj, Map<Integer, Integer> orderIndex,
+			Set<Long> occupied, Map<Integer, int[]> result, int baseRow, int step) {
+		Set<Integer> compSet = new HashSet<>(comp);
+		Map<Integer, Integer> rawInDeg = new HashMap<>();
+		for (Integer id : comp)
+			rawInDeg.put(id, 0);
+		for (Integer u : comp) {
+			for (Integer v : adj.get(u)) {
+				if (compSet.contains(v))
+					rawInDeg.put(v, rawInDeg.get(v) + 1);
+			}
+		}
+
+		// Step 1: Break cycles via 3-color DFS starting from startNodeId,
+		// then zero-in-degree roots, then remaining nodes.
+		Map<Integer, Integer> color = new HashMap<>();
+		Map<Integer, List<Integer>> dagOut = new HashMap<>();
+		Map<Integer, List<Integer>> dagIn = new HashMap<>();
+		for (Integer id : comp) {
+			color.put(id, 0);
+			dagOut.put(id, new ArrayList<>());
+			dagIn.put(id, new ArrayList<>());
+		}
+		List<Integer> dfsRoots = new ArrayList<>();
+		if (startNodeId > 0 && compSet.contains(startNodeId))
+			dfsRoots.add(startNodeId);
+		for (Integer id : comp) {
+			if (id != startNodeId && rawInDeg.get(id) == 0)
+				dfsRoots.add(id);
+		}
+		for (Integer id : comp) {
+			if (!dfsRoots.contains(id))
+				dfsRoots.add(id);
+		}
+		for (Integer root : dfsRoots) {
+			if (color.get(root) == 0)
+				dfsBreakCycles(root, startNodeId, compSet, adj, color, dagOut, dagIn);
+		}
+
+		// Step 2: Topological sort (Kahn) + longest-path column depth.
+		Map<Integer, Integer> inDeg = new HashMap<>();
+		PriorityQueue<Integer> pq = new PriorityQueue<>(
+				Comparator.comparingInt((Integer id) -> id == startNodeId ? 0 : 1)
+						.thenComparingInt(orderIndex::get));
+		for (Integer id : comp) {
+			int d = dagIn.get(id).size();
+			inDeg.put(id, d);
+			if (d == 0)
+				pq.add(id);
+		}
+		List<Integer> topo = new ArrayList<>(comp.size());
+		while (!pq.isEmpty()) {
+			int u = pq.poll();
+			topo.add(u);
+			for (Integer v : dagOut.get(u)) {
+				int nd = inDeg.get(v) - 1;
+				inDeg.put(v, nd);
+				if (nd == 0)
+					pq.add(v);
+			}
+		}
+
+		Map<Integer, Integer> depth = new HashMap<>();
+		for (Integer id : comp)
+			depth.put(id, 1);
+		int maxDepth = 1;
+		for (Integer u : topo) {
+			int uLayer = result.containsKey(u)
+					? ((result.get(u)[0] - 1) / step) + 1
+					: depth.get(u);
+			for (Integer v : dagOut.get(u)) {
+				int nd = Math.max(depth.get(v), uLayer + 1);
+				depth.put(v, nd);
+				if (nd > maxDepth)
+					maxDepth = nd;
+			}
+		}
+
+		// Step 3: Assign rows left-to-right per band (wrapping within AUTO_LAYOUT_MAX_COLUMNS
+		// so long linear chains stay within a standard viewport width).
+		int layersPerBand = step == 2 ? (AUTO_LAYOUT_MAX_COLUMNS + 1) / 2 : AUTO_LAYOUT_MAX_COLUMNS;
+		int maxBand = (maxDepth - 1) / layersPerBand;
+		int bandBaseRow = baseRow;
+		int compMaxCol = 1;
+		int compMaxRow = baseRow - 1;
+
+		for (int band = 0; band <= maxBand; band++) {
+			int bandMaxRow = bandBaseRow - 1;
+			int colStart = band * layersPerBand + 1;
+			int colEnd = Math.min(maxDepth, (band + 1) * layersPerBand);
+			for (int d = colStart; d <= colEnd; d++) {
+				int col = 1 + ((d - 1) % layersPerBand) * step;
+				List<Integer> layerNodes = new ArrayList<>();
+				for (Integer id : comp) {
+					if (!result.containsKey(id) && depth.get(id) == d)
+						layerNodes.add(id);
+				}
+				if (layerNodes.isEmpty())
+					continue;
+
+				Map<Integer, Double> prefRows = new HashMap<>();
+				Map<Integer, Integer> edgeRanks = new HashMap<>();
+				for (Integer v : layerNodes) {
+					double sum = 0;
+					int count = 0;
+					int bestRank = Integer.MAX_VALUE;
+					for (Integer p : dagIn.get(v)) {
+						int[] pPos = result.get(p);
+						if (pPos != null) {
+							sum += pPos[1];
+							count++;
+						}
+						int rank = dagOut.get(p).indexOf(v);
+						if (rank >= 0 && rank < bestRank)
+							bestRank = rank;
+					}
+					prefRows.put(v, count > 0 ? sum / count : Double.MAX_VALUE);
+					edgeRanks.put(v, bestRank);
+				}
+
+				layerNodes.sort(Comparator
+						.comparingDouble((Integer id) -> prefRows.get(id))
+						.thenComparingInt(id -> edgeRanks.get(id))
+						.thenComparingInt(orderIndex::get));
+
+				int minRow = bandBaseRow;
+				for (Integer v : layerNodes) {
+					double pref = prefRows.get(v);
+					int desired = pref < Double.MAX_VALUE ? (int) Math.floor(pref) : bandBaseRow;
+					int row = Math.max(minRow, Math.max(bandBaseRow, desired));
+					while (row <= MAX_ROW_COUNT && occupied.contains(cellKey(col, row)))
+						row++;
+					int[] pos = row <= MAX_ROW_COUNT
+							? new int[] { col, row }
+							: findFirstFreeCell(occupied);
+					result.put(v, pos);
+					occupied.add(cellKey(pos[0], pos[1]));
+					minRow = pos[1] + step;
+					compMaxCol = Math.max(compMaxCol, pos[0]);
+					bandMaxRow = Math.max(bandMaxRow, pos[1]);
+				}
+			}
+			// Account for any locked nodes inside this component so subsequent
+			// bands/components stay cleanly below them.
+			for (Integer id : comp) {
+				int[] pos = result.get(id);
+				if (pos != null) {
+					compMaxCol = Math.max(compMaxCol, pos[0]);
+					bandMaxRow = Math.max(bandMaxRow, pos[1]);
+				}
+			}
+			compMaxRow = Math.max(compMaxRow, bandMaxRow);
+			bandBaseRow = compMaxRow + step;
+		}
+
+		return new int[] { compMaxCol, Math.max(baseRow, compMaxRow) };
+	}
+
+	private void dfsBreakCycles(int u, int startNodeId, Set<Integer> compSet,
+			Map<Integer, List<Integer>> adj, Map<Integer, Integer> color,
+			Map<Integer, List<Integer>> dagOut, Map<Integer, List<Integer>> dagIn) {
+		color.put(u, 1);
+		for (Integer v : adj.get(u)) {
+			if (!compSet.contains(v))
+				continue;
+			// Treat edges to active stack nodes or back into the workflow start
+			// node as back-edges so the start node always stays in column 1.
+			if (color.get(v) == 1 || (startNodeId > 0 && v == startNodeId))
+				continue;
+			dagOut.get(u).add(v);
+			dagIn.get(v).add(u);
+			if (color.get(v) == 0)
+				dfsBreakCycles(v, startNodeId, compSet, adj, color, dagOut, dagIn);
+		}
+		color.put(u, 2);
+	}
+
+	private static long cellKey(int col, int row) {
+		return (((long) col) << 32) | (row & 0xffffffffL);
+	}
+
+	private static int[] findFirstFreeCell(Set<Long> occupied) {
+		for (int row = 1; row <= MAX_ROW_COUNT; row++) {
+			for (int col = 1; col <= MAX_COLUMN_COUNT; col++) {
+				if (!occupied.contains(cellKey(col, row)))
+					return new int[] { col, row };
+			}
+		}
+		return new int[] { MAX_COLUMN_COUNT, MAX_ROW_COUNT };
 	}
 }	//	WFContentPanel
