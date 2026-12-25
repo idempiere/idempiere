@@ -41,6 +41,8 @@ public class ProcessFactory implements IProcessFactory {
 		// this is for compatibility with older installations
 		if (JASPER_STARTER_CLASS_DEPRECATED.equals(className))
 			return new ReportStarter();
+		if (PrintFormatJasperProcess.class.getName().equals(className))
+			return new PrintFormatJasperProcess();
 		else
 			return null;
 	}

@@ -80,14 +80,12 @@ import org.idempiere.db.util.SQLFragment;
 
 import net.sf.jasperreports.engine.JRException;
 import net.sf.jasperreports.engine.JRParameter;
-import net.sf.jasperreports.engine.JRPropertiesUtil;
 import net.sf.jasperreports.engine.JRQuery;
 import net.sf.jasperreports.engine.JRVariable;
 import net.sf.jasperreports.engine.JasperCompileManager;
 import net.sf.jasperreports.engine.JasperPrint;
 import net.sf.jasperreports.engine.JasperReport;
 import net.sf.jasperreports.engine.JasperReportsContext;
-import net.sf.jasperreports.engine.SimpleJasperReportsContext;
 import net.sf.jasperreports.engine.design.JRDesignQuery;
 import net.sf.jasperreports.engine.design.JasperDesign;
 import net.sf.jasperreports.engine.export.HtmlExporter;
@@ -154,17 +152,7 @@ public class ReportStarter implements ProcessCall, ClientProcess
 			REPORT_HOME = new File(reportPath);
         }
         
-        // SimpleJasperReportsContext just same like DefaultJasperReportsContext, but DefaultJasperReportsContext is singleton, 
-        // every thing setting for ReportStarter will effect to other "customize" jasper engine
-        jasperReportContext = new SimpleJasperReportsContext();
-         	
-        // http://jasperreports.sourceforge.net/sample.reference/groovy/index.html#javaCompilers
-        // http://jasperreports.sourceforge.net/api/net/sf/jasperreports/engine/JasperCompileManager.html
-        // default is 1.8 but jasper will don't understand and break autobox feature
-        // other value (org.eclipse.jdt.core.compiler.compliance, org.eclipse.jdt.core.compiler.codegen.targetPlatform) still keep 1.8
-        jasperReportContext.setProperty("org.eclipse.jdt.core.compiler.source", "1.5");
-        
-        JRPropertiesUtil.getInstance(jasperReportContext).setProperty("net.sf.jasperreports.awt.ignore.missing.font", "true");
+        jasperReportContext = JasperCompilerUtil.getJasperReportsContext();
     }
 
 	private ProcessInfo processInfo;
@@ -225,8 +213,9 @@ public class ReportStarter implements ProcessCall, ClientProcess
     	Object recordCounts = null;
         int AD_PInstance_ID=pi.getAD_PInstance_ID();
         int Record_ID=pi.getRecord_ID();
+        String Record_UU=pi.getRecord_UU();
 
-        if (log.isLoggable(Level.INFO)) log.info( "Name="+pi.getTitle()+"  AD_PInstance_ID="+AD_PInstance_ID+" Record_ID="+Record_ID);
+        if (log.isLoggable(Level.INFO)) log.info( "Name="+pi.getTitle()+"  AD_PInstance_ID="+AD_PInstance_ID+" Record_ID="+Record_ID+(Util.isEmpty(Record_UU, true) ? "" : " Record_UU="+Record_UU));
         String trxName = trx != null ? trx.getTrxName() : null;
         ReportInfo reportInfo = getReportInfo(pi, trxName);
         List<JasperPrint> jasperPrintList = new ArrayList<JasperPrint>();
@@ -345,6 +334,8 @@ public class ReportStarter implements ProcessCall, ClientProcess
 
             if (Record_ID > 0)
             	params.put("RECORD_ID", Integer.valueOf( Record_ID));
+            if (!Util.isEmpty(Record_UU, true))
+            	params.put("RECORD_UU", Record_UU);
 
         	// contribution from Ricardo (ralexsander)
             // in iReports you can 'SELECT' AD_Client_ID, AD_Org_ID and AD_User_ID using only AD_PINSTANCE_ID
@@ -352,6 +343,8 @@ public class ReportStarter implements ProcessCall, ClientProcess
 
             // FR [3123850] - Add continuosly needed parameters to Jasper Starter - Carlos Ruiz - GlobalQSS
         	params.put("AD_CLIENT_ID", Integer.valueOf( Env.getAD_Client_ID(Env.getCtx())));
+        	if (!params.containsKey("AD_ORG_ID"))
+        		params.put("AD_ORG_ID", Integer.valueOf( Env.getAD_Org_ID(Env.getCtx())));
         	params.put("AD_ROLE_ID", Integer.valueOf( Env.getAD_Role_ID(Env.getCtx())));
         	params.put("AD_USER_ID", Integer.valueOf( Env.getAD_User_ID(Env.getCtx())));
 
@@ -359,6 +352,8 @@ public class ReportStarter implements ProcessCall, ClientProcess
         	params.put("AD_ROLE_NAME", Env.getContext(Env.getCtx(), Env.AD_ROLE_NAME));
         	params.put("AD_USER_NAME", Env.getContext(Env.getCtx(), Env.AD_USER_NAME));
         	params.put("AD_ORG_NAME", Env.getContext(Env.getCtx(), Env.AD_ORG_NAME));
+        	if (!params.containsKey("HEADER_INFO"))
+        		params.put("HEADER_INFO", Env.getHeader(Env.getCtx(), 0));
         	params.put("BASE_DIR", REPORT_HOME.getAbsolutePath());
         	
         	Language currLang = Env.getLanguage(Env.getCtx());
@@ -397,6 +392,12 @@ public class ReportStarter implements ProcessCall, ClientProcess
         		if (printerName==null) {
         			printerName = printFormat.getPrinterName();
         		}
+        	}
+        	if (!params.containsKey("COPY_INFO")) {
+        		String copyInfo = (printInfo != null && printInfo.isDocumentCopy())
+        				? "(" + Msg.getMsg(currLang != null ? currLang : Env.getLanguage(Env.getCtx()), "DocumentCopy") + ")"
+        				: "";
+        		params.put("COPY_INFO", copyInfo);
         	}
 			if (pi.getAD_Process_ID()>0) {
 				MProcess process = new MProcess(Env.getCtx(), processInfo.getAD_Process_ID(), processInfo.getTransactionName());
@@ -1153,16 +1154,11 @@ public class ReportStarter implements ProcessCall, ClientProcess
      */
     private JasperReport compileReport( File reportFile, File jasperFile)
     {
-    	JasperReport compiledJasperReport = null;
         try {
-        	JasperCompileManager manager = JasperCompileManager.getInstance(jasperReportContext);
-        	manager.compileToFile(reportFile.getAbsolutePath(), jasperFile.getAbsolutePath() );
-            jasperFile.setLastModified( reportFile.lastModified()); //Synchronize Dates
-            compiledJasperReport =  (JasperReport)JRLoader.loadObject(jasperFile);
+            return JasperCompilerUtil.compileReport(reportFile, jasperFile, jasperReportContext);
         } catch (JRException e) {
             throw new AdempiereException(e);
         }
-        return compiledJasperReport;                
     }
 
     /**
