@@ -43,11 +43,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Hashtable;
 import java.util.List;
+import java.util.Properties;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import javax.mail.Address;
 import javax.mail.MessagingException;
+import javax.mail.Session;
+import javax.mail.internet.InternetAddress;
 import javax.mail.internet.MimeMessage;
 
 import org.adempiere.base.Core;
@@ -233,6 +236,26 @@ public class MailTransportTest extends AbstractTestCase {
 			try (MockedStatic<Core> mocked = mockTransport(transport)) {
 				assertEquals(EMail.SENT_OK, email.send());
 			}
+			List<String> lines = session.get(10, TimeUnit.SECONDS);
+			assertTrue(lines.contains("RCPT TO:<" + TO + ">"), lines.toString());
+		}
+	}
+
+	@Test
+	public void testServerWideSmtpHost() throws Exception {
+		try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+			server.setSoTimeout(10000);
+			CompletableFuture<List<String>> session = CompletableFuture.supplyAsync(() -> receive(server));
+			// same properties as EMail creates when Java is started with -Dmail.smtp.host
+			Properties props = new Properties();
+			props.put("mail.smtp.host", server.getInetAddress().getHostAddress());
+			props.put("mail.host", "smtp.mailtransport.test");
+			props.put("mail.smtp.port", String.valueOf(server.getLocalPort()));
+			MimeMessage message = new MimeMessage(Session.getInstance(props));
+			message.setFrom(FROM);
+			message.setText("test");
+			new SmtpMailTransport().send(message, new Address[] {new InternetAddress(TO)},
+					new MailTransportSettings(0, "smtp.mailtransport.test", server.getLocalPort(), null, null));
 			List<String> lines = session.get(10, TimeUnit.SECONDS);
 			assertTrue(lines.contains("RCPT TO:<" + TO + ">"), lines.toString());
 		}

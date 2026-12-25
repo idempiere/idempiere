@@ -24,6 +24,8 @@
  **********************************************************************/
 package org.adempiere.base;
 
+import java.util.Objects;
+
 import javax.mail.Address;
 import javax.mail.MessagingException;
 import javax.mail.Session;
@@ -47,6 +49,8 @@ public class SmtpMailTransport implements IMailTransport {
 		try {
 			if (settings.userName() != null || settings.password() != null)
 				t.connect(settings.host(), settings.port(), settings.userName(), settings.password());
+			else if (isServerOfSession(message.getSession(), settings))
+				t.connect(); // uses the Java Mail properties, for example mail.smtp.host set for the whole server
 			else
 				t.connect(settings.host(), settings.port() > 0 ? settings.port() : -1, null, null);
 			ClassLoader tcl = Thread.currentThread().getContextClassLoader();
@@ -64,5 +68,13 @@ public class SmtpMailTransport implements IMailTransport {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * @return false if a plugin delegates with other server settings than the ones the message was created with
+	 */
+	private boolean isServerOfSession(Session session, MailTransportSettings settings) {
+		return Objects.equals(settings.host(), session.getProperty("mail.host"))
+				&& (settings.port() <= 0 || String.valueOf(settings.port()).equals(session.getProperty("mail.smtp.port")));
 	}
 }
