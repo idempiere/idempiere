@@ -81,8 +81,8 @@ public class CalloutPaymentAllocate extends CalloutEngine
 		//
 		String sql = "SELECT C_BPartner_ID,C_Currency_ID,"		//	1..2
 			+ " invoiceOpen(C_Invoice_ID, ?),"					//	3		#1
-			+ " invoiceDiscount(C_Invoice_ID,?,?), IsSOTrx "	//	4..5	#2/3
-			+ "FROM C_Invoice WHERE C_Invoice_ID=?";			//			#4
+			+ " invoiceDiscount(C_Invoice_ID,?,?)*Multiplier, IsSOTrx "	//	4..5	#2/3
+			+ "FROM C_Invoice_V WHERE C_Invoice_ID=?";			//			#4
 		PreparedStatement pstmt = null;
 		ResultSet rs = null;
 		try
