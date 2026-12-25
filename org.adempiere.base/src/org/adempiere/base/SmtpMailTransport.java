@@ -48,7 +48,7 @@ public class SmtpMailTransport implements IMailTransport {
 			if (settings.userName() != null || settings.password() != null)
 				t.connect(settings.host(), settings.port(), settings.userName(), settings.password());
 			else
-				t.connect();
+				t.connect(settings.host(), settings.port() > 0 ? settings.port() : -1, null, null);
 			ClassLoader tcl = Thread.currentThread().getContextClassLoader();
 			try {
 				Thread.currentThread().setContextClassLoader(Session.class.getClassLoader());

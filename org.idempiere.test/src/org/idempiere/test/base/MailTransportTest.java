@@ -218,6 +218,26 @@ public class MailTransportTest extends AbstractTestCase {
 		}
 	}
 
+	@Test
+	public void testDelegateToOtherSmtpServer() throws Exception {
+		try (ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());
+			 ServerSocket unused = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+			server.setSoTimeout(10000);
+			String host = server.getInetAddress().getHostAddress();
+			int unusedPort = unused.getLocalPort();
+			unused.close();
+			IMailTransport transport = (message, recipients, settings) -> new SmtpMailTransport().send(message, recipients,
+					new MailTransportSettings(settings.AD_Client_ID(), host, server.getLocalPort(), null, null));
+			CompletableFuture<List<String>> session = CompletableFuture.supplyAsync(() -> receive(server));
+			EMail email = createEMail(host, unusedPort);
+			try (MockedStatic<Core> mocked = mockTransport(transport)) {
+				assertEquals(EMail.SENT_OK, email.send());
+			}
+			List<String> lines = session.get(10, TimeUnit.SECONDS);
+			assertTrue(lines.contains("RCPT TO:<" + TO + ">"), lines.toString());
+		}
+	}
+
 	/** Minimal SMTP server for one message */
 	private static List<String> receive(ServerSocket server) {
 		List<String> lines = new ArrayList<>();

@@ -49,7 +49,8 @@ public interface IMailTransport {
 	 * @param recipients addresses to deliver to. Use these and not the message headers. Can be null or empty, in which
 	 * case the transport must throw an exception.
 	 * @param settings tenant and mail server settings of the email
-	 * @return message id assigned by the mail provider, or null to keep the id of the message
+	 * @return message id assigned by the mail provider, or null to keep the id of the message. The mail log stores up to
+	 * 120 characters of it.
 	 * @throws MessagingException if acceptance was not confirmed. This does not prove that the message was not sent: for
 	 * example, a timeout can occur after the server accepted it. Keep the original exception, or attach it as the cause,
 	 * so that callers can tell the cases apart.

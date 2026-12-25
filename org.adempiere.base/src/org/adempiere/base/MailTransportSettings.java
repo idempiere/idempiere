@@ -26,7 +26,8 @@ package org.adempiere.base;
 
 /**
  * Tenant and mail server settings for {@link IMailTransport}
- * @param AD_Client_ID tenant that sends the email
+ * @param AD_Client_ID tenant of the context of the email, the same one that is used to find the SMTP server in AD_SMTP.
+ * It can differ from the tenant that owns the mail settings, for example when the System tenant sends the email.
  * @param host SMTP host
  * @param port SMTP port, 0 to use the default
  * @param userName user name, null if the mail server doesn't need authentication
