@@ -25,6 +25,7 @@ import org.adempiere.exceptions.AdempiereException;
 import org.compiere.apps.wf.WFGraphLayout;
 import org.compiere.apps.wf.WFNodeWidget;
 import org.compiere.model.MColumn;
+import org.compiere.model.MRole;
 import org.compiere.model.X_AD_Workflow;
 import org.compiere.util.CLogger;
 import org.compiere.util.Env;
@@ -301,6 +302,7 @@ public class WFNodeContainer
 		model.put("maxCols", MAX_COLUMN_COUNT);
 		model.put("maxRows", MAX_ROW_COUNT);
 
+		MRole role = MRole.getDefault();
 		JSONArray nodes = new JSONArray();
 		for (WFNodeWidget widget : widgets.values()) {
 			MWFNode node = widget.getModel();
@@ -319,9 +321,10 @@ public class WFNodeContainer
 			o.put("action", node.getAction());
 			o.put("actionLabel", widget.getActionType(node));
 			o.put("actionKey", widget.getActionKey());
-			// a node is only editable by the current client ( Swing editor
-			// behaviour ); others are shown grayed out
-			o.put("editable", node.getAD_Client_ID() == Env.getAD_Client_ID(Env.getCtx()));
+			// a node is only editable when the current role can update it;
+			// others are shown grayed out
+			o.put("editable", role != null && role.canUpdate(node.getAD_Client_ID(), node.getAD_Org_ID(),
+					MWFNode.Table_ID, node.getAD_WF_Node_ID(), false));
 			// pinned means the stored grid cell matches the assigned one;
 			// an out-of-range or colliding stored position is replaced by
 			// automatic layout and must not report pinned
@@ -339,8 +342,9 @@ public class WFNodeContainer
 			o.put("id", edge.getAD_WF_NodeNext_ID());
 			o.put("from", edge.getAD_WF_Node_ID());
 			o.put("to", edge.getAD_WF_Next_ID());
-			// a transition is editable by the current client (per node rule)
-			o.put("editable", edge.getAD_Client_ID() == Env.getAD_Client_ID(Env.getCtx()));
+			// a transition is editable when the current role can update it
+			o.put("editable", role != null && role.canUpdate(edge.getAD_Client_ID(), edge.getAD_Org_ID(),
+					MWFNodeNext.Table_ID, edge.getAD_WF_NodeNext_ID(), false));
 			// standard user workflow transitions only run when Complete is selected
 			o.put("stdUserWorkflow", edge.isStdUserWorkflow());
 			o.put("seq", edge.getSeqNo());
