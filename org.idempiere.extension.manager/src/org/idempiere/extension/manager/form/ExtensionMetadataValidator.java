@@ -24,10 +24,24 @@ public class ExtensionMetadataValidator {
 
 	private static final String OSGI_VERSION_PATTERN = "^[0-9]+\\.[0-9]+\\.[0-9]+(\\.[a-zA-Z0-9_-]+)?$";
 	private static final Pattern VERSION_PATTERN = Pattern.compile(OSGI_VERSION_PATTERN);
+	private static final String SHA256_REGEX = "^[0-9a-fA-F]{64}$";
+	private static final Pattern SHA256_PATTERN = Pattern.compile(SHA256_REGEX);
+
+	/**
+	 * Checks whether the supplied value is a valid 64-character hexadecimal SHA-256 digest.
+	 *
+	 * @param sha256 hash string to check
+	 * @return true if non-null and matches 64 hex characters
+	 */
+	public static boolean isValidSha256(String sha256) {
+		return sha256 != null && SHA256_PATTERN.matcher(sha256.trim()).matches();
+	}
 
 	/**
 	 * Validates the metadata JSON string.
-	 * 
+	 * Every bundle declaring a {@code downloadUrl} must also provide a valid 64-character hex {@code sha256} hash;
+	 * whenever {@code sha256} is present, its format is validated.
+	 *
 	 * @param jsonString the JSON string to validate
 	 * @return a list of validation errors, empty if the JSON is valid
 	 */
@@ -109,7 +123,23 @@ public class ExtensionMetadataValidator {
 						if (!bundle.has("symbolicName")) errors.add("bundles[" + i + "] is missing required property 'symbolicName'.");
 						
 						if (bundle.has("symbolicName")) validateString(bundle.get("symbolicName"), "bundles[" + i + "].symbolicName", errors);
-						if (bundle.has("sha256")) validateString(bundle.get("sha256"), "bundles[" + i + "].sha256", errors);
+						boolean hasDownloadUrl = bundle.has("downloadUrl") && !bundle.get("downloadUrl").isJsonNull();
+						if (!bundle.has("sha256") || bundle.get("sha256").isJsonNull()) {
+							if (hasDownloadUrl) {
+								errors.add("bundles[" + i + "] is missing required property 'sha256'.");
+							}
+						} else if (validateString(bundle.get("sha256"), "bundles[" + i + "].sha256", errors)) {
+							String sha256 = bundle.get("sha256").getAsString().trim();
+							if (sha256.isEmpty()) {
+								if (hasDownloadUrl) {
+									errors.add("bundles[" + i + "] is missing required property 'sha256'.");
+								} else {
+									errors.add("Property 'bundles[" + i + "].sha256' must match SHA-256 hex pattern " + SHA256_REGEX);
+								}
+							} else if (!isValidSha256(sha256)) {
+								errors.add("Property 'bundles[" + i + "].sha256' must match SHA-256 hex pattern " + SHA256_REGEX);
+							}
+						}
 						if (bundle.has("downloadUrl")) {
 							if (validateString(bundle.get("downloadUrl"), "bundles[" + i + "].downloadUrl", errors)) {
 								String downloadUrl = bundle.get("downloadUrl").getAsString();
