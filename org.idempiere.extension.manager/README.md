@@ -17,7 +17,7 @@
 * **System Config:**
     * `IDEMPIERE_EXTENSION_REPOSITORY`: Extension repository URL pointing to a compatible `index.json`.
     * `IDEMPIERE_INSTALL_EXTENSIONS`: Optional comma-separated list of extensions to install or update in dependency order on server startup (e.g. `com.example.extA,com.example.extB:1.2.0`, or direct `http(s)://` / `file:` metadata URLs; `file:` URLs require a `file:` repository).
-    * `IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST`: Optional (`true`/`false`, default `false`). When `true`, startup extension provisioning runs synchronously on `SERVER_START` and aborts server boot on the first resolution, dependency-cycle, or installation error.
+    * `IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST`: Optional (`true`/`false`, default `true`). When `true`, startup extension provisioning runs synchronously on `SERVER_START` and aborts server boot on the first resolution, dependency-cycle, or installation error. Set to `false` to run asynchronously and log failures without blocking startup.
 
 ## 🛠 Usage & Configuration
 

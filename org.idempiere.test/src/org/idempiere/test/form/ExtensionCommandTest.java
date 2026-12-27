@@ -233,7 +233,11 @@ public class ExtensionCommandTest extends AbstractTestCase {
 			disabledRec.setExtensionState(MExtension.EXTENSIONSTATE_Disabled);
 			disabledRec.saveEx();
 
-			// First startup installs pinned base 1.0.0 before child, skips disabled, fails badHash cleanly
+			// Default fail-fast is true when unset
+			assertTrue(SystemProperties.isIDempiereInstallExtensionsFailFast());
+
+			// Best-effort mode (fail-fast=false): installs pinned base 1.0.0 before child, skips disabled, logs badHash cleanly
+			mocked.when(SystemProperties::isIDempiereInstallExtensionsFailFast).thenReturn(false);
 			mocked.when(SystemProperties::getIDempiereInstallExtensions)
 					.thenReturn(idChild + "," + idBase + ":1.0.0," + idDisabled + "," + idBadHash);
 			new ExtensionStartupInstaller(service).installConfiguredExtensions();
@@ -246,7 +250,8 @@ public class ExtensionCommandTest extends AbstractTestCase {
 			assertEquals(MExtension.EXTENSIONSTATE_Error, findExtension(idBadHash).getExtensionState());
 			assertNull(findBundle(symBadHash));
 
-			// Second startup without version pin auto-updates base to 1.1.0
+			// Second startup without version pin auto-updates base to 1.1.0 (fail-fast=true)
+			mocked.when(SystemProperties::isIDempiereInstallExtensionsFailFast).thenReturn(true);
 			mocked.when(SystemProperties::getIDempiereInstallExtensions).thenReturn(idBase);
 			new ExtensionStartupInstaller(service).installConfiguredExtensions();
 
@@ -254,7 +259,6 @@ public class ExtensionCommandTest extends AbstractTestCase {
 			assertEquals(Version.parseVersion("1.1.0"), findBundle(symBase).getVersion());
 
 			// Fail-fast mode throws on bad hash / missing extension
-			mocked.when(SystemProperties::isIDempiereInstallExtensionsFailFast).thenReturn(true);
 			mocked.when(SystemProperties::getIDempiereInstallExtensions).thenReturn(idBadHash);
 			assertThrows(AdempiereException.class,
 					() -> new ExtensionStartupInstaller(service).installConfiguredExtensions());

@@ -357,13 +357,14 @@ public class SystemProperties {
 
 	/**
 	 * Check whether startup extension provisioning ({@code IDEMPIERE_INSTALL_EXTENSIONS})
-	 * should run synchronously and abort server startup on failure (default {@code false}).
-	 * @return true if {@code IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST} is set to {@code true}
+	 * should run synchronously and abort server boot on failure (default {@code true}).
+	 * Set {@code IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST=false} to run asynchronously and log errors without aborting startup.
+	 * @return true unless {@code IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST} is explicitly set to {@code false}
 	 */
 	public static boolean isIDempiereInstallExtensionsFailFast() {
 		String val = System.getProperty(IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST);
 		if (Util.isEmpty(val, true))
 			val = System.getenv(IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST);
-		return val != null && "true".equalsIgnoreCase(val.trim());
+		return Util.isEmpty(val, true) || !"false".equalsIgnoreCase(val.trim());
 	}
 }

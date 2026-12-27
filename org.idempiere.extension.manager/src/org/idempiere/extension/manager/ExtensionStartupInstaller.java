@@ -208,8 +208,8 @@ public class ExtensionStartupInstaller {
 
 	/**
 	 * Resolve and install/update all extensions listed in {@code IDEMPIERE_INSTALL_EXTENSIONS}.
-	 * Respects {@code IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST}: when false (default), errors on individual
-	 * extensions are logged without aborting remaining extensions; when true, throws on the first failure.
+	 * Respects {@code IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST}: when true (default), throws on the first
+	 * failure; when false, errors on individual extensions are logged without aborting remaining extensions.
 	 */
 	public void installConfiguredExtensions() {
 		String rawSpec = SystemProperties.getIDempiereInstallExtensions();
