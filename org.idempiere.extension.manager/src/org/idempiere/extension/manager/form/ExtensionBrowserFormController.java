@@ -388,7 +388,7 @@ public class ExtensionBrowserFormController implements IFormController {
 		}
 
 		if (extension.hasIDempiereVersion()) {
-			sb.append("<div><label>iDempiere %s</label><span>".formatted(Msg.getMsg(Env.getCtx(), "Version"))).append(extension.getIDempiereVersion()).append("</span></div>");
+			sb.append("<div><label>iDempiere %s</label><span>".formatted(Msg.getMsg(Env.getCtx(), "Version"))).append(AEnv.sanitize(extension.getIDempiereVersion())).append("</span></div>");
 		}
 		sb.append("<div><label>%s</label><span>".formatted(Msg.getMsg(Env.getCtx(), "Updated"))).append(AEnv.sanitize(lastUpdated)).append("</span></div>");
 		sb.append("</section>");
@@ -741,6 +741,26 @@ public class ExtensionBrowserFormController implements IFormController {
 	 */
 	private void onUpdate(ExtensionMetadata extension) {
 		try {
+			// Validate target metadata before uninstalling the currently working bundles
+			service.validateExtensionForInstall(extension);
+
+			// Also uninstall bundles from the currently installed metadata in case the update removed a bundle
+			String extensionId = extension.getId();
+			if (extensionId != null) {
+				MExtension existing = new Query(Env.getCtx(), MExtension.Table_Name, "ExtensionId=?", null)
+						.setParameters(extensionId)
+						.setOnlyActiveRecords(true)
+						.first();
+				if (existing != null && !Util.isEmpty(existing.getExtensionMetadata(), true)) {
+					try {
+						ExtensionMetadata oldMeta = new ExtensionMetadata(
+								JsonParser.parseString(existing.getExtensionMetadata()).getAsJsonObject());
+						service.uninstallBundles(oldMeta);
+					} catch (Exception ex) {
+						log.log(Level.WARNING, "Failed to uninstall previous bundles for " + extensionId, ex);
+					}
+				}
+			}
 			//need to uninstall first before install
 			service.uninstallBundles(extension);
 			onInstall(extension);

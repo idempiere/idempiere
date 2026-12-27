@@ -34,7 +34,6 @@ import org.idempiere.extension.manager.ExtensionManagerActivator;
 import org.idempiere.extension.manager.form.ExtensionBrowserService;
 import org.idempiere.extension.manager.form.ExtensionMetadata;
 import org.osgi.framework.BundleContext;
-import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
@@ -69,26 +68,7 @@ public class InstallExtension extends SvrProcess {
 			service.enableExtensionEntities(extension);
 		}
 
-		// Validate Required Fields
-		if (!extensionMetadata.hasVersion() || !extensionMetadata.hasIDempiereVersion()
-				|| !extensionMetadata.hasName() || !extensionMetadata.hasBundles()) {
-			throw new AdempiereException(Msg.getMsg(Env.getCtx(), "ExtensionMetadataMissingRequiredFields"));
-		}
-		
-		JsonArray bundlesJson = extensionMetadata.getBundles();
-		if (bundlesJson.size() == 0) {
-			//No bundles found in metadata.json
-			throw new AdempiereException(Msg.getMsg(Env.getCtx(), "NoBundlesInExtensionMetadata")); 
-		}
-		
-		// Compatibility Check
-		service.validateIDempiereVersion(extensionMetadata);
-		service.validateDependencies(extensionMetadata);
-				
-		String dbError = service.validateDatabaseRequirement(extensionMetadata);
-		if (dbError != null) {
-			throw new AdempiereException(dbError);
-		}
+		service.validateExtensionForInstall(extensionMetadata);
 						
 		BundleContext context = ExtensionManagerActivator.context;
 		if (context == null) {

@@ -3,7 +3,8 @@ Bundle-ManifestVersion: 2
 Bundle-Name: iDempiere Extension Management
 Bundle-SymbolicName: org.idempiere.extension.manager
 Bundle-Version: 14.0.0.qualifier
-Import-Package: org.osgi.framework;version="[1.10.0,2.0.0]",
+Import-Package: org.eclipse.osgi.framework.console;version="1.1.0",
+ org.osgi.framework;version="[1.10.0,2.0.0]",
  org.osgi.service.component.annotations;version="1.5.1",
  org.osgi.service.event;version="1.4.1",
  com.github.benmanes.caffeine;version="3.1.8",
@@ -23,6 +24,9 @@ Require-Bundle: org.adempiere.base;bundle-version="12.0.0",
  zkplus;bundle-version="9.6.4",
  zul;bundle-version="9.6.4",
  zweb;bundle-version="9.6.4"
+Export-Package: org.idempiere.extension.manager,
+ org.idempiere.extension.manager.form,
+ org.idempiere.extension.manager.process
 Service-Component: OSGI-INF/*.xml
 Bundle-Vendor: idempiere.org
 Automatic-Module-Name: org.idempiere.extension.manager

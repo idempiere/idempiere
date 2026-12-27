@@ -89,6 +89,10 @@ After installation, navigate to **System Admin > Tenant > Report PDF Configurati
 - When use, the extension metadata must explicitly list all database type that's compatible with this extension.
 - The extensions validation is only implemented for PostgreSQL. It is a availability check and it is the responsibility of the extension to ensure the required extension is installed.
 
+### Bundle Integrity Verification
+- Every downloadable entry in `bundles` (with `downloadUrl`) **must** specify a `sha256` property containing the 64-character hexadecimal SHA-256 digest of the bundle JAR.
+- SHA-256 verification is mandatory before installation. Bundled core extensions that omit `downloadUrl` may omit `sha256`.
+
 ### Example metadata
 ```json
 {
@@ -105,11 +109,12 @@ After installation, navigate to **System Admin > Tenant > Report PDF Configurati
     {
       "symbolicName": "com.example.plugin.core",
       "downloadUrl": "https://github.com/user/repo/releases/download/v1.0.0/com.example.plugin.core_1.0.0.jar",
-      "sha256": "optional-hash-for-verification"
+      "sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     },
     {
       "symbolicName": "com.example.plugin.ui",
-      "downloadUrl": "https://github.com/user/repo/releases/download/v1.0.0/com.example.plugin.ui_1.0.0.jar"
+      "downloadUrl": "https://github.com/user/repo/releases/download/v1.0.0/com.example.plugin.ui_1.0.0.jar",
+      "sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210"
     }
   ],
   "dependencies": [

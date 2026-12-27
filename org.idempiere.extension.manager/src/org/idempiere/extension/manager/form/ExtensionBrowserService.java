@@ -85,6 +85,110 @@ public class ExtensionBrowserService {
 	}
 
 	/**
+	 * Resolve full {@link ExtensionMetadata} for an extension ID (and optional version)
+	 * from the configured extension repository.
+	 *
+	 * @param extensionId extension ID
+	 * @param requestedVersion optional exact version; when null/blank, the highest available version is selected
+	 * @return full extension metadata ready for validation and installation
+	 * @throws Exception if the repository is unavailable or the extension/version is not found
+	 */
+	public ExtensionMetadata resolveRepositoryExtensionMetadata(String extensionId, String requestedVersion) throws Exception {
+		JsonArray extensions = fetchRepositoryExtensions();
+		ExtensionMetadata indexEntry = null;
+		for (JsonElement el : extensions) {
+			if (!el.isJsonObject()) {
+				continue;
+			}
+			ExtensionMetadata candidate = new ExtensionMetadata(el.getAsJsonObject());
+			if (extensionId.equals(candidate.getId())) {
+				indexEntry = candidate;
+				break;
+			}
+		}
+		if (indexEntry == null) {
+			throw new AdempiereException("Extension not found in repository: " + extensionId);
+		}
+
+		boolean hasRequestedVersion = requestedVersion != null && !requestedVersion.isBlank();
+		if (indexEntry.isFullMetadata() && (!hasRequestedVersion || requestedVersion.equals(indexEntry.getVersion()))) {
+			return indexEntry;
+		}
+
+		JsonArray versions = indexEntry.getVersions();
+		if (versions.size() == 0) {
+			if (indexEntry.isFullMetadata()) {
+				throw new AdempiereException("Version " + requestedVersion + " not found for extension: " + extensionId);
+			}
+			throw new AdempiereException("No versions available in repository for extension: " + extensionId);
+		}
+
+		JsonObject chosen = null;
+		if (hasRequestedVersion) {
+			for (JsonElement vel : versions) {
+				if (!vel.isJsonObject()) {
+					continue;
+				}
+				JsonObject vObj = vel.getAsJsonObject();
+				if (vObj.has("version") && !vObj.get("version").isJsonNull()
+						&& vObj.get("version").isJsonPrimitive()
+						&& requestedVersion.equals(vObj.get("version").getAsString())) {
+					chosen = vObj;
+					break;
+				}
+			}
+			if (chosen == null) {
+				throw new AdempiereException("Version " + requestedVersion + " not found for extension: " + extensionId);
+			}
+		} else {
+			Version bestVersion = null;
+			for (JsonElement vel : versions) {
+				if (!vel.isJsonObject()) {
+					continue;
+				}
+				JsonObject vObj = vel.getAsJsonObject();
+				if (!vObj.has("metadataUrl") || vObj.get("metadataUrl").isJsonNull()) {
+					continue;
+				}
+				if (chosen == null) {
+					chosen = vObj;
+					if (vObj.has("version") && !vObj.get("version").isJsonNull()) {
+						bestVersion = Version.parseVersion(vObj.get("version").getAsString());
+					}
+					continue;
+				}
+				if (vObj.has("version") && !vObj.get("version").isJsonNull()) {
+					Version v = Version.parseVersion(vObj.get("version").getAsString());
+					if (bestVersion == null || v.compareTo(bestVersion) > 0) {
+						chosen = vObj;
+						bestVersion = v;
+					}
+				}
+			}
+		}
+
+		if (chosen == null || !chosen.has("metadataUrl") || chosen.get("metadataUrl").isJsonNull()) {
+			throw new AdempiereException("No metadataUrl found for extension: " + extensionId);
+		}
+
+		String metadataUrl = chosen.get("metadataUrl").getAsString();
+		ExtensionMetadata fullMetadata = fetchExtensionMetadata(metadataUrl);
+		if (fullMetadata == null) {
+			throw new AdempiereException("Failed to fetch metadata from " + metadataUrl);
+		}
+		if (indexEntry.hasInfoUrl() && !fullMetadata.hasInfoUrl()) {
+			fullMetadata.getJsonObject().addProperty("infoUrl", indexEntry.getInfoUrl());
+		}
+		if (indexEntry.hasChangeLogUrl() && !fullMetadata.hasChangeLogUrl()) {
+			fullMetadata.getJsonObject().addProperty("changeLogUrl", indexEntry.getChangeLogUrl());
+		}
+		if (indexEntry.hasAssets() && !fullMetadata.hasAssets()) {
+			fullMetadata.getJsonObject().add("assets", indexEntry.getAssets());
+		}
+		return fullMetadata;
+	}
+
+	/**
 	 * Fetch extensions from the iDempiere Extension Repository
 	 * @return JsonArray of extensions
 	 * @throws Exception
@@ -176,7 +280,7 @@ public class ExtensionBrowserService {
 	 * @return
 	 */
 	public String toRawGithubURL(String repoUrl, String relativePath) {
-		if (repoUrl.startsWith("file:")) {
+		if (isFileUrl(repoUrl)) {
 			return repoUrl.endsWith("/") ? repoUrl + relativePath : repoUrl + "/" + relativePath;
 		}
 		if (repoUrl.contains("github.com"))
@@ -191,7 +295,7 @@ public class ExtensionBrowserService {
 	 * @return
 	 */
 	private String toRawGithubPath(String absolutePath) {
-		if (absolutePath.startsWith("file:")) {
+		if (isFileUrl(absolutePath)) {
 			return absolutePath;
 		}
 		if (absolutePath.contains("github.com") && absolutePath.contains("/blob/")) {
@@ -876,54 +980,130 @@ public class ExtensionBrowserService {
 		}
 	}
 
+	/**
+	 * Validate that every bundle entry declares a valid 64-character hexadecimal {@code sha256} hash.
+	 *
+	 * @param metadata extension metadata to validate
+	 * @throws AdempiereException if any bundle is missing or has an invalid {@code sha256}
+	 */
+	public void validateExtensionBundlesSha256(ExtensionMetadata metadata) {
+		JsonArray bundles = metadata.getBundles();
+		for (int i = 0; i < bundles.size(); i++) {
+			JsonElement el = bundles.get(i);
+			if (!el.isJsonObject()) {
+				throw new AdempiereException(Msg.getMsg(Env.getCtx(), "ExtensionMetadataMissingRequiredFields"));
+			}
+			JsonObject bundleObj = el.getAsJsonObject();
+			String bundleName = bundleObj.has("symbolicName") && bundleObj.get("symbolicName").isJsonPrimitive()
+					? bundleObj.get("symbolicName").getAsString()
+					: "bundles[" + i + "]";
+			if (!bundleObj.has("sha256") || bundleObj.get("sha256").isJsonNull()
+					|| !bundleObj.get("sha256").isJsonPrimitive()
+					|| !bundleObj.get("sha256").getAsJsonPrimitive().isString()) {
+				throw new AdempiereException(Msg.getMsg(Env.getCtx(), "BundleMissingSHA256", new Object[] { bundleName }));
+			}
+			String sha256 = bundleObj.get("sha256").getAsString().trim();
+			if (sha256.isEmpty()) {
+				throw new AdempiereException(Msg.getMsg(Env.getCtx(), "BundleMissingSHA256", new Object[] { bundleName }));
+			}
+			if (!ExtensionMetadataValidator.isValidSha256(sha256)) {
+				throw new AdempiereException(Msg.getMsg(Env.getCtx(), "BundleInvalidSHA256", new Object[] { bundleName, sha256 }));
+			}
+		}
+	}
+
+	/**
+	 * Run full pre-install validation shared by {@code InstallExtension} and startup auto-installation.
+	 *
+	 * @param extensionMetadata extension metadata to validate
+	 * @throws Exception if validation fails
+	 */
+	public void validateExtensionForInstall(ExtensionMetadata extensionMetadata) throws Exception {
+		// Validate Required Fields
+		if (!extensionMetadata.hasVersion() || !extensionMetadata.hasIDempiereVersion()
+				|| !extensionMetadata.hasName() || !extensionMetadata.hasBundles()) {
+			throw new AdempiereException(Msg.getMsg(Env.getCtx(), "ExtensionMetadataMissingRequiredFields"));
+		}
+
+		JsonArray bundlesJson = extensionMetadata.getBundles();
+		if (bundlesJson.size() == 0) {
+			//No bundles found in metadata.json
+			throw new AdempiereException(Msg.getMsg(Env.getCtx(), "NoBundlesInExtensionMetadata"));
+		}
+
+		// Mandatory SHA-256 presence & format validation
+		validateExtensionBundlesSha256(extensionMetadata);
+
+		// Compatibility Check
+		validateIDempiereVersion(extensionMetadata);
+		validateDependencies(extensionMetadata);
+
+		String dbError = validateDatabaseRequirement(extensionMetadata);
+		if (dbError != null) {
+			throw new AdempiereException(dbError);
+		}
+	}
+
 	public void installExtension(ExtensionMetadata metadata, Callback<String> statusCallback) throws Exception {
+		validateExtensionBundlesSha256(metadata);
+
 		List<Bundle> installedBundles = new ArrayList<>();
-				
+
 		// Download and Install OSGi Bundles
 		for (JsonElement el : metadata.getBundles()) {
 			JsonObject bundleObj = el.getAsJsonObject();
-			if (!bundleObj.has("downloadUrl")) {
+			if (!bundleObj.has("symbolicName") || bundleObj.get("symbolicName").isJsonNull()
+					|| !bundleObj.get("symbolicName").isJsonPrimitive()
+					|| bundleObj.get("symbolicName").getAsString().isBlank()) {
+				throw new AdempiereException(Msg.getMsg(Env.getCtx(), "ExtensionMetadataMissingRequiredFields"));
+			}
+			String symbolicName = bundleObj.get("symbolicName").getAsString();
+			String expectedSha256 = bundleObj.get("sha256").getAsString().trim();
+			String id = metadata.getId();
+
+			if (!bundleObj.has("downloadUrl") || bundleObj.get("downloadUrl").isJsonNull()
+					|| !bundleObj.get("downloadUrl").isJsonPrimitive()
+					|| bundleObj.get("downloadUrl").getAsString().isBlank()) {
 				//Bundle {0} is missing downloadUrl
-				throw new AdempiereException(Msg.getMsg(Env.getCtx(), "BundleNoDownloadURL", new Object[]{bundleObj.get("symbolicName").getAsString()}));
+				throw new AdempiereException(Msg.getMsg(Env.getCtx(), "BundleNoDownloadURL", new Object[]{symbolicName}));
 			}
 			String downloadUrl = bundleObj.get("downloadUrl").getAsString();
-			String symbolicName = bundleObj.get("symbolicName").getAsString();
-			String id = metadata.getId();
-			PackageImpDelegate.addExtension(symbolicName, id);
-			
+
 			// convert github blob to raw if needed
 			if (downloadUrl.contains("github.com") && downloadUrl.contains("/blob/")) {
 				downloadUrl = downloadUrl.replace("github.com", "raw.githubusercontent.com").replace("/blob/", "/");
 			}
-		
-			if (statusCallback != null)
-				statusCallback.onCallback(Msg.getMsg(Env.getCtx(), "DownloadingBundleFrom", new Object[]{bundleObj.get("symbolicName").getAsString(), downloadUrl}));
 
-			File tempZip = File.createTempFile("extbundle_", ".jar");
-			
-			try (FileOutputStream fos = new FileOutputStream(tempZip)) {
-				streamTo(downloadUrl, fos);
-			}
-			
-			if (bundleObj.has("sha256")) {
-				String expectedSha256 = bundleObj.get("sha256").getAsString();
+			if (statusCallback != null)
+				statusCallback.onCallback(Msg.getMsg(Env.getCtx(), "DownloadingBundleFrom", new Object[]{symbolicName, downloadUrl}));
+
+			File tempZip = null;
+			try {
+				tempZip = File.createTempFile("extbundle_", ".jar");
+				try (FileOutputStream fos = new FileOutputStream(tempZip)) {
+					streamTo(downloadUrl, fos);
+				}
+
 				String actualSha256 = calculateSHA256(tempZip);
 				if (!expectedSha256.equalsIgnoreCase(actualSha256)) {
-					tempZip.delete();
 					//BundleSHA256HashNotMatch SHA256 hash mismatch for bundle {0}. Expected {1} but got {2}
 					throw new AdempiereException(Msg.getMsg(Env.getCtx(), "BundleSHA256HashNotMatch", new Object[]{downloadUrl, expectedSha256, actualSha256}));
 				}
+
+				PackageImpDelegate.addExtension(symbolicName, id);
+
+				if (statusCallback != null)
+					statusCallback.onCallback(Msg.getMsg(Env.getCtx(), "InstallingExtensionBundle", new Object[]{downloadUrl}));
+				Bundle bundle;
+				try (java.io.FileInputStream fis = new java.io.FileInputStream(tempZip)) {
+					bundle = ExtensionManagerActivator.context.installBundle(downloadUrl, fis);
+				}
+				installedBundles.add(bundle);
+			} finally {
+				if (tempZip != null && tempZip.exists()) {
+					tempZip.delete();
+				}
 			}
-			
-			if (statusCallback != null)
-				statusCallback.onCallback(Msg.getMsg(Env.getCtx(), "InstallingExtensionBundle", new Object[]{downloadUrl}));
-			Bundle bundle;
-			try (java.io.FileInputStream fis = new java.io.FileInputStream(tempZip)) {
-				bundle = ExtensionManagerActivator.context.installBundle(downloadUrl, fis);
-			}
-			installedBundles.add(bundle);
-			
-			tempZip.delete();
 		}
 		
 		// Start (Activate) Bundles and Check for 2pack		
@@ -962,7 +1142,7 @@ public class ExtensionBrowserService {
 	}
 
 	private byte[] fetchBytes(String url) throws Exception {
-		if (url.startsWith("file:")) {
+		if (isFileUrl(url)) {
 			validateFileURL(url);
 			try (InputStream is = new URL(url).openStream()) {
 				return is.readAllBytes();
@@ -982,7 +1162,7 @@ public class ExtensionBrowserService {
 	}
 
 	private void streamTo(String url, OutputStream out) throws Exception {
-		if (url.startsWith("file:")) {
+		if (isFileUrl(url)) {
 			validateFileURL(url);
 			try (InputStream is = new URL(url).openStream()) {
 				is.transferTo(out);
@@ -1002,9 +1182,13 @@ public class ExtensionBrowserService {
 	private void validateFileURL(String downloadUrl) {
 		String repoUrl = SystemProperties.getIDempiereRepositoryUrl();
 		// disallow download of local file if repourl is not file:
-		if (!repoUrl.startsWith("file:")) {
+		if (!isFileUrl(repoUrl)) {
 			throw new AdempiereException("Local file download not supported when iDempiere repository is remote.");
 		}
+	}
+
+	private static boolean isFileUrl(String url) {
+		return url != null && url.regionMatches(true, 0, "file:", 0, 5);
 	}
 
 	private String calculateSHA256(File file) throws Exception {

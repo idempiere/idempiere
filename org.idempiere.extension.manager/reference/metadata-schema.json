@@ -48,10 +48,17 @@
       "items": {
         "type": "object",
         "required": ["symbolicName"],
+        "dependencies": {
+          "downloadUrl": ["sha256"]
+        },
         "properties": {
           "symbolicName": { "type": "string" },
           "downloadUrl": { "type": "string", "format": "uri" },
-          "sha256": { "type": "string" }
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-fA-F]{64}$",
+            "description": "64-character hexadecimal SHA-256 digest of the bundle JAR; required whenever downloadUrl is specified and verified before installation."
+          }
         }
       }
     },

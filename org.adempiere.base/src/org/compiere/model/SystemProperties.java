@@ -43,6 +43,8 @@ public class SystemProperties {
 	private static final String env_IDEMPIERE_HOME = Ini.ENV_PREFIX + Ini.IDEMPIERE_HOME;
 	private static final String IDEMPIERE_HOME = Ini.IDEMPIERE_HOME;
 	private static final String IDEMPIERE_EXTENSION_REPOSITORY = "IDEMPIERE_EXTENSION_REPOSITORY";
+	private static final String IDEMPIERE_INSTALL_EXTENSIONS = "IDEMPIERE_INSTALL_EXTENSIONS";
+	private static final String IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST = "IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST";
 	private static final String IDEMPIERE_SECURE_PROPERTIES = "IDEMPIERE_SECURE_PROPERTIES";
 	private static final String LogLevel = "LogLevel";
 	private static final String org_adempiere_po_useTimeoutForUpdate = "org.adempiere.po.useTimeoutForUpdate";
@@ -339,5 +341,30 @@ public class SystemProperties {
 		if (Util.isEmpty(repositoryUrl, true))
 			repositoryUrl = System.getenv(IDEMPIERE_EXTENSION_REPOSITORY);
 		return repositoryUrl;
+	}
+
+	/**
+	 * Get the comma-separated list of extensions to install/update on server startup.
+	 * Each entry is {@code <extensionId>}, {@code <extensionId>:<version>}, or a direct {@code http(s)://} or {@code file:} metadata URL.
+	 * @return extension spec list, or null if unset
+	 */
+	public static String getIDempiereInstallExtensions() {
+		String extensions = System.getProperty(IDEMPIERE_INSTALL_EXTENSIONS);
+		if (Util.isEmpty(extensions, true))
+			extensions = System.getenv(IDEMPIERE_INSTALL_EXTENSIONS);
+		return extensions;
+	}
+
+	/**
+	 * Check whether startup extension provisioning ({@code IDEMPIERE_INSTALL_EXTENSIONS})
+	 * should run synchronously and abort server boot on failure (default {@code true}).
+	 * Set {@code IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST=false} to run asynchronously and log errors without aborting startup.
+	 * @return true unless {@code IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST} is explicitly set to {@code false}
+	 */
+	public static boolean isIDempiereInstallExtensionsFailFast() {
+		String val = System.getProperty(IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST);
+		if (Util.isEmpty(val, true))
+			val = System.getenv(IDEMPIERE_INSTALL_EXTENSIONS_FAIL_FAST);
+		return Util.isEmpty(val, true) || !"false".equalsIgnoreCase(val.trim());
 	}
 }
