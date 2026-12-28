@@ -154,24 +154,19 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 		}
 
 		MBankAccount ba = new MBankAccount(getCtx(), p_C_BankAccount_ID, get_TrxName());
-		if (ba.get_ID() == 0)
+		if (ba.get_ID() == 0 || !ba.isActive())
 		{
 			throw new AdempiereException("@NotFound@ @C_BankAccount_ID@: " + p_C_BankAccount_ID);
+		}
+		if (ba.getAD_Client_ID() != getAD_Client_ID()
+				|| !MRole.getDefault(getCtx(), false).isOrgAccess(ba.getAD_Org_ID(), true))
+		{
+			throw new AdempiereException("@AccessTableNoUpdate@");
 		}
 
 		int bankCurrencyID = ba.getC_Currency_ID();
 
-		// Create Header
-		MPaySelection ps = new MPaySelection(getCtx(), 0, get_TrxName());
-		String name = Msg.getMsg(getCtx(), "VPaySelect") + " - " + ruleName + " - " + DisplayType.getDateFormat().format(p_PayDate);
-		ps.setName(name);
-		ps.setPayDate(p_PayDate);
-		ps.setC_BankAccount_ID(p_C_BankAccount_ID);
-		ps.setIsApproved(true);
-		ps.setIsOnePaymentPerInvoice(p_IsOnePaymentPerInvoice);
-		ps.saveEx();
-
-		// Query selected invoices from T_Selection
+		// Query selected invoices from T_Selection before creating the header
 		StringBuilder sql = new StringBuilder("SELECT i.C_Invoice_ID, i.IsSOTrx, i.C_Currency_ID, ")
 				.append("currencyConvertInvoice(i.C_Invoice_ID, ?, invoiceOpen(i.C_Invoice_ID, i.C_InvoicePaySchedule_ID), ?), ") // 1, 2: OpenAmt in Bank Currency
 				.append("currencyConvert(invoiceDiscount(i.C_Invoice_ID, ?, i.C_InvoicePaySchedule_ID), i.C_Currency_ID, ?, ?, i.C_ConversionType_ID, i.AD_Client_ID, i.AD_Org_ID), ") // 3, 4, 5: DiscountAmt
@@ -195,6 +190,16 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 		{
 			throw new AdempiereException("@NoSelection@");
 		}
+
+		// Create Header
+		MPaySelection ps = new MPaySelection(getCtx(), 0, get_TrxName());
+		String name = Msg.getMsg(getCtx(), "VPaySelect") + " - " + ruleName + " - " + DisplayType.getDateFormat().format(p_PayDate);
+		ps.setName(name);
+		ps.setPayDate(p_PayDate);
+		ps.setC_BankAccount_ID(p_C_BankAccount_ID);
+		ps.setIsApproved(true);
+		ps.setIsOnePaymentPerInvoice(p_IsOnePaymentPerInvoice);
+		ps.saveEx();
 
 		int linesCount = 0;
 		for (List<Object> row : rows)
@@ -308,6 +313,7 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 					{
 						throw new AdempiereException("@AlreadyExists@ @CheckNo@: " + docNo + " (@C_BankAccount_ID@: " + ba.getName() + ")");
 					}
+					// Resolve any lazy sequence number before overwriting with the bank check number
 					check.getDocumentNo();
 					check.setDocumentNo(docNo);
 					check.saveEx();

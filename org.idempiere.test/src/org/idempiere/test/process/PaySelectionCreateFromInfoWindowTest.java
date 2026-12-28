@@ -32,6 +32,7 @@ import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.util.List;
 
+import org.compiere.model.MBankAccount;
 import org.compiere.model.MBPartner;
 import org.compiere.model.MInvoice;
 import org.compiere.model.MInvoiceLine;
@@ -318,26 +319,49 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 	 */
 	@Test
 	public void testCreatePaymentsWithLazyDocumentNoKeepsBankCheckNumber() {
-		X_C_BankAccountDoc bankAccountDoc = new Query(Env.getCtx(), X_C_BankAccountDoc.Table_Name,
-				"C_BankAccount_ID=? AND PaymentRule=? AND CurrentNext > 0", getTrxName())
-				.setParameters(DictionaryIDs.C_BankAccount.ACCOUNT_1234.id, MInvoice.PAYMENTRULE_Check)
-				.setOnlyActiveRecords(true)
-				.setOrderBy(X_C_BankAccountDoc.COLUMNNAME_C_BankAccountDoc_ID)
-				.first();
-		assertTrue(bankAccountDoc != null && bankAccountDoc.get_ID() > 0, "Expected active Check C_BankAccountDoc");
-		int originalCurrentNext = bankAccountDoc.getCurrentNext();
+		MBankAccount sharedAccount = MBankAccount.get(Env.getCtx(), DictionaryIDs.C_BankAccount.ACCOUNT_1234.id);
+		assertTrue(sharedAccount != null && sharedAccount.get_ID() > 0, "Expected ACCOUNT_1234");
 
+		String suffix = String.valueOf(System.nanoTime());
+		int expectedCheckNo = 5000;
+		int testBankAccountID = 0;
+		int testBankAccountDocID = 0;
 		int paySelectionID = 0;
 		int invoiceID = 0;
 		int paymentID = 0;
+		boolean bankSetupCommitted = false;
+		boolean processCommitted = false;
+
 		try (MockedStatic<MSysConfig> mockedSysConfig = Mockito.mockStatic(MSysConfig.class, Mockito.CALLS_REAL_METHODS)) {
 			mockedSysConfig.when(() -> MSysConfig.getBooleanValue(MSysConfig.LAZY_GENERATE_DOCUMENTNO_FROM_SEQUENCE, false, getAD_Client_ID()))
 					.thenReturn(true);
 
+			MBankAccount testBankAccount = new MBankAccount(Env.getCtx(), 0, getTrxName());
+			testBankAccount.setC_Bank_ID(sharedAccount.getC_Bank_ID());
+			testBankAccount.setC_Currency_ID(DictionaryIDs.C_Currency.USD.id);
+			testBankAccount.setAccountNo("TEST-" + suffix);
+			testBankAccount.setValue("TEST-" + suffix);
+			testBankAccount.setName("Test Lazy DocNo " + suffix);
+			testBankAccount.setBankAccountType(MBankAccount.BANKACCOUNTTYPE_Checking);
+			testBankAccount.saveEx();
+			testBankAccountID = testBankAccount.getC_BankAccount_ID();
+
+			X_C_BankAccountDoc testBankAccountDoc = new X_C_BankAccountDoc(Env.getCtx(), 0, getTrxName());
+			testBankAccountDoc.setC_BankAccount_ID(testBankAccountID);
+			testBankAccountDoc.setName("Check " + suffix);
+			testBankAccountDoc.setPaymentRule(MInvoice.PAYMENTRULE_Check);
+			testBankAccountDoc.setCurrentNext(expectedCheckNo);
+			testBankAccountDoc.saveEx();
+			testBankAccountDocID = testBankAccountDoc.getC_BankAccountDoc_ID();
+
+			// MPaySelection.getC_Currency_ID() and MPayment.beforeSave() query C_BankAccount outside the caller trx
+			commit();
+			bankSetupCommitted = true;
+
 			MInvoice invoice = createCompletedVendorInvoice(new BigDecimal("25"));
 			invoiceID = invoice.getC_Invoice_ID();
 
-			ProcessInfo pi = runProcess(List.of(-invoiceID), MInvoice.PAYMENTRULE_Check, "Y");
+			ProcessInfo pi = runProcess(List.of(-invoiceID), testBankAccountID, MInvoice.PAYMENTRULE_Check, "Y", "N");
 			assertFalse(pi.isError(), pi.getSummary());
 
 			paySelectionID = DB.getSQLValueEx(getTrxName(),
@@ -353,54 +377,89 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 			assertTrue(paymentID > 0, "Payment must be created");
 
 			commit();
+			processCommitted = true;
 
 			MPaySelectionCheck reloadedCheck = new MPaySelectionCheck(Env.getCtx(), checks.get(0).getC_PaySelectionCheck_ID(), null);
 			MPayment reloadedPayment = new MPayment(Env.getCtx(), paymentID, null);
-			assertEquals(String.valueOf(originalCurrentNext), reloadedCheck.getDocumentNo(),
+			assertEquals(String.valueOf(expectedCheckNo), reloadedCheck.getDocumentNo(),
 					"Check DocumentNo must remain the bank check number after commit");
 			assertEquals(reloadedCheck.getDocumentNo(), reloadedPayment.getCheckNo(),
 					"Payment CheckNo must match Check DocumentNo after commit");
 		} finally {
-			try {
-				if (paySelectionID > 0) {
-					List<MPaySelectionLine> linesToDelete = new Query(Env.getCtx(), MPaySelectionLine.Table_Name,
-							MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
-							.setParameters(paySelectionID).list();
-					for (MPaySelectionLine psl : linesToDelete) {
-						psl.deleteEx(true);
+			if (!processCommitted) {
+				rollback();
+			}
+			if (bankSetupCommitted) {
+				boolean cleanupSucceeded = false;
+				try {
+					if (processCommitted) {
+						if (paySelectionID > 0) {
+							List<MPaySelectionLine> linesToDelete = new Query(Env.getCtx(), MPaySelectionLine.Table_Name,
+									MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
+									.setParameters(paySelectionID).list();
+							for (MPaySelectionLine psl : linesToDelete) {
+								psl.deleteEx(true);
+							}
+							List<MPaySelectionCheck> checksToDelete = new Query(Env.getCtx(), MPaySelectionCheck.Table_Name,
+									MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
+									.setParameters(paySelectionID).list();
+							for (MPaySelectionCheck psc : checksToDelete) {
+								psc.deleteEx(true);
+							}
+							MPaySelection ps = new MPaySelection(Env.getCtx(), paySelectionID, getTrxName());
+							if (ps.get_ID() > 0) {
+								ps.deleteEx(true);
+							}
+						}
+						if (paymentID > 0) {
+							MPayment payment = new MPayment(Env.getCtx(), paymentID, getTrxName());
+							if (payment.get_ID() > 0 && !DocAction.STATUS_Voided.equals(payment.getDocStatus())
+									&& !DocAction.STATUS_Reversed.equals(payment.getDocStatus())) {
+								ProcessInfo voidInfo = MWorkflow.runDocumentActionWorkflow(payment, DocAction.ACTION_Void);
+								assertFalse(voidInfo.isError(), voidInfo.getSummary());
+								payment.load(getTrxName());
+								assertTrue(DocAction.STATUS_Voided.equals(payment.getDocStatus())
+										|| DocAction.STATUS_Reversed.equals(payment.getDocStatus()),
+										"Expected voided or reversed payment status, got: " + payment.getDocStatus());
+							}
+						}
+						if (invoiceID > 0) {
+							MInvoice invoice = new MInvoice(Env.getCtx(), invoiceID, getTrxName());
+							if (invoice.get_ID() > 0 && !DocAction.STATUS_Voided.equals(invoice.getDocStatus())
+									&& !DocAction.STATUS_Reversed.equals(invoice.getDocStatus())) {
+								ProcessInfo voidInfo = MWorkflow.runDocumentActionWorkflow(invoice, DocAction.ACTION_Void);
+								assertFalse(voidInfo.isError(), voidInfo.getSummary());
+								invoice.load(getTrxName());
+								assertTrue(DocAction.STATUS_Voided.equals(invoice.getDocStatus())
+										|| DocAction.STATUS_Reversed.equals(invoice.getDocStatus()),
+										"Expected voided or reversed invoice status, got: " + invoice.getDocStatus());
+							}
+						}
 					}
-					List<MPaySelectionCheck> checksToDelete = new Query(Env.getCtx(), MPaySelectionCheck.Table_Name,
-							MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
-							.setParameters(paySelectionID).list();
-					for (MPaySelectionCheck psc : checksToDelete) {
-						psc.deleteEx(true);
+					if (testBankAccountDocID > 0) {
+						X_C_BankAccountDoc docToDelete = new X_C_BankAccountDoc(Env.getCtx(), testBankAccountDocID, getTrxName());
+						if (docToDelete.get_ID() > 0) {
+							docToDelete.deleteEx(true);
+						}
 					}
-					MPaySelection ps = new MPaySelection(Env.getCtx(), paySelectionID, getTrxName());
-					if (ps.get_ID() > 0) {
-						ps.deleteEx(true);
+					if (testBankAccountID > 0) {
+						MBankAccount baToClean = new MBankAccount(Env.getCtx(), testBankAccountID, getTrxName());
+						if (baToClean.get_ID() > 0) {
+							if (!processCommitted) {
+								baToClean.deleteEx(true);
+							} else {
+								baToClean.setIsActive(false);
+								baToClean.saveEx();
+							}
+						}
+					}
+					commit();
+					cleanupSucceeded = true;
+				} finally {
+					if (!cleanupSucceeded) {
+						rollback();
 					}
 				}
-				if (paymentID > 0) {
-					MPayment payment = new MPayment(Env.getCtx(), paymentID, getTrxName());
-					if (payment.get_ID() > 0 && !DocAction.STATUS_Voided.equals(payment.getDocStatus())
-							&& !DocAction.STATUS_Reversed.equals(payment.getDocStatus())) {
-						MWorkflow.runDocumentActionWorkflow(payment, DocAction.ACTION_Void);
-					}
-				}
-				if (invoiceID > 0) {
-					MInvoice invoice = new MInvoice(Env.getCtx(), invoiceID, getTrxName());
-					if (invoice.get_ID() > 0 && !DocAction.STATUS_Voided.equals(invoice.getDocStatus())
-							&& !DocAction.STATUS_Reversed.equals(invoice.getDocStatus())) {
-						MWorkflow.runDocumentActionWorkflow(invoice, DocAction.ACTION_Void);
-					}
-				}
-			} finally {
-				X_C_BankAccountDoc resetDoc = new X_C_BankAccountDoc(Env.getCtx(), bankAccountDoc.getC_BankAccountDoc_ID(), getTrxName());
-				if (resetDoc.get_ID() > 0 && resetDoc.getCurrentNext() != originalCurrentNext) {
-					resetDoc.setCurrentNext(originalCurrentNext);
-					resetDoc.saveEx();
-				}
-				commit();
 			}
 		}
 	}
@@ -479,6 +538,27 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 		}
 	}
 
+	/**
+	 * Role must have read-write organization access to the selected bank account.
+	 */
+	@Test
+	public void testRejectsBankAccountWithoutOrgWriteAccess() {
+		MBankAccount ba = MBankAccount.get(Env.getCtx(), DictionaryIDs.C_BankAccount.ACCOUNT_1234.id);
+		MInvoice invoice = createCompletedVendorInvoice(new BigDecimal("25"));
+		MRole spyRole = Mockito.spy(MRole.getDefault(Env.getCtx(), false));
+		Mockito.doReturn(false).when(spyRole).isOrgAccess(ba.getAD_Org_ID(), true);
+
+		try (MockedStatic<MRole> mockedRole = Mockito.mockStatic(MRole.class, Mockito.CALLS_REAL_METHODS)) {
+			mockedRole.when(() -> MRole.getDefault(Env.getCtx(), false)).thenReturn(spyRole);
+
+			ProcessInfo rejected = runProcess(List.of(-invoice.getC_Invoice_ID()), MInvoice.PAYMENTRULE_Check, "N");
+			assertTrue(rejected.isError(), "Selection must fail without write org access to the bank account");
+			assertFalse(rejected.getSummary().contains("@"), "Error message must not contain untranslated tokens: " + rejected.getSummary());
+			assertTrue(rejected.getSummary().contains(Msg.getMsg(Env.getCtx(), "AccessTableNoUpdate")),
+					"Expected AccessTableNoUpdate error, got: " + rejected.getSummary());
+		}
+	}
+
 	private MInvoice createCompletedVendorInvoice(BigDecimal price) {
 		return createCompletedVendorInvoice(price, DictionaryIDs.C_PaymentTerm.IMMEDIATE.id);
 	}
@@ -521,6 +601,10 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 	}
 
 	private ProcessInfo runProcess(List<Integer> selectedKeys, String paymentRule, String isCreatePayments, String isOnePaymentPerInvoice) {
+		return runProcess(selectedKeys, DictionaryIDs.C_BankAccount.ACCOUNT_1234.id, paymentRule, isCreatePayments, isOnePaymentPerInvoice);
+	}
+
+	private ProcessInfo runProcess(List<Integer> selectedKeys, int bankAccountID, String paymentRule, String isCreatePayments, String isOnePaymentPerInvoice) {
 		int processId = MProcess.getProcess_ID(PROCESS_VALUE, getTrxName());
 		assertTrue(processId > 0, "Process not found: " + PROCESS_VALUE);
 		MProcess process = MProcess.get(Env.getCtx(), processId);
@@ -536,7 +620,7 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 		pi.setAD_User_ID(getAD_User_ID());
 		pi.setTransactionName(getTrxName());
 		pi.setParameter(new ProcessInfoParameter[] {
-			new ProcessInfoParameter("C_BankAccount_ID", BigDecimal.valueOf(DictionaryIDs.C_BankAccount.ACCOUNT_1234.id), null, null, null),
+			new ProcessInfoParameter("C_BankAccount_ID", BigDecimal.valueOf(bankAccountID), null, null, null),
 			new ProcessInfoParameter("PayDate", payDate, null, null, null),
 			new ProcessInfoParameter("PaymentRule", paymentRule, null, null, null),
 			new ProcessInfoParameter(MPaySelection.COLUMNNAME_IsOnePaymentPerInvoice, isOnePaymentPerInvoice, null, null, null),
