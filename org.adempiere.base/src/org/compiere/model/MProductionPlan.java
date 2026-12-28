@@ -28,6 +28,8 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.Properties;
 
+import org.adempiere.base.Core;
+import org.adempiere.base.LocatorLookupRequest;
 import org.adempiere.exceptions.AdempiereException;
 import org.compiere.util.AdempiereUserError;
 import org.compiere.util.DB;
@@ -250,6 +252,9 @@ public class MProductionPlan extends X_M_ProductionPlan {
 
 						storages = MStorageOnHand.getWarehouse(getCtx(), M_Warehouse_ID, BOMProduct_ID, 0, null,
 								MProductCategory.MMPOLICY_FiFo.equals(MMPolicy), true, 0, get_TrxName());
+						storages = Core.getLocatorLookup().getStorages(storages, new LocatorLookupRequest(
+								LocatorLookupRequest.PURPOSE_PRODUCTION, this, M_Warehouse_ID, BOMProduct_ID, 0,
+								BOMMovementQty, get_TrxName()));
 
 						MProductionLine BOMLine = null;
 						int prevLoc = -1;

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scr:component xmlns:scr="http://www.osgi.org/xmlns/scr/v1.1.0" immediate="true" name="org.adempiere.base.LocatorLookupProvider">
+   <service>
+      <provide interface="org.adempiere.base.LocatorLookupProvider"/>
+   </service>
+   <implementation class="org.adempiere.base.LocatorLookupProvider"/>
+   <reference bind="bindLocatorLookup" cardinality="0..n" interface="org.adempiere.base.ILocatorLookup" name="ILocatorLookup" policy="dynamic" unbind="unbindLocatorLookup"/>
+</scr:component>

@@ -33,6 +33,7 @@ import org.adempiere.base.Core;
 import org.adempiere.base.CreditStatus;
 import org.adempiere.base.DefaultValue;
 import org.adempiere.base.ICreditManager;
+import org.adempiere.base.LocatorLookupRequest;
 import org.adempiere.base.PODefaults;
 import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.exceptions.BPartnerNoBillToAddressException;
@@ -2526,6 +2527,9 @@ public class MOrder extends X_C_Order implements DocAction
 			int M_Locator_ID = MStorageOnHand.getM_Locator_ID (oLine.getM_Warehouse_ID(), 
 					oLine.getM_Product_ID(), oLine.getM_AttributeSetInstance_ID(), 
 					MovementQty, get_TrxName());
+			M_Locator_ID = Core.getLocatorLookup().getLocator(M_Locator_ID, new LocatorLookupRequest(
+					LocatorLookupRequest.PURPOSE_DOCUMENT_LINE, oLine, oLine.getM_Warehouse_ID(),
+					oLine.getM_Product_ID(), oLine.getM_AttributeSetInstance_ID(), MovementQty, get_TrxName()));
 			if (M_Locator_ID == 0)		//	Get default Location
 			{
 				MWarehouse wh = MWarehouse.get(getCtx(), oLine.getM_Warehouse_ID());

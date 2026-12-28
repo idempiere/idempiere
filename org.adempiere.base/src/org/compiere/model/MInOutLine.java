@@ -25,6 +25,7 @@ import java.util.Properties;
 import java.util.logging.Level;
 
 import org.adempiere.base.Core;
+import org.adempiere.base.LocatorLookupRequest;
 import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.exceptions.FillMandatoryException;
 import org.adempiere.exceptions.WarehouseLocatorConflictException;
@@ -361,6 +362,7 @@ public class MInOutLine extends X_M_InOutLine
 		int M_Locator_ID = MStorageOnHand.getM_Locator_ID (getM_Warehouse_ID(),
 				getM_Product_ID(), getM_AttributeSetInstance_ID(),
 				Qty, get_TrxName());
+		M_Locator_ID = lookupLocator(M_Locator_ID, Qty);
 		//	Get default Location
 		if (M_Locator_ID == 0)
 		{
@@ -369,6 +371,25 @@ public class MInOutLine extends X_M_InOutLine
 		}
 		setM_Locator_ID(M_Locator_ID);
 	}	//	setM_Locator_ID
+
+	/**
+	 * Ask the registered locator lookups for the locator of this line, if it issues stock
+	 * @param M_Locator_ID proposed locator, 0 if none
+	 * @param Qty quantity to issue
+	 * @return locator, 0 if none
+	 */
+	private int lookupLocator(int M_Locator_ID, BigDecimal Qty)
+	{
+		if (getM_InOut_ID() <= 0)
+			return M_Locator_ID;
+		//	Receipts and customer returns put stock away
+		String movementType = getParent().getMovementType();
+		if (movementType == null || !movementType.endsWith("-"))
+			return M_Locator_ID;
+		return Core.getLocatorLookup().getLocator(M_Locator_ID, new LocatorLookupRequest(
+				LocatorLookupRequest.PURPOSE_DOCUMENT_LINE, this, getM_Warehouse_ID(),
+				getM_Product_ID(), getM_AttributeSetInstance_ID(), Qty, get_TrxName()));
+	}
 
 	/**
 	 * 	Set Entered and Movement Qty
@@ -616,6 +637,9 @@ public class MInOutLine extends X_M_InOutLine
 						if(defaultLocator != null) 
 							setM_Locator_ID(defaultLocator.getM_Locator_ID());
 					}
+					int lookup_Locator_ID = lookupLocator(getM_Locator_ID(), getMovementQty());
+					if (lookup_Locator_ID > 0)
+						setM_Locator_ID(lookup_Locator_ID);
 				}
 
 				if (getM_Locator_ID() <= 0)

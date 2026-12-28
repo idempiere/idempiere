@@ -1534,6 +1534,14 @@ public class Core {
 	 */
 
 	/**
+	 * Get the locator lookup, to route the locator a document issues stock from
+	 * @return chain of all registered {@link ILocatorLookup} services, never null. Returns its input if there is none.
+	 */
+	public static ILocatorLookup getLocatorLookup() {
+		return LocatorLookupProvider.getLocatorLookup();
+	}
+
+	/**
 	 * @return list of search providers
 	 */
 	public static List<ISearchProvider> getSearchProviders() {

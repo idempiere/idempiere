@@ -31,6 +31,7 @@ import java.util.logging.Level;
 import org.adempiere.base.Core;
 import org.adempiere.base.CreditStatus;
 import org.adempiere.base.ICreditManager;
+import org.adempiere.base.LocatorLookupRequest;
 import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.exceptions.BackDateTrxNotAllowedException;
 import org.adempiere.exceptions.DBException;
@@ -367,6 +368,16 @@ public class MInOut extends X_M_InOut implements DocAction, IDocsPostProcess
 				storages = MStorageOnHand.getWarehouse (order.getCtx(), order.getM_Warehouse_ID(),
 					oLines[i].getM_Product_ID(), oLines[i].getM_AttributeSetInstance_ID(),
 					minGuaranteeDate, MClient.MMPOLICY_FiFo.equals(MMPolicy), true, 0, trxName);
+				if (order.isSOTrx())
+				{
+					boolean hasStorages = storages.length > 0;
+					storages = Core.getLocatorLookup().getStorages(storages, new LocatorLookupRequest(
+						LocatorLookupRequest.PURPOSE_SHIPMENT, oLines[i], order.getM_Warehouse_ID(),
+						oLines[i].getM_Product_ID(), oLines[i].getM_AttributeSetInstance_ID(), qty, trxName));
+					//	Nothing left to issue from
+					if (hasStorages && storages.length == 0)
+						continue;
+				}
 			} else {
 				continue;
 			}

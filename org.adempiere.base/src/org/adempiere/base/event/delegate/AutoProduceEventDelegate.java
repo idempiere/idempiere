@@ -28,6 +28,8 @@ import java.math.BigDecimal;
 import java.util.HashMap;
 import java.util.Map;
 
+import org.adempiere.base.Core;
+import org.adempiere.base.LocatorLookupRequest;
 import org.adempiere.base.annotation.ModelEventTopic;
 import org.adempiere.base.annotation.EventTopicDelegate;
 import org.adempiere.base.event.annotations.ModelEventDelegate;
@@ -209,6 +211,9 @@ public class AutoProduceEventDelegate extends ModelEventDelegate<MInOut> {
 			M_Locator_ID = MStorageOnHand.getM_Locator_ID(mInOut.getM_Warehouse_ID(),
 					bomLine.getM_Product_ID(), -1,
 					productionQty.multiply(bomQty), mInOut.get_TrxName());
+			M_Locator_ID = Core.getLocatorLookup().getLocator(M_Locator_ID, new LocatorLookupRequest(
+					LocatorLookupRequest.PURPOSE_PRODUCTION, mInOut, mInOut.getM_Warehouse_ID(),
+					bomLine.getM_Product_ID(), 0, productionQty.multiply(bomQty), mInOut.get_TrxName()));
 			M_Locator_ID = M_Locator_ID > 0 ? M_Locator_ID : (component.getM_Locator_ID() > 0 ? component.getM_Locator_ID() : production.getM_Locator_ID());
 			productionline.setM_Locator_ID(M_Locator_ID);
 			productionline.setIsEndProduct(false);

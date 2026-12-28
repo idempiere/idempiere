@@ -32,6 +32,8 @@ import java.util.List;
 import java.util.Properties;
 import java.util.logging.Level;
 
+import org.adempiere.base.Core;
+import org.adempiere.base.LocatorLookupRequest;
 import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.exceptions.BackDateTrxNotAllowedException;
 import org.adempiere.exceptions.PeriodClosedException;
@@ -473,6 +475,9 @@ public class MProduction extends X_M_Production implements DocAction {
 
 						storages = MStorageOnHand.getWarehouse(getCtx(), M_Warehouse_ID, BOMProduct_ID, 0, null,
 								MProductCategory.MMPOLICY_FiFo.equals(MMPolicy), true, 0, get_TrxName());
+						storages = Core.getLocatorLookup().getStorages(storages, new LocatorLookupRequest(
+								LocatorLookupRequest.PURPOSE_PRODUCTION, this, M_Warehouse_ID, BOMProduct_ID, 0,
+								BOMMovementQty, get_TrxName()));
 
 						MProductionLine BOMLine = null;
 						int prevLoc = -1;
