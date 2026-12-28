@@ -239,6 +239,34 @@ public class LocatorLookupTest extends AbstractTestCase {
 	}
 
 	@Test
+	public void testFailedCompleteOrderReleasesStock() {
+		register(SORT_RANKING, this::reverseInPlace, null);
+		// 8 of the first line are available, 12 of the second line are not
+		MOrder failed = createOrder(MOrder.DELIVERYRULE_CompleteOrder, 8, 12);
+		MOrder next = createOrder(MOrder.DELIVERYRULE_CompleteOrder, 10);
+		assertEquals(List.of(pick(L3, 5), pick(L2, 5)), generateShipment(failed, next));
+		assertEquals(0, new Query(Env.getCtx(), MInOut.Table_Name, "C_Order_ID=?", getTrxName()).setParameters(failed.get_ID()).count());
+	}
+
+	@Test
+	public void testCompleteOrderWithNegativeQuantity() {
+		assertTrue(MStorageOnHand.add(Env.getCtx(), L1, product.get_ID(), 0, new BigDecimal("-10"), TimeUtil.getDay(null), getTrxName()));
+		MOrder order = createOrder(MOrder.DELIVERYRULE_CompleteOrder, -6, 6);
+		int firstLine = order.getLines()[0].get_ID();
+		register(new ILocatorLookup() {
+			@Override
+			public MStorageOnHand[] getStorages(MStorageOnHand[] storages, LocatorLookupRequest request) {
+				if (request.getM_Product_ID() != product.get_ID())
+					return storages;
+				MStorageOnHand[] result = without(storages, L3);
+				return request.getSource().get_ID() == firstLine ? result : without(result, L1);
+			}
+		}, SORT_RANKING);
+		// L1 is negative, so the returned quantity goes to L2
+		assertEquals(List.of(pick(L2, -6), pick(L2, 6)), generateShipment(order));
+	}
+
+	@Test
 	public void testShipmentCreateFromWithoutStorages() {
 		MOrder order = createOrder(MOrder.DELIVERYRULE_Availability, 8);
 		register(FILTER_RANKING, s -> new MStorageOnHand[0], null);
@@ -425,7 +453,7 @@ public class LocatorLookupTest extends AbstractTestCase {
 		expense.saveEx();
 
 		register(SORT_RANKING, null, id -> L3);
-		runProcess(PROCESS_PROJECT_ISSUE, null,
+		runProcess(PROCESS_PROJECT_ISSUE, new PO[0],
 				new ProcessInfoParameter("C_Project_ID", BigDecimal.valueOf(project.get_ID()), null, null, null),
 				new ProcessInfoParameter("S_TimeExpense_ID", BigDecimal.valueOf(expense.get_ID()), null, null, null));
 		MProjectIssue issue = new Query(Env.getCtx(), MProjectIssue.Table_Name, "C_Project_ID=?", getTrxName())
@@ -611,11 +639,11 @@ public class LocatorLookupTest extends AbstractTestCase {
 		return line;
 	}
 
-	private int runProcess(int AD_Process_ID, PO selected, ProcessInfoParameter... parameters) {
+	private int runProcess(int AD_Process_ID, PO[] selection, ProcessInfoParameter... parameters) {
 		MPInstance instance = new MPInstance(Env.getCtx(), AD_Process_ID, 0, 0, null);
 		instance.saveEx();
 		instances.add(instance);
-		if (selected != null)
+		for (PO selected : selection)
 			DB.executeUpdateEx("INSERT INTO T_Selection (AD_PInstance_ID, T_Selection_ID) VALUES (?, ?)",
 					new Object[] {instance.get_ID(), selected.get_ID()}, getTrxName());
 		ProcessInfo pi = new ProcessInfo("LocatorLookupTest", AD_Process_ID);
@@ -628,12 +656,15 @@ public class LocatorLookupTest extends AbstractTestCase {
 		return instance.get_ID();
 	}
 
-	/** Run Generate Shipments without completing the shipment, so that the stock stays the same */
-	private List<String> generateShipment(MOrder order) {
-		runProcess(PROCESS_M_INOUT_GENERATE_MANUAL, order,
+	/**
+	 * Run Generate Shipments without completing the shipment, so that the stock stays the same
+	 * @return picks of the last order
+	 */
+	private List<String> generateShipment(MOrder... orders) {
+		runProcess(PROCESS_M_INOUT_GENERATE_MANUAL, orders,
 				new ProcessInfoParameter("Selection", "Y", null, null, null),
 				new ProcessInfoParameter("M_Warehouse_ID", BigDecimal.valueOf(DictionaryIDs.M_Warehouse.HQ.id), null, null, null));
-		int M_InOut_ID = DB.getSQLValueEx(getTrxName(), "SELECT M_InOut_ID FROM M_InOut WHERE C_Order_ID=?", order.get_ID());
+		int M_InOut_ID = DB.getSQLValueEx(getTrxName(), "SELECT M_InOut_ID FROM M_InOut WHERE C_Order_ID=?", orders[orders.length - 1].get_ID());
 		return getPicks(M_InOut_ID);
 	}
 

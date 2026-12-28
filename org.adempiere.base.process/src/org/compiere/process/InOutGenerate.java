@@ -23,7 +23,9 @@ import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.logging.Level;
 
 import org.adempiere.base.Core;
@@ -95,6 +97,8 @@ public class InOutGenerate extends SvrProcess
 	private SParameter		m_lastPP = null;
 	/** Last Storage					*/
 	private MStorageOnHand[]		m_lastStorages = null;
+	/** On hand quantities before the check of the current Complete Order	*/
+	private final Map<MStorageOnHand,BigDecimal> m_checkedStorages = new IdentityHashMap<MStorageOnHand,BigDecimal>();
 
 	
 	/**
@@ -429,6 +433,11 @@ public class InOutGenerate extends SvrProcess
 					}
 				}	//	for all order lines
 				
+				//	Complete Order failed - nothing is shipped, so the next orders can use the stock
+				if (!completeOrder)
+					m_checkedStorages.forEach(MStorageOnHand::setQtyOnHand);
+				m_checkedStorages.clear();
+
 				//	Complete Order successful
 				if (completeOrder && MOrder.DELIVERYRULE_CompleteOrder.equals(order.getDeliveryRule()))
 				{
@@ -667,18 +676,25 @@ public class InOutGenerate extends SvrProcess
 	 * Subtract the quantity from the storages in memory, split over the storages as createLine does.<br/>
 	 * What the storages do not cover is subtracted from the first one.
 	 * @param storages storages of the order line
-	 * @param qty quantity to deliver
+	 * @param qty quantity to deliver, a negative quantity is added to the first storage that is not negative
 	 */
 	private void consumeStorages(MStorageOnHand[] storages, BigDecimal qty)
 	{
+		for (MStorageOnHand storage : storages)
+			m_checkedStorages.putIfAbsent(storage, storage.getQtyOnHand());
+
 		BigDecimal remaining = qty;
-		for (int i = 0; i < storages.length && remaining.signum() > 0; i++)
+		for (int i = 0; i < storages.length && remaining.signum() != 0; i++)
 		{
-			BigDecimal consumed = storages[i].getQtyOnHand().max(Env.ZERO).min(remaining);
-			storages[i].setQtyOnHand(storages[i].getQtyOnHand().subtract(consumed));
+			BigDecimal onHand = storages[i].getQtyOnHand();
+			//skip negative storage record
+			if (onHand.signum() < 0)
+				continue;
+			BigDecimal consumed = onHand.min(remaining);
+			storages[i].setQtyOnHand(onHand.subtract(consumed));
 			remaining = remaining.subtract(consumed);
 		}
-		if (remaining.signum() != 0 && storages.length > 0)
+		if (remaining.signum() > 0 && storages.length > 0)
 			storages[0].setQtyOnHand(storages[0].getQtyOnHand().subtract(remaining));
 	}
 
