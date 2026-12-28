@@ -25,7 +25,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Model for AD_Role
  *  @author iDempiere (generated)
- *  @version Release 13 - $Id$ */
+ *  @version Release 14 - $Id$ */
 @org.adempiere.base.Model(table="AD_Role")
 public class X_AD_Role extends PO implements I_AD_Role, I_Persistent
 {
@@ -33,7 +33,7 @@ public class X_AD_Role extends PO implements I_AD_Role, I_Persistent
 	/**
 	 *
 	 */
-	private static final long serialVersionUID = 20250805L;
+	private static final long serialVersionUID = 20260821L;
 
     /** Standard Constructor */
     public X_AD_Role (Properties ctx, int AD_Role_ID, String trxName)
@@ -89,6 +89,8 @@ public class X_AD_Role extends PO implements I_AD_Role, I_Persistent
 // N
 			setIsShowAcct (false);
 // N
+			setIsShowChangeLog (false);
+// N
 			setIsUseUserOrgAccess (false);
 // N
 			setMaxQueryRecords (0);
@@ -98,7 +100,6 @@ public class X_AD_Role extends PO implements I_AD_Role, I_Persistent
 // N
 			setPreferenceType (null);
 // O
-			setUserLevel (null);
         } */
     }
 
@@ -156,6 +157,8 @@ public class X_AD_Role extends PO implements I_AD_Role, I_Persistent
 // N
 			setIsShowAcct (false);
 // N
+			setIsShowChangeLog (false);
+// N
 			setIsUseUserOrgAccess (false);
 // N
 			setMaxQueryRecords (0);
@@ -165,7 +168,6 @@ public class X_AD_Role extends PO implements I_AD_Role, I_Persistent
 // N
 			setPreferenceType (null);
 // O
-			setUserLevel (null);
         } */
     }
 
@@ -223,6 +225,8 @@ public class X_AD_Role extends PO implements I_AD_Role, I_Persistent
 // N
 			setIsShowAcct (false);
 // N
+			setIsShowChangeLog (false);
+// N
 			setIsUseUserOrgAccess (false);
 // N
 			setMaxQueryRecords (0);
@@ -232,7 +236,6 @@ public class X_AD_Role extends PO implements I_AD_Role, I_Persistent
 // N
 			setPreferenceType (null);
 // O
-			setUserLevel (null);
         } */
     }
 
@@ -290,6 +293,8 @@ public class X_AD_Role extends PO implements I_AD_Role, I_Persistent
 // N
 			setIsShowAcct (false);
 // N
+			setIsShowChangeLog (false);
+// N
 			setIsUseUserOrgAccess (false);
 // N
 			setMaxQueryRecords (0);
@@ -299,7 +304,6 @@ public class X_AD_Role extends PO implements I_AD_Role, I_Persistent
 // N
 			setPreferenceType (null);
 // O
-			setUserLevel (null);
         } */
     }
 
@@ -994,16 +998,16 @@ public class X_AD_Role extends PO implements I_AD_Role, I_Persistent
 		return false;
 	}
 
-	/** Set Master Role.
-		@param IsMasterRole A master role cannot be assigned to users, it is intended to define access to menu option and documents and inherit to other roles
+	/** Set Role Template.
+		@param IsMasterRole A role template cannot be assigned to users, it is intended to define access to menu option and documents and inherit to other roles
 	*/
 	public void setIsMasterRole (boolean IsMasterRole)
 	{
 		set_Value (COLUMNNAME_IsMasterRole, Boolean.valueOf(IsMasterRole));
 	}
 
-	/** Get Master Role.
-		@return A master role cannot be assigned to users, it is intended to define access to menu option and documents and inherit to other roles
+	/** Get Role Template.
+		@return A role template cannot be assigned to users, it is intended to define access to menu option and documents and inherit to other roles
 	  */
 	public boolean isMasterRole()
 	{
@@ -1100,6 +1104,29 @@ public class X_AD_Role extends PO implements I_AD_Role, I_Persistent
 	public boolean isShowAcct()
 	{
 		Object oo = get_Value(COLUMNNAME_IsShowAcct);
+		if (oo != null)
+		{
+			 if (oo instanceof Boolean)
+				 return ((Boolean)oo).booleanValue();
+			return "Y".equals(oo);
+		}
+		return false;
+	}
+
+	/** Set Show Change Log.
+		@param IsShowChangeLog Allow users with this role to view change log information
+	*/
+	public void setIsShowChangeLog (boolean IsShowChangeLog)
+	{
+		set_Value (COLUMNNAME_IsShowChangeLog, Boolean.valueOf(IsShowChangeLog));
+	}
+
+	/** Get Show Change Log.
+		@return Allow users with this role to view change log information
+	  */
+	public boolean isShowChangeLog()
+	{
+		Object oo = get_Value(COLUMNNAME_IsShowChangeLog);
 		if (oo != null)
 		{
 			 if (oo instanceof Boolean)

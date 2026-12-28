@@ -314,15 +314,15 @@ public class DataEngine
 			.append(" AND pfi.IsActive='Y' AND (pfi.IsPrinted='Y' OR c.IsKey='Y' OR pfi.SortNo > 0 ")
 			.append(" OR EXISTS(select 1 from AD_PrintFormatItem x where x.AD_PrintFormat_ID=pf.AD_PrintFormat_ID and x.DisplayLogic is not null and ")
 			.append("(x.DisplayLogic Like '%@'||c.ColumnName||'@%' OR x.DisplayLogic Like '%@'||c.ColumnName||':%@%' OR x.DisplayLogic Like '%@'||c.ColumnName||'.%@%'))) ")
-			.append(" AND pfi.PrintFormatType IN ('"
-				+ MPrintFormatItem.PRINTFORMATTYPE_Field
-				+ "','"
-				+ MPrintFormatItem.PRINTFORMATTYPE_Image
-				+ "','"
-				+ MPrintFormatItem.PRINTFORMATTYPE_PrintFormat
-				+ "','" 
-				+ MPrintFormatItem.PRINTFORMATTYPE_Script 
-				+ "') ")
+			.append(" AND pfi.PrintFormatType IN ("
+				+ DB.TO_STRING(MPrintFormatItem.PRINTFORMATTYPE_Field)
+				+ ","
+				+ DB.TO_STRING(MPrintFormatItem.PRINTFORMATTYPE_Image)
+				+ ","
+				+ DB.TO_STRING(MPrintFormatItem.PRINTFORMATTYPE_PrintFormat)
+				+ "," 
+				+ DB.TO_STRING(MPrintFormatItem.PRINTFORMATTYPE_Script) 
+				+ ") ")
 			.append(" ORDER BY pfi.IsPrinted DESC, pfi.SeqNo");			//	Functions are put in first column
 		PreparedStatement pstmt = null;
 		ResultSet rs = null;
@@ -447,6 +447,10 @@ public class DataEngine
 					if (ColumnName == null && script.isEmpty())
 						continue;
 
+					// IDEMPIERE-7316 NOTE:
+					// here is OK to have String concatenation (potential SQL injection)
+					// script is an advanced field that must be available just for IT, not for end users
+					// it must be treated like part of the Dictionary - as a System field
 					sqlSELECT.append(script).append(" AS \"").append(m_synonym).append(pfiName).append("\",")
 					// Warning here: Oracle treats empty strings '' as NULL and the code below checks for wasNull on this column
 					.append("' '").append(" AS \"").append(pfiName).append("\",");
@@ -514,6 +518,146 @@ public class DataEngine
 					pdc = new PrintDataColumn(AD_PrintFormatItem_ID, AD_Column_ID, ColumnName, AD_Reference_ID, FieldLength, orderName, isPageBreak, foreignColumnName);
 					synonymNext();
 				}
+				
+				else if (DisplayType.isChosenMultipleSelection(AD_Reference_ID)) {
+					if (ColumnSQL.length() > 0)
+						lookupSQL = ColumnSQL;
+
+					String display = ColumnName;
+					boolean isOracle = DB.isOracle();
+
+					String lookupValue;
+					String csvValuesSql;
+
+					if (isOracle) {
+						lookupValue = "NVL(TO_CHAR(" + lookupSQL + "), '')";
+
+						csvValuesSql =
+							"(select trim(regexp_substr(replace(" + lookupValue + ", ' ', ''), '[^,]+', 1, level)) " +
+							"   from dual " +
+							" connect by regexp_substr(replace(" + lookupValue + ", ' ', ''), '[^,]+', 1, level) is not null)";
+					} else {
+						lookupValue = "NVL(" + lookupSQL + "::text,'')";
+						csvValuesSql = "string_to_array(replace(" + lookupValue + ", ' ', ''), ',')";
+					}
+
+					if (DisplayType.isList(AD_Reference_ID) || AD_Reference_Value_ID <= 0) {
+						String eSql;
+
+						if (Env.isBaseLanguage(m_language, "AD_Ref_List")) {
+							if (isOracle) {
+								eSql =
+									"(select LISTAGG(rl.Name, ', ') WITHIN GROUP (ORDER BY rl.Name) " +
+									"   from AD_Ref_List rl " +
+									"  where rl.AD_Reference_ID = " + AD_Reference_Value_ID +
+									"    and rl.Value in " + csvValuesSql +
+									")";
+							} else {
+								eSql =
+									"(select string_agg(rl.Name, ', ' order by rl.Name) " +
+									"   from AD_Ref_List rl " +
+									"  where rl.AD_Reference_ID = " + AD_Reference_Value_ID +
+									"    and rl.Value = any(" + csvValuesSql + ")" +
+									")";
+							}
+						} else {
+							String translatedName = "NVL(trl.Name, rl.Name)";
+
+							if (isOracle) {
+								eSql =
+									"(select LISTAGG(" + translatedName + ", ', ') WITHIN GROUP (ORDER BY " + translatedName + ") " +
+									"   from AD_Ref_List rl " +
+									"   left join AD_Ref_List_Trl trl " +
+									"     on trl.AD_Ref_List_ID = rl.AD_Ref_List_ID " +
+									"    and trl.AD_Language = " + DB.TO_STRING(m_language.getAD_Language()) +
+									"  where rl.AD_Reference_ID = " + AD_Reference_Value_ID +
+									"    and rl.Value in " + csvValuesSql +
+									")";
+							} else {
+								eSql =
+									"(select string_agg(" + translatedName + ", ', ' order by " + translatedName + ") " +
+									"   from AD_Ref_List rl " +
+									"   left join AD_Ref_List_Trl trl " +
+									"     on trl.AD_Ref_List_ID = rl.AD_Ref_List_ID " +
+									"    and trl.AD_Language = " + DB.TO_STRING(m_language.getAD_Language()) +
+									"  where rl.AD_Reference_ID = " + AD_Reference_Value_ID +
+									"    and rl.Value = any(" + csvValuesSql + ")" +
+									")";
+							}
+						}
+
+						sqlSELECT.append(eSql).append(" as ").append(m_synonym).append(display).append(",")
+								.append(lookupSQL).append(" as ").append(ColumnName).append(",");
+
+						groupByColumns.add(lookupSQL);
+						orderName = m_synonym + display;
+
+						pdc = new PrintDataColumn(
+								AD_PrintFormatItem_ID,
+								AD_Column_ID,
+								ColumnName,
+								DisplayType.Text,
+								FieldLength,
+								orderName,
+								isPageBreak
+						);
+
+						synonymNext();
+
+					} else {
+						TableReference tr = getTableReference(AD_Reference_Value_ID);
+
+						String displayColumn = tr.DisplayColumn;
+						String keyColumn = tr.KeyColumn;
+						String refTable = tr.TableName;
+
+						String translatedDisplay;
+
+						if (tr.IsValueDisplayed) {
+							translatedDisplay =
+								"NVL(t.Value,'') || CASE WHEN NVL(t.Value,'') <> '' THEN ' - ' ELSE '' END || NVL(t."
+								+ displayColumn + ", '')";
+						} else {
+							translatedDisplay = "t." + displayColumn;
+						}
+
+						String eSql;
+
+						if (isOracle) {
+							eSql =
+								"(select LISTAGG(TO_CHAR(" + translatedDisplay + "), ', ') " +
+								"        WITHIN GROUP (ORDER BY TO_CHAR(" + translatedDisplay + ")) " +
+								"   from " + refTable + " t " +
+								"  where TO_CHAR(t." + keyColumn + ") in " + csvValuesSql +
+								")";
+						} else {
+							eSql =
+								"(select string_agg((" + translatedDisplay + ")::text, ', ' order by (" + translatedDisplay + ")::text) " +
+								"   from " + refTable + " t " +
+								"  where t." + keyColumn + "::text = any(" + csvValuesSql + ")" +
+								")";
+						}
+
+						sqlSELECT.append(eSql).append(" as ").append(m_synonym).append(display).append(",")
+								.append(lookupSQL).append(" as ").append(ColumnName).append(",");
+
+						groupByColumns.add(lookupSQL);
+						orderName = m_synonym + display;
+
+						pdc = new PrintDataColumn(
+								AD_PrintFormatItem_ID,
+								AD_Column_ID,
+								ColumnName,
+								DisplayType.Text,
+								FieldLength,
+								orderName,
+								isPageBreak,
+								keyColumn
+						);
+
+						synonymNext();
+					}
+				}
 
 				//	-- List or Button with ReferenceValue --
 				else if (DisplayType.isList(AD_Reference_ID) 
@@ -552,7 +696,7 @@ public class DataEngine
 						sqlFROM.append(" LEFT OUTER JOIN ");
 						sqlFROM.append(" AD_Ref_List_Trl ").append(m_synonym).append(" ON (X")
 							.append(m_synonym).append(".AD_Ref_List_ID=").append(m_synonym).append(".AD_Ref_List_ID")
-							.append(" AND ").append(m_synonym).append(".AD_Language='").append(m_language.getAD_Language()).append("')");
+							.append(" AND ").append(m_synonym).append(".AD_Language=").append(DB.TO_STRING(m_language.getAD_Language())).append(")");
 					}
 					// 	TableName.ColumnName,
 					sqlSELECT.append(lookupSQL).append(" AS ").append(ColumnName).append(",");
@@ -817,6 +961,7 @@ public class DataEngine
 		pd.setTableName(tableName);
 		pd.setSQLClause(new SQLFragment(finalSQL.toString(), params));
 		pd.setHasLevelNo(hasLevelNo);
+		pd.setSummary(m_summary);
 
 		if (log.isLoggable(Level.FINEST))
 		{
@@ -1028,7 +1173,7 @@ public class DataEngine
 							for (int f = 0; f < functions.length; f++)
 							{
 								printRunningTotal(pd, levelNo, rowNo++);
-								pd.addRow(true, levelNo);
+								pd.addRow(levelNo, functions[f]);
 								//	get columns
 								for (int c = 0; c < pd.getColumnInfo().length; c++)
 								{
@@ -1271,7 +1416,7 @@ public class DataEngine
 					for (int f = 0; f < functions.length; f++)
 					{
 						printRunningTotal(pd, levelNo, rowNo++);
-						pd.addRow(true, levelNo);
+						pd.addRow(levelNo, functions[f]);
 						//	get columns
 						for (int c = 0; c < pd.getColumnInfo().length; c++)
 						{
@@ -1308,7 +1453,7 @@ public class DataEngine
 			for (int f = 0; f < functions.length; f++)
 			{
 				printRunningTotal(pd, levelNo, rowNo++);
-				pd.addRow(true, levelNo);
+				pd.addRow(levelNo, functions[f], true);
 				//	get columns
 				for (int c = 0; c < pd.getColumnInfo().length; c++)
 				{

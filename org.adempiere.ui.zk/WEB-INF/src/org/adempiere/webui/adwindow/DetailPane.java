@@ -31,11 +31,13 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.adempiere.base.IServiceHolder;
+import org.adempiere.model.MTabCustomization;
 import org.adempiere.webui.ClientInfo;
 import org.adempiere.webui.LayoutUtils;
 import org.adempiere.webui.action.Actions;
 import org.adempiere.webui.action.IAction;
 import org.adempiere.webui.component.ADTabListModel.ADTabLabel;
+import org.adempiere.webui.component.FlexHlayout;
 import org.adempiere.webui.component.Label;
 import org.adempiere.webui.component.Panel;
 import org.adempiere.webui.component.Tab;
@@ -72,7 +74,6 @@ import org.zkoss.zk.ui.sys.ExecutionCtrl;
 import org.zkoss.zk.ui.util.Clients;
 import org.zkoss.zul.A;
 import org.zkoss.zul.Div;
-import org.zkoss.zul.Hbox;
 import org.zkoss.zul.Hlayout;
 import org.zkoss.zul.LayoutRegion;
 import org.zkoss.zul.Popup;
@@ -137,8 +138,8 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 	/** Registered event listener for DetailPane events **/
 	private EventListener<Event> eventListener;
 
-	/** AD_Tab_ID:Hbox. Message (status, error) container for each tab. **/
-	private Map<Integer, Hbox> messageContainers = new HashMap<Integer, Hbox>();
+	/** AD_Tab_ID:FlexHlayout. Message (status, error) container for each tab. **/
+	private Map<Integer, FlexHlayout> messageContainers = new HashMap<Integer, FlexHlayout>();
 
 	/** content for message popup **/
 	private Div msgPopupCnt;
@@ -533,9 +534,9 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 		}
 		
 		//container for status and error text
-		Hbox messageContainer = new Hbox();
-		messageContainer.setPack("end");
-		messageContainer.setAlign("center");
+		FlexHlayout messageContainer = new FlexHlayout();
+		messageContainer.setPack(FlexHlayout.PackType.END);
+		messageContainer.setAlign(FlexHlayout.AlignType.CENTER);
 		messageContainer.setSclass("adwindow-detailpane-message");
 		messageContainer.setId("messages");
 		if (ClientInfo.minWidth(ClientInfo.SMALL_WIDTH))
@@ -554,6 +555,15 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 		recordToolbar.addEventListener(ON_RECORD_NAVIGATE_EVENT, eventListener);
 		tp.setRecordToolbar(recordToolbar);
 		tp.setADTabpanel(tabPanel);
+
+		boolean displayGrid = true;
+		MTabCustomization tabcust = MTabCustomization.get(Env.getCtx(), Env.getAD_User_ID(Env.getCtx()), tabPanel.getGridTab().getAD_Tab_ID(), null);
+
+		if (tabcust != null && !Util.isEmpty(tabcust.getIsDisplayedGridInDetail()))
+		    displayGrid = MTabCustomization.ISDISPLAYEDGRIDINDETAIL_Yes.equals(tabcust.getIsDisplayedGridInDetail());
+
+		tp.setToggleToFormView(!displayGrid);
+
 		if (tabPanel instanceof ADTabpanel adTabpanel) {
 			tp.addEventListener(ADTabpanel.ON_SWIPE_RIGHT, e -> {
 				RecordToolbar rtb = tp.getRecordToolbar();
@@ -711,7 +721,7 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 	public void setStatusMessage(String status, boolean error) {		
 		IADTabpanel tabPanel = getSelectedADTabpanel();
 		if (tabPanel == null) return;
-		Hbox messageContainer = messageContainers.get(tabPanel.getAttribute("AD_Tab_ID"));
+		FlexHlayout messageContainer = messageContainers.get(tabPanel.getAttribute("AD_Tab_ID"));
 		
 		Execution execution = Executions.getCurrent();
     	if (execution != null) {
@@ -1215,8 +1225,12 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 		 * Update toolbar state after toggle between grid and form view
 		 */
 		public void afterToggle() {
-			if (getPagingControl() != null)
-				getPagingControl().setVisible(!toggleToFormView);
+			if (getPagingControl() != null) {
+			    boolean showPaging = !toggleToFormView
+			            && adTabPanel.getGridView() != null
+			            && adTabPanel.getGridView().isPagingControlVisible();
+			    getPagingControl().setVisible(showPaging);
+			}
 			if (getRecordToolbar() != null) {
 				getRecordToolbar().setVisible(toggleToFormView);
 				if (getRecordToolbar().isVisible())

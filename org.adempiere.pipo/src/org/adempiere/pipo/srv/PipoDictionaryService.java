@@ -96,8 +96,11 @@ public class PipoDictionaryService implements IDictionaryService {
 			File targetDir = new File(System.getProperty("java.io.tmpdir"));
 			Zipper.unpackFile(packageFile, targetDir);
 
-			String dict_file = targetDir + File.separator + parentDir + File.separator
-					+ "dict" + File.separator + "PackOut.xml";
+			String dictBase = targetDir + File.separator + parentDir + File.separator + "dict" + File.separator;
+			String dict_file;
+			if      (new File(dictBase + "PackOut.json").exists()) dict_file = dictBase + "PackOut.json";
+			else if (new File(dictBase + "PackOut.yaml").exists()) dict_file = dictBase + "PackOut.yaml";
+			else                                                   dict_file = dictBase + "PackOut.xml";
 			
 			packIn.setPackageDirectory(targetDir + File.separator + parentDir);
 
@@ -114,9 +117,11 @@ public class PipoDictionaryService implements IDictionaryService {
 			Trx.get(trxName, false).commit(true);
 			if (logger.isLoggable(Level.INFO)) logger.info("commit " + trxName);
 		} catch (Exception e) {
+			packIn.markImportFailed(); // before the rollback, to allow deferring the status update to the rollback event
 			Trx.get(trxName, false).rollback();
 			adPackageImp.setP_Msg(e.getLocalizedMessage());
 			packIn.getNotifier().addFailureLine(e.getLocalizedMessage());
+			packIn.getNotifier().addException(e);
 			packIn.setSuccess(false);
 			logger.log(Level.SEVERE, "importXML:", e);
 			throw e;

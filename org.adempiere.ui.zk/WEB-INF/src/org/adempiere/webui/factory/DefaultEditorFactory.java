@@ -25,6 +25,7 @@ import org.adempiere.webui.editor.WColorEditor;
 import org.adempiere.webui.editor.WDashboardContentEditor;
 import org.adempiere.webui.editor.WDateEditor;
 import org.adempiere.webui.editor.WDatetimeEditor;
+import org.adempiere.webui.editor.WEditableChosenboxSearchEditor;
 import org.adempiere.webui.editor.WEditor;
 import org.adempiere.webui.editor.WFileDirectoryEditor;
 import org.adempiere.webui.editor.WFilenameEditor;
@@ -230,6 +231,10 @@ public class DefaultEditorFactory implements IEditorFactory {
         else if (displayType == DisplayType.ChosenMultipleSelectionSearch)
         {
         	editor = new WChosenboxSearchEditor(gridField, tableEditor, editorConfiguration);
+        }
+        else if (DisplayType.isEditableChosenMultipleSelection(displayType))
+        {
+        	editor = new WEditableChosenboxSearchEditor(gridField, tableEditor, editorConfiguration);
         }
         else if (displayType == DisplayType.RadiogroupList)
         {

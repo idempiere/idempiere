@@ -30,7 +30,6 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
-import static org.junit.jupiter.api.parallel.ResourceAccessMode.READ_WRITE;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
@@ -43,12 +42,14 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Calendar;
 import java.util.List;
+import java.util.Optional;
 import java.util.Properties;
+import java.util.stream.Stream;
 
-import org.compiere.acct.Doc;
-import org.compiere.acct.DocManager;
 import org.compiere.model.MAccount;
 import org.compiere.model.MAcctSchema;
+import org.compiere.model.MAllocationHdr;
+import org.compiere.model.MAttributeSet;
 import org.compiere.model.MAttributeSetInstance;
 import org.compiere.model.MBPartner;
 import org.compiere.model.MCharge;
@@ -85,26 +86,90 @@ import org.compiere.model.Query;
 import org.compiere.process.DocAction;
 import org.compiere.process.DocumentEngine;
 import org.compiere.process.ProcessInfo;
+import org.compiere.util.CacheMgt;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.TimeUtil;
 import org.compiere.util.Util;
 import org.compiere.wf.MWorkflow;
+import org.idempiere.acct.doc.Doc;
+import org.idempiere.acct.doc.DocManager;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.ConversionRateHelper;
 import org.idempiere.test.DictionaryIDs;
 import org.idempiere.test.FactAcct;
+import org.idempiere.test.TestBPartners;
+import org.idempiere.test.TestResourceLocks;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.api.parallel.ResourceLock;
-import org.junit.jupiter.api.parallel.Resources;
 import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 
-@Isolated
-@ResourceLock(value = Resources.GLOBAL, mode = READ_WRITE) // ensure no other tests running at the same time as this changes AcctSchema
+/**
+ * Back-date average PO costing tests.<br/>
+ * Not isolated: every test creates its own products and the accounting schema and client info
+ * changes are Mockito static mocks, which only apply to the thread that created them.
+ * The test methods run concurrently with each other.
+ */
+@Execution(ExecutionMode.CONCURRENT)
 public class BackDateAveragePOCostingTest extends AbstractTestCase {
 
+	private MockedStatic<MClientInfo> clientInfoMock;
+	private MockedStatic<MAcctSchema> acctSchemaMock;
+
 	public BackDateAveragePOCostingTest() {
+	}
+
+	@BeforeEach
+	public void setUpMocks() {
+		final int MIN_BACK_DATE_DAY = 7;
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MAcctSchema[] spiedAss = new MAcctSchema[ass.length];
+		for (int i = 0; i < ass.length; i++) {
+			MAcctSchema spyAs = Mockito.spy(new MAcctSchema(Env.getCtx(), ass[i]));
+			if (spyAs.getBackDateDay() < MIN_BACK_DATE_DAY) {
+				Mockito.doReturn(MIN_BACK_DATE_DAY).when(spyAs).getBackDateDay();
+			}
+			spiedAss[i] = spyAs;
+		}
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null);
+		MClientInfo spyCi = Mockito.spy(new MClientInfo(Env.getCtx(), ci));
+		Mockito.doReturn(spiedAss[0]).when(spyCi).getMAcctSchema1();
+		Mockito.doReturn(spiedAss[0].getC_Currency_ID()).when(spyCi).getC_Currency_ID();
+
+		int clientId = getAD_Client_ID();
+		clientInfoMock = Mockito.mockStatic(MClientInfo.class, Mockito.CALLS_REAL_METHODS);
+		clientInfoMock.when(() -> MClientInfo.get(any(Properties.class), eq(clientId), any())).thenReturn(spyCi);
+		clientInfoMock.when(() -> MClientInfo.get(any(Properties.class), eq(clientId))).thenReturn(spyCi);
+		clientInfoMock.when(() -> MClientInfo.get(eq(clientId))).thenReturn(spyCi);
+		clientInfoMock.when(() -> MClientInfo.getCopy(any(Properties.class), eq(clientId), any())).thenReturn(spyCi);
+
+		acctSchemaMock = Mockito.mockStatic(MAcctSchema.class, Mockito.CALLS_REAL_METHODS);
+		acctSchemaMock.when(() -> MAcctSchema.getClientAcctSchema(any(Properties.class), eq(clientId), any())).thenReturn(spiedAss);
+		acctSchemaMock.when(() -> MAcctSchema.getClientAcctSchema(any(Properties.class), eq(clientId))).thenReturn(spiedAss);
+		for (MAcctSchema spyAs : spiedAss) {
+			int acctSchemaId = spyAs.getC_AcctSchema_ID();
+			acctSchemaMock.when(() -> MAcctSchema.get(any(Properties.class), eq(acctSchemaId), any())).thenReturn(spyAs);
+			acctSchemaMock.when(() -> MAcctSchema.get(any(Properties.class), eq(acctSchemaId))).thenReturn(spyAs);
+			acctSchemaMock.when(() -> MAcctSchema.get(eq(acctSchemaId))).thenReturn(spyAs);
+			acctSchemaMock.when(() -> MAcctSchema.getCopy(any(Properties.class), eq(acctSchemaId), any())).thenReturn(spyAs);
+		}
+	}
+
+	@AfterEach
+	public void tearDownMocks() {
+		if (acctSchemaMock != null) {
+			acctSchemaMock.close();
+			acctSchemaMock = null;
+		}
+		if (clientInfoMock != null) {
+			clientInfoMock.close();
+			clientInfoMock = null;
+		}
 	}
 
 	/**
@@ -126,9 +191,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 		
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateLandedCostZeroStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 			
@@ -204,21 +268,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);			
 		}
 	}
-
-	private void resetAcctSchema(MAcctSchema[] ass, int[] backDateDays) {
-		for (int i = 0; i < ass.length; i++) {
-			MAcctSchema as = ass[i];
-			int backDateDay = backDateDays[i];
-			if (backDateDay > -1) {
-				String sql = "UPDATE C_AcctSchema SET BackDateDay=? WHERE C_AcctSchema_ID=?";
-				DB.executeUpdate(sql, new Object[] {backDateDay, as.getC_AcctSchema_ID()}, false, null);
-			}
-			as.load(null);
-		}
-	} 
 	
 	/**
 	 * Scenarios 1 Back-Date Landed Cost
@@ -239,9 +290,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateLandedCostInsufficientStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 			
@@ -330,7 +380,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);			
 		}
 	}
 	
@@ -353,9 +402,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateLandedCostSufficientStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 			
@@ -453,7 +501,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);			
 		}
 	}
 	
@@ -476,9 +523,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 		
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateLandedCostZeroStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -543,7 +589,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	} 
 	
@@ -566,9 +611,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateLandedCostInsufficientStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 			
@@ -636,7 +680,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);			
 		}
 	}
 	
@@ -659,9 +702,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateLandedCostSufficientStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 			 
@@ -733,7 +775,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -751,9 +792,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateReceiptAfterShipmentInventory", new BigDecimal(10));
 			mockProductGet(productMock, product);
 
@@ -849,10 +889,75 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
+	/**
+	 * Back-date process of a vendor invoice runs only after every product line is matched and posted.
+	 * MR1
+	 * SH (today)
+	 * MR2 (Back-Date)
+	 * AP invoice with two lines (Back-Date) - second line has no receipt, back-date process is deferred
+	 */
+	@Test
+	public void testBackDateInvoiceWithUnmatchedLine() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null);
+		MAcctSchema as = ci.getMAcctSchema1();
+
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
+			validateAcctSchema(ass);
+			MProduct product1 = createProduct("testBackDateInvoiceWithUnmatchedLine1", new BigDecimal(10));
+			mockProductGet(productMock, product1);
+			MProduct product2 = createProduct("testBackDateInvoiceWithUnmatchedLine2", new BigDecimal(20));
+			mockProductGet(productMock, product2);
+
+			Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+			Calendar cal = Calendar.getInstance();
+			cal.setTimeInMillis(today.getTime());
+			cal.add(Calendar.DAY_OF_MONTH, -2);
+			Timestamp backDate1 = new Timestamp(cal.getTimeInMillis());
+			cal.setTimeInMillis(today.getTime());
+			cal.add(Calendar.DAY_OF_MONTH, -1);
+			Timestamp backDate2  = new Timestamp(cal.getTimeInMillis());
+
+			// MR1
+			MInOutLine receiptLine1 = createPOAndMRForProduct(backDate1, product1.getM_Product_ID(), new BigDecimal(2), new BigDecimal(10));
+			createInvoiceForMR(receiptLine1, new BigDecimal(10));
+
+			// SH
+			MInOutLine shipmentLine = createSOAndSHForProduct(today, product1.getM_Product_ID(), new BigDecimal(1), new BigDecimal(10));
+			MCostDetail cd = MCostDetail.get(Env.getCtx(), "M_InOutLine_ID=?", shipmentLine.getM_InOutLine_ID(), 0, as.get_ID(), getTrxName());
+			assertNotNull(cd, "MCostDetail not found for shipment line");
+			validateCostDetail(cd, shipmentLine.getParent().getDateAcct(), false, new BigDecimal("10.00"));
+
+			// MR2 (Back-Date)
+			MInOutLine receiptLine2 = createPOAndMRForProduct(backDate2, product1.getM_Product_ID(), new BigDecimal(1), new BigDecimal(13));
+			cd = MCostDetail.get(Env.getCtx(), "C_OrderLine_ID=?", receiptLine2.getC_OrderLine_ID(), 0, as.get_ID(), getTrxName());
+			assertNotNull(cd, "MCostDetail not found for receipt line");
+			validateCostDetail(cd, receiptLine2.getParent().getDateAcct(), true, new BigDecimal("11.00"));
+
+			cd = MCostDetail.get(Env.getCtx(), "M_InOutLine_ID=?", shipmentLine.getM_InOutLine_ID(), 0, as.get_ID(), getTrxName());
+			assertNotNull(cd, "MCostDetail not found for shipment line");
+			validateCostDetail(cd, shipmentLine.getParent().getDateAcct(), false, new BigDecimal("11.00"));
+
+			// AP invoice with two lines (Back-Date), second line has no receipt
+			MInvoiceLine invoiceLine = createInvoiceForMRAndProduct(receiptLine2, new BigDecimal(16), product2.getM_Product_ID(), new BigDecimal(20));
+			cd = MCostDetail.get(Env.getCtx(), "C_InvoiceLine_ID=?", invoiceLine.getC_InvoiceLine_ID(), 0, as.get_ID(), getTrxName());
+			assertNotNull(cd, "MCostDetail not found for invoice line");
+			assertTrue(cd.isBackDate(), "Unexpected MCostDetail IsBackDate");
+			assertNull(cd.getBackDateProcessedOn(), "Back-date process must wait until all invoice lines are matched");
+
+			cd = MCostDetail.get(Env.getCtx(), "M_InOutLine_ID=?", shipmentLine.getM_InOutLine_ID(), 0, as.get_ID(), getTrxName());
+			assertNotNull(cd, "MCostDetail not found for shipment line");
+			validateCostDetail(cd, shipmentLine.getParent().getDateAcct(), false, new BigDecimal("11.00"));
+
+			validateProductCostQty(ass, product1);
+		} finally {
+			rollback();
+		}
+	}
+
 	/**
 	 * Scenarios 4 Back-Date material receipt to the date before landed cost transaction
 	 * 4.1 Stock as of landed cost account date changed from zero to not sufficient coverage. Landed cost posting in expense before performing back-date MR.
@@ -873,9 +978,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateReceiptBeforeLandedCostZero2InsufficientStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -976,7 +1080,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -1000,9 +1103,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateReceiptBeforeLandedCostZero2InsufficientStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -1103,7 +1205,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -1127,9 +1228,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateReceiptBeforeLandedCostZero2SufficientStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -1231,7 +1331,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -1255,9 +1354,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) { 
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateReceiptBeforeLandedCostInsufficient2SufficientStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -1359,7 +1457,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -1383,9 +1480,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateReceiptBeforeLandedCostZero2InsufficientStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -1465,7 +1561,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -1489,9 +1584,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateReceiptBeforeLandedCostZero2SufficientStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -1574,7 +1668,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -1598,9 +1691,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) { 
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateReceiptBeforeLandedCostInsufficient2SufficientStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -1683,7 +1775,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);			
 		}
 	}
 	
@@ -1700,9 +1791,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateShipmentBeforeReceiptShipment", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -1781,7 +1871,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -1804,9 +1893,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateShipmentBeforeLandedCostSufficient2ZeroStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -1905,7 +1993,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -1928,9 +2015,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateShipmentBeforeLandedCostInsufficient2ZeroStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -2029,7 +2115,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -2052,9 +2137,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateShipmentBeforeLandedCostSufficient2InsufficientStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -2154,7 +2238,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -2177,9 +2260,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateShipmentBeforeLandedCostSufficient2ZeroStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -2251,7 +2333,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -2274,9 +2355,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateShipmentBeforeLandedCostInsufficient2ZeroStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -2348,7 +2428,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -2371,9 +2450,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateShipmentBeforeLandedCostSufficient2InsufficientStock", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -2445,7 +2523,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -2461,9 +2538,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPostDateShipment", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -2518,7 +2594,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -2534,9 +2609,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPostDateShipment", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -2591,7 +2665,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -2614,9 +2687,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectReceiptAfterShipment", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -2705,7 +2777,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -2728,9 +2799,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectReceiptAfterShipment21", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -2819,7 +2889,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);			
 		}
 	}
 	
@@ -2838,9 +2907,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectShipmentAfterAVGCostMoved", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -2924,7 +2992,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -2943,9 +3010,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectShipmentAfterAVGCostMoved", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -3029,7 +3095,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}	
 	
@@ -3051,9 +3116,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectShipmentAfterAVGCostMoved", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -3112,7 +3176,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 		
@@ -3134,9 +3197,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectLandedCost", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -3203,7 +3265,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -3225,9 +3286,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectLandedCost", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -3294,7 +3354,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -3312,9 +3371,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectProductInvoice", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -3366,7 +3424,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -3384,9 +3441,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectProductInvoice", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -3438,7 +3494,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -3460,9 +3515,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectInternalUseAfterAVGCostMoved", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -3521,7 +3575,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -3543,9 +3596,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectInternalUseAfterAVGCostMoved2", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -3604,7 +3656,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);			
 		}
 	}
 	
@@ -3627,9 +3678,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectReceiptAfterLandedCost", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -3718,7 +3768,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -3741,9 +3790,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseAccrualShipmentAfterShipment", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -3824,7 +3872,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -3847,9 +3894,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseAccrualReceiptAfterShipment", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -3924,7 +3970,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -3940,9 +3985,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 		
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			 
 			BigDecimal p1price = new BigDecimal("30.00");
 			MProduct p1 = createProduct("testUnplannedLandedCostReversalAfterShipment1.1", p1price);
@@ -3959,7 +4003,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			//create purchase order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -4104,7 +4148,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			assertFactAcctEntries(factAccts, expected);
 			
 			//landed cost invoice
-			MBPartner freightBP = MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id);
+			MBPartner freightBP = TestBPartners.getPatio();
 			MInvoice freightInvoice = new MInvoice(Env.getCtx(), 0, getTrxName());
 			freightInvoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
 			freightInvoice.setBPartner(freightBP);
@@ -4191,7 +4235,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 					.setScale(1, RoundingMode.HALF_UP), p2mcost.getCurrentCostPrice().setScale(1, RoundingMode.HALF_UP), "Unexpected current cost price");
 			
 			//so and shipment
-			MBPartner customer = MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id);
+			MBPartner customer = TestBPartners.getJoeBlock();
 			MOrder salesOrder = new MOrder(Env.getCtx(), 0, getTrxName());
 			salesOrder.setC_DocTypeTarget_ID(MOrder.DocSubTypeSO_Standard);
 			salesOrder.setBPartner(customer);
@@ -4268,7 +4312,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
  			validateProductCostQty(ass, p2);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);			
 		}
 	}
 	
@@ -4284,9 +4327,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateShipmentBeforeReceipt", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -4309,7 +4351,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			BigDecimal price = new BigDecimal(6);
 
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			order.setBPartner(TestBPartners.getJoeBlock());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			order.setIsSOTrx(true);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -4348,7 +4390,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			assertTrue(info.isError(), info.getSummary());
 		} finally { 
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -4365,9 +4406,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateShipmentBeforeMultipleMR", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -4399,7 +4439,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			BigDecimal price = new BigDecimal(6);
 
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			order.setBPartner(TestBPartners.getJoeBlock());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			order.setIsSOTrx(true);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -4438,7 +4478,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			assertTrue(info.isError(), info.getSummary());
 		} finally { 
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -4492,13 +4531,12 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		plv.setValidFrom(date1);
 		plv.saveEx();
 		
-		int[] backDateDays = new int[ass.length];
 		MProductPrice pp1 = null;
 		MProductPrice pp2 = null;
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
 			 MockedStatic<MPriceList> priceListMock = mockStatic(MPriceList.class);
 			 MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic()) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			priceListMock.when(() -> MPriceList.get(any(Properties.class), anyInt(), any())).thenCallRealMethod();
 			priceListMock.when(() -> MPriceList.get(any(Properties.class), eq(priceList.get_ID()), any())).thenReturn(priceList);
 			mockGetRate(conversionRateMock, usd, thb, 0, date1, usdToThb1);
@@ -4545,7 +4583,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// PO
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -4634,6 +4672,9 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 				assertNull(error, error);
 			} 
 			
+			validateProductCostQty(ass, product1);
+			validateProductCostQty(ass, product2);
+			
 			MMatchInv[] miList = MMatchInv.getInvoice(Env.getCtx(), invoice.get_ID(), getTrxName());
 			assertEquals(2, miList.length);
 			for (MMatchInv mi : miList) {
@@ -4716,7 +4757,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			assertEquals(BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP), cost2.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
 			
 			order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -4890,7 +4931,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product2);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);			
 		}
 	}
 	
@@ -4906,9 +4946,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateInventoryBeforeReceiptShipment", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -4979,7 +5018,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product); 
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -4995,9 +5033,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateShipmentBeforeShipment", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -5092,7 +5129,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);			
 		}
 	}
 	
@@ -5125,11 +5161,10 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		BigDecimal crate5 = new BigDecimal("34.061888748762");
 		BigDecimal crate6 = new BigDecimal("33.676559212063");
 				
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
 			 MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic();
 		     MockedStatic<MPriceList> priceListMock = mockStatic(MPriceList.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			mockGetRate(conversionRateMock, pound, usd, 0, backDate1, crate1);
 			mockGetRate(conversionRateMock, pound, usd, 0, backDate2, crate2);
 			mockGetRate(conversionRateMock, pound, euro, 0, backDate1, crate3);
@@ -5194,7 +5229,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -5361,10 +5396,22 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, p2); 
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);			  
 		}	
 	}
 	
+	/**
+	 * PO
+	 * 	Line1, Product1, Qty=100
+	 * 	Line2, Product2, Qty=100
+	 * PI
+	 * 	Line1, Product1, Qty=100
+	 * 	Line2, Product2, Qty=100
+	 * MR
+	 * 	Line1, Product1, Qty=35
+	 * 	Line2, Product1, Qty=50
+	 * 	Line3, Product2, Qty=50
+	 * 	Line4, Product2, Qty=50
+	 */
 	@Test
 	public void testMRWithMultiProductLine() {
 		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
@@ -5394,11 +5441,10 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		BigDecimal crate5 = new BigDecimal("34.061888748762");
 		BigDecimal crate6 = new BigDecimal("33.676559212063");
 				
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
 			 MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic();
 		     MockedStatic<MPriceList> priceListMock = mockStatic(MPriceList.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			mockGetRate(conversionRateMock, pound, usd, 0, backDate1, crate1);
 			mockGetRate(conversionRateMock, pound, usd, 0, backDate2, crate2);
 			mockGetRate(conversionRateMock, pound, euro, 0, backDate1, crate3);
@@ -5461,7 +5507,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -5604,7 +5650,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, p2); 
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);			  
 		}	
 	}
 	
@@ -5625,9 +5670,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateMultiReceiptShipmentInvoice", new BigDecimal(10));
 			mockProductGet(productMock, product);
 
@@ -5642,7 +5686,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// PO
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -5791,7 +5835,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -5810,9 +5853,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateInvoiceWithMultiReceipt", new BigDecimal(10));
 			mockProductGet(productMock, product);
 
@@ -5827,7 +5869,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// PO
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -5976,7 +6018,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
  			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -5996,9 +6037,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testBackDateInvoiceWithMultiReceipt2", new BigDecimal(10));
 			mockProductGet(productMock, product);
 
@@ -6013,7 +6053,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// PO
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -6182,7 +6222,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
  			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -6200,9 +6239,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectShipmentReceipt", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -6251,7 +6289,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -6268,9 +6305,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPurchaseInvoiceWithMultiReceipt", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -6282,7 +6318,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -6390,7 +6426,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -6407,9 +6442,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPurchaseInvoiceWithMultiReceipt2", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -6421,7 +6455,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -6529,7 +6563,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -6546,9 +6579,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPurchaseInvoiceWithMultiReceipt3", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -6560,7 +6592,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -6601,7 +6633,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -6618,9 +6649,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPurchaseInvoiceWithMultiReceipt4", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -6632,7 +6662,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -6673,7 +6703,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -6690,9 +6719,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testMRWithMultiPurchaseInvoice", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -6777,7 +6805,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -6794,9 +6821,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testMRWithMultiPurchaseInvoice2", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -6881,7 +6907,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -6898,9 +6923,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testMRWithMultiPurchaseInvoice3", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -6928,7 +6952,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -6945,9 +6968,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testMRWithMultiPurchaseInvoice4", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -6975,7 +6997,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -7008,9 +7029,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			categoryAcct.saveEx();
 		}
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product1 = createProduct("testBackDateShipmentAfterCostAdjustment1", new BigDecimal(28.94), category.get_ID());
 			mockProductGet(productMock, product1);
 			MProduct product2 = createProduct("testBackDateShipmentAfterCostAdjustment2", new BigDecimal(30), category.get_ID());
@@ -7037,7 +7057,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// SO2
 			MOrder salesOrder2 = new MOrder(Env.getCtx(), 0, getTrxName());
-			salesOrder2.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			salesOrder2.setBPartner(TestBPartners.getJoeBlock());
 			salesOrder2.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			salesOrder2.setIsSOTrx(true);
 			salesOrder2.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -7179,7 +7199,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		} finally {
 			rollback();
 			category.deleteEx(true);
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -7213,9 +7232,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			categoryAcct.saveEx();
 		}
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product1 = createProduct("testBackDateShipmentAfterCostAdjustment21", new BigDecimal(28.94), category.get_ID());
 			mockProductGet(productMock, product1);
 			MProduct product2 = createProduct("testBackDateShipmentAfterCostAdjustment22", new BigDecimal(30), category.get_ID());
@@ -7245,7 +7263,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// SO2
 			MOrder salesOrder2 = new MOrder(Env.getCtx(), 0, getTrxName());
-			salesOrder2.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			salesOrder2.setBPartner(TestBPartners.getJoeBlock());
 			salesOrder2.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			salesOrder2.setIsSOTrx(true);
 			salesOrder2.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -7431,7 +7449,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		} finally {
 			rollback();
 			category.deleteEx(true);
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -7466,9 +7483,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testMultiReceiptShipmentForPO", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -7498,7 +7514,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -7609,7 +7625,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			}
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -7644,9 +7659,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testMultiReceiptShipmentForPO2", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -7676,7 +7690,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -7770,7 +7784,120 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			}
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
+		}
+	}
+
+	/**
+	 * PO Qty=100, Date1
+	 * MR1 Qty=20, Date1
+	 * SH1 Qty=20, Date2 - Stock/Cost Qty=0
+	 * MR2 Qty=25, Date3
+	 * PI1 Qty=20, Date4 - Create lines from MR1 - Stock/Cost Qty=25
+	 * SH2 Qty=25, Date5 Stock/Cost Qty=0
+	 * PI2 Qty=25, Date3 (Back Date) - Create lines from MR2 - Stock/Cost Qty=0
+	 * MR3 Qty=10, Date6 - Stock/Cost=10
+	 */
+	@Test
+	public void testMultiReceiptShipmentForPO3() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
+			validateAcctSchema(ass);
+			MProduct product = createProduct("testMultiReceiptShipmentForPO3", new BigDecimal(10));
+			mockProductGet(productMock, product);
+
+			Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+			Calendar cal = Calendar.getInstance();
+			cal.setTimeInMillis(today.getTime());
+			cal.add(Calendar.DAY_OF_MONTH, -6);
+			Timestamp backDate1 = new Timestamp(cal.getTimeInMillis());
+			cal.setTimeInMillis(today.getTime());
+			cal.add(Calendar.DAY_OF_MONTH, -5);
+			Timestamp backDate2  = new Timestamp(cal.getTimeInMillis());
+			cal.setTimeInMillis(today.getTime());
+			cal.add(Calendar.DAY_OF_MONTH, -4);
+			Timestamp backDate3  = new Timestamp(cal.getTimeInMillis());
+			cal.setTimeInMillis(today.getTime());
+			cal.add(Calendar.DAY_OF_MONTH, -3);
+			Timestamp backDate4  = new Timestamp(cal.getTimeInMillis());
+			cal.setTimeInMillis(today.getTime());
+			cal.add(Calendar.DAY_OF_MONTH, -2);
+			Timestamp backDate5  = new Timestamp(cal.getTimeInMillis());
+			cal.setTimeInMillis(today.getTime());
+			cal.add(Calendar.DAY_OF_MONTH, -1);
+			Timestamp backDate6  = new Timestamp(cal.getTimeInMillis());
+			
+			// PO Qty=100, Date1
+			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(TestBPartners.getPatio());
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(backDate1);
+			order.setDateOrdered(backDate1);
+			order.setDatePromised(backDate1);		
+			order.saveEx();
+
+			MOrderLine orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			orderLine.setQty(new BigDecimal(100));
+			orderLine.setDatePromised(backDate1);
+			orderLine.setPrice(new BigDecimal(10));
+			orderLine.saveEx();
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());
+			
+			// MR1 Qty=20, Date1
+			MInOutLine receiptLine1 = createMRForPO(orderLine, backDate1, new BigDecimal(20));
+			
+			// SH1 Qty=20, Date2 - Stock/Cost Qty=0
+			createSOAndSHForProduct(backDate2, product.get_ID(), new BigDecimal(20), new BigDecimal(10));
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");
+			assertEquals(new BigDecimal("10").setScale(2, RoundingMode.HALF_UP), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost");
+			assertEquals(new BigDecimal("0").setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP));
+			validateProductCostQty(ass, product);
+			
+			// MR2 Qty=25, Date3
+			MInOutLine receiptLine2 = createMRForPO(orderLine, backDate3, new BigDecimal(25));
+			
+			// PI1 Qty=20, Date4 - Create lines from MR1 - Stock/Cost Qty=25
+			createInvoiceForMR(receiptLine1, backDate4, new BigDecimal(10));
+			cost.load(getTrxName());
+			assertEquals(new BigDecimal("10").setScale(2, RoundingMode.HALF_UP), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost");
+			assertEquals(new BigDecimal("25").setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP));
+			validateProductCostQty(ass, product);
+			
+			// SH2 Qty=25, Date5 Stock/Cost Qty=0
+			createSOAndSHForProduct(backDate5, product.get_ID(), new BigDecimal(25), new BigDecimal(10));
+			cost.load(getTrxName());
+			assertEquals(new BigDecimal("10").setScale(2, RoundingMode.HALF_UP), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost");
+			assertEquals(new BigDecimal("0").setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP));
+			validateProductCostQty(ass, product);
+			
+			// PI2 Qty=25, Date3 (Back Date) - Create lines from MR2 - Stock/Cost Qty=0
+			createInvoiceForMR(receiptLine2, backDate3, new BigDecimal(10));
+			cost.load(getTrxName());
+			assertEquals(new BigDecimal("10").setScale(2, RoundingMode.HALF_UP), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost");
+			assertEquals(new BigDecimal("0").setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP));
+			validateProductCostQty(ass, product);
+			
+			// MR3 Qty=10, Date6 - Stock/Cost=10
+			createMRForPO(orderLine, backDate6, new BigDecimal(10));
+			cost.load(getTrxName());
+			assertEquals(new BigDecimal("10").setScale(2, RoundingMode.HALF_UP), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost");
+			assertEquals(new BigDecimal("10").setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP));
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
 		}
 	}
 	
@@ -7786,9 +7913,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPurchaseInvoiceAfterInternalUseInventory", new BigDecimal(40.5));
 			mockProductGet(productMock, product);
 
@@ -7819,7 +7945,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -7835,9 +7960,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPurchaseInvoiceAfterInternalUseInventory2", new BigDecimal(40.5));
 			mockProductGet(productMock, product);
 
@@ -7869,7 +7993,213 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
+		}
+	}
+	
+	/**
+	 * PO Qty=10, Price=100
+	 * MR Qty=10, Date1
+	 * Internal use inventory Qty=-10, Date2
+	 * PI Qty=10, Date3 (from MR)
+	 */
+	@Test
+	public void testPurchaseInvoiceAfterInternalUseInventory3() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		Calendar cal = Calendar.getInstance();
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -3);
+		Timestamp backDate1 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -2);
+		Timestamp backDate2  = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -1);
+		Timestamp backDate3  = new Timestamp(cal.getTimeInMillis());
+		
+		MCurrency usd = MCurrency.get(DictionaryIDs.C_Currency.USD.id);
+		MCurrency euro = MCurrency.get(DictionaryIDs.C_Currency.EUR.id);
+
+		BigDecimal crate1 = new BigDecimal("31.621653243275");
+		BigDecimal crate2 = new BigDecimal("31.621653243275");
+		BigDecimal crate3 = new BigDecimal("32.573724925968");
+
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
+				MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic()) {
+			validateAcctSchema(ass);
+			
+			mockGetRate(conversionRateMock, usd, euro, 0, backDate1, crate1);
+			mockGetRate(conversionRateMock, usd, euro, 0, backDate2, crate2);
+			mockGetRate(conversionRateMock, usd, euro, 0, backDate3, crate3);
+
+			MProduct product = createProduct("testPurchaseInvoiceAfterInternalUseInventory3", new BigDecimal(40.5));
+			mockProductGet(productMock, product);
+			
+			BigDecimal qty = new BigDecimal(10);
+			BigDecimal price = new BigDecimal(100);
+			
+			// Purchase Order
+			MInOutLine receiptLine = createPOAndMRForProduct(backDate1, product.get_ID(), qty, price);
+			
+			// Inventory Decrease
+			createInventoryUse(backDate2, product.get_ID(), qty);
+			
+			product.set_TrxName(getTrxName());
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");			
+ 			assertEquals(new BigDecimal("0").setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+									
+			// Purchase invoice
+			MInvoiceLine invoiceLine = createInvoiceForMR(receiptLine, backDate3, price);
+			
+			MMatchInv[] miList = MMatchInv.getInvoiceLine(Env.getCtx(), invoiceLine.get_ID(), getTrxName());
+			assertEquals(1, miList.length, "Unexpected number of match invoice records");
+			for (MMatchInv mi : miList) {
+				if (!mi.isPosted()) {
+					String error = DocumentEngine.postImmediate(Env.getCtx(), mi.getAD_Client_ID(), MMatchInv.Table_ID, mi.get_ID(), false, getTrxName());
+					assertNull(error, error);
+				}
+				mi.load(getTrxName());
+				assertTrue(mi.isPosted());
+				
+				for (MAcctSchema as0 : ass) {
+					Doc doc = DocManager.getDocument(as0, MMatchInv.Table_ID, mi.get_ID(), getTrxName());
+					MInvoiceLine invLine = new MInvoiceLine(Env.getCtx(), mi.getC_InvoiceLine_ID(), getTrxName());
+					doc.setC_BPartner_ID(invLine.getParent().getC_BPartner_ID());
+					MAccount acctNIR = doc.getAccount(Doc.ACCTTYPE_NotInvoicedReceipts, as0);
+					ProductCost pc = new ProductCost (Env.getCtx(), mi.getM_Product_ID(), mi.getM_AttributeSetInstance_ID(), getTrxName());
+					MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as0);
+					MAccount varianceAccount = pc.getAccount(ProductCost.ACCTTYPE_P_AverageCostVariance, as0);
+					Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as0.getC_AcctSchema_ID(), getTrxName());
+					List<MFactAcct> factAccts = query.list();
+					List<FactAcct> expected = new ArrayList<FactAcct>();
+					BigDecimal exchangeRate1 = as0.getC_Currency_ID() == DictionaryIDs.C_Currency.USD.id ? BigDecimal.ONE : crate1;
+					BigDecimal amtNIR = qty.multiply(price).multiply(exchangeRate1);
+					BigDecimal exchangeRate3 = as0.getC_Currency_ID() == DictionaryIDs.C_Currency.USD.id ? BigDecimal.ONE : crate3;
+					BigDecimal amtInvClr = qty.multiply(price).multiply(exchangeRate3);
+					BigDecimal amtIPV = amtInvClr.subtract(amtNIR);
+					expected.add(new FactAcct(acctNIR, amtNIR, 2, true));
+					expected.add(new FactAcct(acctInvClr, amtInvClr, 2, false));
+					if (as0.getC_Currency_ID() == DictionaryIDs.C_Currency.EUR.id)
+						expected.add(new FactAcct(varianceAccount, amtIPV, 2, true));
+					assertFactAcctEntries(factAccts, expected);					
+				}				
+			}
+			
+			product.set_TrxName(getTrxName());
+			cost.load(getTrxName());
+ 			assertEquals(new BigDecimal("0").setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
+		}
+	}
+	
+	/**
+	 * PO Qty=10, Price=100
+	 * MR Qty=10, Date1
+	 * Internal use inventory Qty=-10, Date2
+	 * PI Qty=10, Date3 (from PO)
+	 */
+	@Test
+	public void testPurchaseInvoiceAfterInternalUseInventory4() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		Calendar cal = Calendar.getInstance();
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -3);
+		Timestamp backDate1 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -2);
+		Timestamp backDate2  = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -1);
+		Timestamp backDate3  = new Timestamp(cal.getTimeInMillis());
+		
+		MCurrency usd = MCurrency.get(DictionaryIDs.C_Currency.USD.id);
+		MCurrency euro = MCurrency.get(DictionaryIDs.C_Currency.EUR.id);
+
+		BigDecimal crate1 = new BigDecimal("31.621653243275");
+		BigDecimal crate2 = new BigDecimal("31.621653243275");
+		BigDecimal crate3 = new BigDecimal("32.573724925968");
+
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
+				MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic()) {
+			validateAcctSchema(ass);
+			
+			mockGetRate(conversionRateMock, usd, euro, 0, backDate1, crate1);
+			mockGetRate(conversionRateMock, usd, euro, 0, backDate2, crate2);
+			mockGetRate(conversionRateMock, usd, euro, 0, backDate3, crate3);
+
+			MProduct product = createProduct("testPurchaseInvoiceAfterInternalUseInventory4", new BigDecimal(40.5));
+			mockProductGet(productMock, product);
+			
+			BigDecimal qty = new BigDecimal(10);
+			BigDecimal price = new BigDecimal(100);
+			
+			// Purchase Order
+			MInOutLine receiptLine = createPOAndMRForProduct(backDate1, product.get_ID(), qty, price);
+			
+			// Inventory Decrease
+			createInventoryUse(backDate2, product.get_ID(), qty);
+			
+			product.set_TrxName(getTrxName());
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");			
+ 			assertEquals(new BigDecimal("0").setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+									
+			// Purchase invoice
+			MOrderLine orderLine = new MOrderLine(Env.getCtx(), receiptLine.getC_OrderLine_ID(), getTrxName());
+			MInvoiceLine invoiceLine = createInvoiceForPO(orderLine, backDate3, qty);
+			
+			MMatchInv[] miList = MMatchInv.getInvoiceLine(Env.getCtx(), invoiceLine.get_ID(), getTrxName());
+			assertEquals(1, miList.length, "Unexpected number of match invoice records");
+			for (MMatchInv mi : miList) {
+				if (!mi.isPosted()) {
+					String error = DocumentEngine.postImmediate(Env.getCtx(), mi.getAD_Client_ID(), MMatchInv.Table_ID, mi.get_ID(), false, getTrxName());
+					assertNull(error, error);
+				}
+				mi.load(getTrxName());
+				assertTrue(mi.isPosted());
+				
+				for (MAcctSchema as0 : ass) {
+					Doc doc = DocManager.getDocument(as0, MMatchInv.Table_ID, mi.get_ID(), getTrxName());
+					MInvoiceLine invLine = new MInvoiceLine(Env.getCtx(), mi.getC_InvoiceLine_ID(), getTrxName());
+					doc.setC_BPartner_ID(invLine.getParent().getC_BPartner_ID());
+					MAccount acctNIR = doc.getAccount(Doc.ACCTTYPE_NotInvoicedReceipts, as0);
+					ProductCost pc = new ProductCost (Env.getCtx(), mi.getM_Product_ID(), mi.getM_AttributeSetInstance_ID(), getTrxName());
+					MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as0);
+					MAccount varianceAccount = pc.getAccount(ProductCost.ACCTTYPE_P_AverageCostVariance, as0);
+					Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as0.getC_AcctSchema_ID(), getTrxName());
+					List<MFactAcct> factAccts = query.list();
+					List<FactAcct> expected = new ArrayList<FactAcct>();
+					BigDecimal exchangeRate1 = as0.getC_Currency_ID() == DictionaryIDs.C_Currency.USD.id ? BigDecimal.ONE : crate1;
+					BigDecimal amtNIR = qty.multiply(price).multiply(exchangeRate1);
+					BigDecimal exchangeRate3 = as0.getC_Currency_ID() == DictionaryIDs.C_Currency.USD.id ? BigDecimal.ONE : crate3;
+					BigDecimal amtInvClr = qty.multiply(price).multiply(exchangeRate3);
+					BigDecimal amtIPV = amtInvClr.subtract(amtNIR);
+					expected.add(new FactAcct(acctNIR, amtNIR, 2, true));
+					expected.add(new FactAcct(acctInvClr, amtInvClr, 2, false));
+					if (as0.getC_Currency_ID() == DictionaryIDs.C_Currency.EUR.id)
+						expected.add(new FactAcct(varianceAccount, amtIPV, 2, true));
+					assertFactAcctEntries(factAccts, expected);					
+				}				
+			}
+			
+			product.set_TrxName(getTrxName());
+			cost.load(getTrxName());
+ 			assertEquals(new BigDecimal("0").setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
 		}
 	}
 	
@@ -7885,9 +8215,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPurchaseInvoiceAfterShipment", new BigDecimal(40.5));
 			mockProductGet(productMock, product);
 
@@ -7918,7 +8247,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -7934,9 +8262,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPurchaseInvoiceAfterShipment2", new BigDecimal(40.5));
 			mockProductGet(productMock, product);
 
@@ -7968,7 +8295,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -7989,9 +8315,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testDropShipment", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -8009,7 +8334,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// SO2
 			MOrder salesOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			salesOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			salesOrder.setBPartner(TestBPartners.getJoeBlock());
 			salesOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			salesOrder.setIsSOTrx(true);
 			salesOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -8039,7 +8364,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			purchaseOrder.setLink_Order_ID(salesOrder.getC_Order_ID());
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
 			purchaseOrder.setDocStatus(DocAction.STATUS_Drafted);
 			purchaseOrder.setDocAction(DocAction.ACTION_Complete);
@@ -8090,7 +8415,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -8107,9 +8431,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testReverseCorrectInventory", new BigDecimal(5));
 			mockProductGet(productMock, product);
 
@@ -8157,7 +8480,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -8175,9 +8497,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPartialMRShipment", new BigDecimal(3.15));
 			mockProductGet(productMock, product);
 
@@ -8200,7 +8521,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -8248,7 +8569,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -8267,9 +8587,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPartialMultiMRShipment", new BigDecimal(3.15));
 			mockProductGet(productMock, product);
 
@@ -8292,7 +8611,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -8347,7 +8666,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -8365,9 +8683,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product1 = createProduct("testPartialMRShipmentWithMultiProductLine1", new BigDecimal(3.15));
 			mockProductGet(productMock, product1);
 			MProduct product2 = createProduct("testPartialMRShipmentWithMultiProductLine2", new BigDecimal(3));
@@ -8399,7 +8716,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -8482,7 +8799,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 
 			// Shipment
 			MOrder salesOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			salesOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			salesOrder.setBPartner(TestBPartners.getJoeBlock());
 			salesOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			salesOrder.setIsSOTrx(true);
 			salesOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -8603,7 +8920,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product2);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -8622,9 +8938,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product1 = createProduct("testPartialMultiMRShipmentWithMultiProductLine1", new BigDecimal(3.15));
 			mockProductGet(productMock, product1);
 			MProduct product2 = createProduct("testPartialMultiMRShipmentWithMultiProductLine2", new BigDecimal(3));
@@ -8656,7 +8971,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -8788,7 +9103,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 
 			// Shipment
 			MOrder salesOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			salesOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			salesOrder.setBPartner(TestBPartners.getJoeBlock());
 			salesOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			salesOrder.setIsSOTrx(true);
 			salesOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -8909,7 +9224,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product2);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -8927,9 +9241,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPartialMRInventory", new BigDecimal(3.15));
 			mockProductGet(productMock, product);
 
@@ -8952,7 +9265,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9000,7 +9313,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -9019,9 +9331,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPartialMultiMRShipment", new BigDecimal(3.15));
 			mockProductGet(productMock, product);
 
@@ -9044,7 +9355,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9099,7 +9410,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -9117,9 +9427,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product1 = createProduct("testPartialMRInventoryWithMultiProductLine1", new BigDecimal(3.15));
 			mockProductGet(productMock, product1);
 			MProduct product2 = createProduct("testPartialMRInventoryWithMultiProductLine2", new BigDecimal(3));
@@ -9151,7 +9460,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9328,7 +9637,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product2);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -9347,9 +9655,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product1 = createProduct("testPartialMultiMRInventoryWithMultiProductLine1", new BigDecimal(3.15));
 			mockProductGet(productMock, product1);
 			MProduct product2 = createProduct("testPartialMultiMRInventoryWithMultiProductLine2", new BigDecimal(3));
@@ -9381,7 +9688,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			purchaseOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
 			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			purchaseOrder.setIsSOTrx(false);
 			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9513,7 +9820,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 
 			// Shipment
 			MOrder salesOrder = new MOrder(Env.getCtx(), 0, getTrxName());
-			salesOrder.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+			salesOrder.setBPartner(TestBPartners.getJoeBlock());
 			salesOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 			salesOrder.setIsSOTrx(true);
 			salesOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9634,7 +9941,6 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product2);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
 		}
 	}
 	
@@ -9657,9 +9963,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
 		MAcctSchema as = ci.getMAcctSchema1();
 
-		int[] backDateDays = new int[ass.length];
 		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
-			backDateDays = configureAcctSchema(ass);
+			validateAcctSchema(ass);
 			MProduct product = createProduct("testPartialMRShipment", new BigDecimal(3.15));
 			mockProductGet(productMock, product);
 
@@ -9682,7 +9987,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			
 			// Purchase Order
 			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+			order.setBPartner(TestBPartners.getPatio());
 			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 			order.setIsSOTrx(false);
 			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9737,7 +10042,3624 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			validateProductCostQty(ass, product);
 		} finally {
 			rollback();
-			resetAcctSchema(ass, backDateDays);
+		}
+	}
+	
+	/**
+	 * IDEMPIERE-6832
+	 * PO Qty=75, Price=23.2896 (EUR)
+	 * PI1 Qty=34, Price=23.2896, Date1
+	 * PI2 Qty=41, Price=23.2896, Date2
+	 * MR1 Qty=40, Current Date
+	 * MR2 Qty=1, Current Date, CostQty=41
+	 */
+	@Test
+	public void testMultiInvoiceMRInEUR() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
+			validateAcctSchema(ass);
+			
+			MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
+			product.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			product.setName("testMultiInvoiceMRInEUR");
+			product.setProductType(MProduct.PRODUCTTYPE_Item);
+			product.setIsStocked(true);
+			product.setIsSold(true);
+			product.setIsPurchased(true);
+			product.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			product.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			product.saveEx();
+			product.set_TrxName(getTrxName());
+			
+			BigDecimal price = new BigDecimal("23.2896");
+			MPriceListVersion plv1 = MPriceList.get(DictionaryIDs.M_PriceList.IMPORT.id).getPriceListVersion(null);
+			MProductPrice pp1 = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp1.setM_PriceList_Version_ID(plv1.getM_PriceList_Version_ID());
+			pp1.setM_Product_ID(product.get_ID());
+			pp1.setPriceStd(price);
+			pp1.setPriceList(price);
+			pp1.saveEx();
+			
+			MPriceListVersion plv2 = MPriceList.get(DictionaryIDs.M_PriceList.EXPORT.id).getPriceListVersion(null);
+			MProductPrice pp2 = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp2.setM_PriceList_Version_ID(plv2.getM_PriceList_Version_ID());
+			pp2.setM_Product_ID(product.get_ID());
+			pp2.setPriceStd(price);
+			pp2.setPriceList(price);
+			pp2.saveEx();
+			mockProductGet(productMock, product);
+
+			Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+			Calendar cal = Calendar.getInstance();
+			cal.setTimeInMillis(today.getTime());
+			cal.add(Calendar.DAY_OF_MONTH, -2);
+			Timestamp backDate1 = new Timestamp(cal.getTimeInMillis());
+			cal.setTimeInMillis(today.getTime());
+			cal.add(Calendar.DAY_OF_MONTH, -1);
+			Timestamp backDate2  = new Timestamp(cal.getTimeInMillis());
+			
+			// Purchase Order
+			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(TestBPartners.getPatio());
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setM_PriceList_ID(DictionaryIDs.M_PriceList.IMPORT.id);
+			order.setC_Currency_ID(DictionaryIDs.C_Currency.EUR.id);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(backDate1);
+			order.setDateOrdered(backDate1);
+			order.setDatePromised(backDate1);		
+			order.saveEx();
+
+			MOrderLine orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			orderLine.setQty(new BigDecimal(75));
+			orderLine.setDatePromised(backDate1);
+			orderLine.setPrice(new BigDecimal("23.2896"));
+			orderLine.saveEx();
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());
+
+			// PI1
+			createInvoiceForPO(orderLine, backDate1, new BigDecimal(34));
+			
+			// PI2
+			createInvoiceForPO(orderLine, backDate2, new BigDecimal(41));
+			
+			// MR1
+			createMRForPO(orderLine, today, new BigDecimal(40));
+			product.set_TrxName(getTrxName());
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");			
+ 			assertEquals(new BigDecimal("40").setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+			
+			// MR2
+			createMRForPO(orderLine, today, new BigDecimal(1));
+			product.set_TrxName(getTrxName());
+			cost.load(getTrxName());		
+ 			assertEquals(new BigDecimal("41").setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
+		}
+	}
+	
+	/**
+	 * IDEMPIERE-6832
+	 * PO Qty=36, Price=26.47 (GBP)
+	 * PI Qty=36, Price=26.47, Date1
+	 * MR1 Qty=30, Current Date
+	 * MR2 Qty=6, Current Date, CostQty=36, CostPrice=28.0583
+	 */
+	@Test
+	public void testMultiMRInDiffCurrency1() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		MCurrency usd = MCurrency.get(DictionaryIDs.C_Currency.USD.id);
+		MCurrency euro = MCurrency.get(DictionaryIDs.C_Currency.EUR.id);
+		MCurrency pound = MCurrency.get(DictionaryIDs.C_Currency.GBP.id);
+		int C_ConversionType_ID = DictionaryIDs.C_ConversionType.COMPANY.id;
+
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		Calendar cal = Calendar.getInstance();
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -1);
+		Timestamp backDate = new Timestamp(cal.getTimeInMillis());
+		
+		BigDecimal crate1 = new BigDecimal("1.060");
+		BigDecimal crate2 = new BigDecimal("1.068");
+
+		BigDecimal crate3 = new BigDecimal("37.94423615");
+		BigDecimal crate4 = new BigDecimal("38.2275317");
+ 
+		BigDecimal crate5 = new BigDecimal("35.5391046");
+		BigDecimal crate6 = new BigDecimal("35.7936");
+
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
+				MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic();
+				MockedStatic<MPriceList> priceListMock = mockStatic(MPriceList.class)) {
+			validateAcctSchema(ass);
+			
+			mockGetRate(conversionRateMock, pound, usd, 0, backDate, crate1);
+			mockGetRate(conversionRateMock, pound, usd, 0, today, crate2);
+			mockGetRate(conversionRateMock, pound, euro, 0, backDate, crate3);
+			mockGetRate(conversionRateMock, pound, euro, 0, today, crate4);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate, crate5);
+			mockGetRate(conversionRateMock, euro, usd, 0, today, crate6);
+			
+			MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
+			product.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			product.setName("testMultiMRInDiffCurrency1");
+			product.setProductType(MProduct.PRODUCTTYPE_Item);
+			product.setIsStocked(true);
+			product.setIsSold(true);
+			product.setIsPurchased(true);
+			product.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			product.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			product.saveEx();
+			product.set_TrxName(getTrxName());
+			mockProductGet(productMock, product);
+			
+			MPriceList priceList = new MPriceList(Env.getCtx(), 0, getTrxName());
+			priceList.setName("Purchase GBP " + System.currentTimeMillis());
+			priceList.setC_Currency_ID(pound.getC_Currency_ID());
+			priceList.setPricePrecision(pound.getStdPrecision());
+			priceList.saveEx();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), anyInt(), any())).thenCallRealMethod();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), eq(priceList.get_ID()), any())).thenReturn(priceList);
+			
+			MPriceListVersion plv = new MPriceListVersion(priceList);
+			plv.setM_DiscountSchema_ID(DictionaryIDs.M_DiscountSchema.PURCHASE_2001.id); // Purchase 2001
+			plv.setValidFrom(backDate);
+			plv.saveEx();
+			
+			MProductPrice pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(product.get_ID());
+			BigDecimal price = new BigDecimal("26.47");
+			pp.setPriceStd(price);
+			pp.setPriceList(price);
+			pp.saveEx();
+			
+			// Purchase Order
+			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(TestBPartners.getPatio());
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setM_PriceList_ID(priceList.getM_PriceList_ID());
+			order.setC_Currency_ID(priceList.getC_Currency_ID());
+			order.setC_ConversionType_ID(C_ConversionType_ID);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(backDate);
+			order.setDateOrdered(backDate);
+			order.setDatePromised(backDate);		
+			order.saveEx();
+
+			MOrderLine orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			orderLine.setQty(new BigDecimal(36));
+			orderLine.setDatePromised(backDate);
+			orderLine.setPrice(price);
+			orderLine.saveEx();
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());
+
+			// PI
+			createInvoiceForPO(orderLine, backDate, new BigDecimal(36));
+			
+			// MR1
+			BigDecimal qty1 = new BigDecimal(30);
+			MInOutLine receiptLine1 = createMRForPO(orderLine, today, qty1);
+			product.set_TrxName(getTrxName());
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");
+ 			assertEquals(new BigDecimal("30").setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+			
+			// MR2
+			BigDecimal qty2 = new BigDecimal(6);
+			MInOutLine receiptLine2 = createMRForPO(orderLine, today, qty2);
+			product.set_TrxName(getTrxName());
+			for (MAcctSchema as0 : ass) {
+				cost = product.getCostingRecord(as0, getAD_Org_ID(), 0, as0.getCostingMethod());
+				assertNotNull(cost, "No MCost record found");
+				BigDecimal inventoryAmt = Env.ZERO;
+				ProductCost pc = new ProductCost (Env.getCtx(), receiptLine2.getM_Product_ID(), receiptLine2.getM_AttributeSetInstance_ID(), getTrxName());
+				MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as0);
+				MMatchInv[] miList1 = MMatchInv.getInOut(Env.getCtx(), receiptLine1.getM_InOut_ID(), getTrxName());
+				MMatchInv[] miList2 = MMatchInv.getInOut(Env.getCtx(), receiptLine2.getM_InOut_ID(), getTrxName());
+				MMatchInv[] miList = Stream.of(miList1, miList2)
+				        .flatMap(Stream::of)
+				        .toArray(MMatchInv[]::new);
+				for (MMatchInv mi : miList) {
+					Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as0.get_ID(), getTrxName());
+					List<MFactAcct> factAccts = query.list();
+					for (MFactAcct factAcct : factAccts) {
+						if (factAcct.getAccount_ID() == acctInvClr.getAccount_ID())
+							inventoryAmt = inventoryAmt.add(factAcct.getAmtAcctCr()).subtract(factAcct.getAmtAcctDr());
+					}
+				}
+				BigDecimal stockQty = qty1.add(qty2);
+	 			assertEquals(stockQty.setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+	 			assertEquals(inventoryAmt.divide(stockQty, RoundingMode.HALF_UP).setScale(2, RoundingMode.HALF_UP), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			}
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
+		}
+	}
+	
+	/**
+	 * IDEMPIERE-6832
+	 * PO Qty=36, Price=26.47 (GBP)
+	 * PI Qty=36, Price=26.47, Date1
+	 * MR1 Qty=30, Date2
+	 * MR2 Qty=6, Date2, CostQty=36, CostPrice=28.0583
+	 */
+	@Test
+	public void testMultiMRInDiffCurrency2() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		MCurrency usd = MCurrency.get(DictionaryIDs.C_Currency.USD.id);
+		MCurrency euro = MCurrency.get(DictionaryIDs.C_Currency.EUR.id);
+		MCurrency pound = MCurrency.get(DictionaryIDs.C_Currency.GBP.id);
+		int C_ConversionType_ID = DictionaryIDs.C_ConversionType.COMPANY.id;
+
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		Calendar cal = Calendar.getInstance();
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -2);
+		Timestamp backDate1 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -1);
+		Timestamp backDate2 = new Timestamp(cal.getTimeInMillis());
+		
+		BigDecimal crate1 = new BigDecimal("1.060");
+		BigDecimal crate2 = new BigDecimal("1.068");
+
+		BigDecimal crate3 = new BigDecimal("37.94423615");
+		BigDecimal crate4 = new BigDecimal("38.2275317");
+ 
+		BigDecimal crate5 = new BigDecimal("35.5391046");
+		BigDecimal crate6 = new BigDecimal("35.7936");
+
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
+				MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic();
+				MockedStatic<MPriceList> priceListMock = mockStatic(MPriceList.class)) {
+			validateAcctSchema(ass);
+			
+			mockGetRate(conversionRateMock, pound, usd, 0, backDate1, crate1);
+			mockGetRate(conversionRateMock, pound, usd, 0, backDate2, crate2);
+			mockGetRate(conversionRateMock, pound, euro, 0, backDate1, crate3);
+			mockGetRate(conversionRateMock, pound, euro, 0, backDate2, crate4);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate1, crate5);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate2, crate6);
+			
+			MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
+			product.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			product.setName("testMultiMRInDiffCurrency2");
+			product.setProductType(MProduct.PRODUCTTYPE_Item);
+			product.setIsStocked(true);
+			product.setIsSold(true);
+			product.setIsPurchased(true);
+			product.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			product.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			product.saveEx();
+			product.set_TrxName(getTrxName());
+			mockProductGet(productMock, product);
+			
+			MPriceList priceList = new MPriceList(Env.getCtx(), 0, getTrxName());
+			priceList.setName("Purchase GBP " + System.currentTimeMillis());
+			priceList.setC_Currency_ID(pound.getC_Currency_ID());
+			priceList.setPricePrecision(pound.getStdPrecision());
+			priceList.saveEx();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), anyInt(), any())).thenCallRealMethod();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), eq(priceList.get_ID()), any())).thenReturn(priceList);
+			
+			MPriceListVersion plv = new MPriceListVersion(priceList);
+			plv.setM_DiscountSchema_ID(DictionaryIDs.M_DiscountSchema.PURCHASE_2001.id); // Purchase 2001
+			plv.setValidFrom(backDate1);
+			plv.saveEx();
+			
+			MProductPrice pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(product.get_ID());
+			BigDecimal price = new BigDecimal("26.47");
+			pp.setPriceStd(price);
+			pp.setPriceList(price);
+			pp.saveEx();
+			
+			// Purchase Order
+			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(TestBPartners.getPatio());
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setM_PriceList_ID(priceList.getM_PriceList_ID());
+			order.setC_Currency_ID(priceList.getC_Currency_ID());
+			order.setC_ConversionType_ID(C_ConversionType_ID);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(backDate1);
+			order.setDateOrdered(backDate1);
+			order.setDatePromised(backDate1);		
+			order.saveEx();
+
+			MOrderLine orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			orderLine.setQty(new BigDecimal(36));
+			orderLine.setDatePromised(backDate1);
+			orderLine.setPrice(price);
+			orderLine.saveEx();
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());
+
+			// PI
+			createInvoiceForPO(orderLine, backDate1, new BigDecimal(36));
+			
+			// MR1
+			BigDecimal qty1 = new BigDecimal(30);
+			MInOutLine receiptLine1 = createMRForPO(orderLine, backDate2, qty1);
+			product.set_TrxName(getTrxName());
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");
+ 			assertEquals(new BigDecimal("30").setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+			
+			// MR2
+			BigDecimal qty2 = new BigDecimal(6);
+			MInOutLine receiptLine2 = createMRForPO(orderLine, backDate2, qty2);
+			product.set_TrxName(getTrxName());
+ 			for (MAcctSchema as0 : ass) {
+				cost = product.getCostingRecord(as0, getAD_Org_ID(), 0, as0.getCostingMethod());
+				assertNotNull(cost, "No MCost record found");
+				BigDecimal inventoryAmt = Env.ZERO;
+				ProductCost pc = new ProductCost (Env.getCtx(), receiptLine2.getM_Product_ID(), receiptLine2.getM_AttributeSetInstance_ID(), getTrxName());
+				MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as0);
+				MMatchInv[] miList1 = MMatchInv.getInOut(Env.getCtx(), receiptLine1.getM_InOut_ID(), getTrxName());
+				MMatchInv[] miList2 = MMatchInv.getInOut(Env.getCtx(), receiptLine2.getM_InOut_ID(), getTrxName());
+				MMatchInv[] miList = Stream.of(miList1, miList2)
+				        .flatMap(Stream::of)
+				        .toArray(MMatchInv[]::new);
+				for (MMatchInv mi : miList) {
+					Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as0.get_ID(), getTrxName());
+					List<MFactAcct> factAccts = query.list();
+					for (MFactAcct factAcct : factAccts) {
+						if (factAcct.getAccount_ID() == acctInvClr.getAccount_ID())
+							inventoryAmt = inventoryAmt.add(factAcct.getAmtAcctCr()).subtract(factAcct.getAmtAcctDr());
+					}
+				}
+				BigDecimal stockQty = qty1.add(qty2);
+	 			assertEquals(stockQty.setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+	 			assertEquals(inventoryAmt.divide(stockQty, RoundingMode.HALF_UP).setScale(2, RoundingMode.HALF_UP), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			}
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
+		}
+	}
+	
+	/**
+	 * IDEMPIERE-6832
+	 * PO Qty=75, Price=23.2896 (GBP)
+	 * PI1 Qty=34, Price=23.2896, Period1
+	 * PI2 Qty=41, Price=23.2896, Period2
+	 * MR1 Qty=40, Period2 - Current Date
+	 * MR2 Qty=1, Period2 - Current Date, CostQty=41, CostPrice=884.84 (EUR)
+	 */
+	@Test
+	public void testMultiInvoiceMRInDiffCurrency1() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		MCurrency usd = MCurrency.get(DictionaryIDs.C_Currency.USD.id);
+		MCurrency euro = MCurrency.get(DictionaryIDs.C_Currency.EUR.id);
+		MCurrency pound = MCurrency.get(DictionaryIDs.C_Currency.GBP.id);
+		int C_ConversionType_ID = DictionaryIDs.C_ConversionType.COMPANY.id;
+
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		Calendar cal = Calendar.getInstance();
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -2);
+		Timestamp backDate1 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -1);
+		Timestamp backDate2 = new Timestamp(cal.getTimeInMillis());
+		
+		BigDecimal crate1 = new BigDecimal("1.060");
+		BigDecimal crate2 = new BigDecimal("1.068");
+
+		BigDecimal crate3 = new BigDecimal("37.94423615");
+		BigDecimal crate4 = new BigDecimal("38.2275317");
+ 
+		BigDecimal crate5 = new BigDecimal("35.5391046");
+		BigDecimal crate6 = new BigDecimal("35.7936");
+
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
+				MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic();
+				MockedStatic<MPriceList> priceListMock = mockStatic(MPriceList.class)) {
+			validateAcctSchema(ass);
+			
+			mockGetRate(conversionRateMock, pound, usd, 0, backDate1, crate1);
+			mockGetRate(conversionRateMock, pound, usd, 0, backDate2, crate2);
+			mockGetRate(conversionRateMock, pound, usd, 0, today, crate2);
+			mockGetRate(conversionRateMock, pound, euro, 0, backDate1, crate3);
+			mockGetRate(conversionRateMock, pound, euro, 0, backDate2, crate4);
+			mockGetRate(conversionRateMock, pound, euro, 0, today, crate4);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate1, crate5);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate2, crate6);
+			mockGetRate(conversionRateMock, euro, usd, 0, today, crate6);
+			
+			MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
+			product.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			product.setName("testMultiInvoiceMRInDiffCurrency1");
+			product.setProductType(MProduct.PRODUCTTYPE_Item);
+			product.setIsStocked(true);
+			product.setIsSold(true);
+			product.setIsPurchased(true);
+			product.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			product.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			product.saveEx();
+			product.set_TrxName(getTrxName());
+			mockProductGet(productMock, product);
+			
+			MPriceList priceList = new MPriceList(Env.getCtx(), 0, getTrxName());
+			priceList.setName("Purchase GBP " + System.currentTimeMillis());
+			priceList.setC_Currency_ID(pound.getC_Currency_ID());
+			priceList.setPricePrecision(pound.getStdPrecision());
+			priceList.saveEx();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), anyInt(), any())).thenCallRealMethod();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), eq(priceList.get_ID()), any())).thenReturn(priceList);
+			
+			MPriceListVersion plv = new MPriceListVersion(priceList);
+			plv.setM_DiscountSchema_ID(DictionaryIDs.M_DiscountSchema.PURCHASE_2001.id); // Purchase 2001
+			plv.setValidFrom(backDate1);
+			plv.saveEx();
+			
+			MProductPrice pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(product.get_ID());
+			BigDecimal price = new BigDecimal("23.2896");
+			pp.setPriceStd(price);
+			pp.setPriceList(price);
+			pp.saveEx();
+			
+			// Purchase Order
+			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(TestBPartners.getPatio());
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setM_PriceList_ID(priceList.getM_PriceList_ID());
+			order.setC_Currency_ID(priceList.getC_Currency_ID());
+			order.setC_ConversionType_ID(C_ConversionType_ID);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(backDate1);
+			order.setDateOrdered(backDate1);
+			order.setDatePromised(backDate1);		
+			order.saveEx();
+
+			MOrderLine orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			orderLine.setQty(new BigDecimal(75));
+			orderLine.setDatePromised(backDate1);
+			orderLine.setPrice(price);
+			orderLine.saveEx();
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());
+
+			// PI1
+			createInvoiceForPO(orderLine, backDate1, new BigDecimal(34));
+
+			// PI2
+			createInvoiceForPO(orderLine, backDate2, new BigDecimal(41));
+
+			// MR1
+			BigDecimal qty1 = new BigDecimal(40);
+			MInOutLine receiptLine1 = createMRForPO(orderLine, today, qty1);
+			product.set_TrxName(getTrxName());
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");
+ 			assertEquals(qty1.setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+			
+			// MR2
+			BigDecimal qty2 = new BigDecimal(1);
+			MInOutLine receiptLine2 = createMRForPO(orderLine, today, qty2);
+			product.set_TrxName(getTrxName());
+			for (MAcctSchema as0 : ass) {
+				cost = product.getCostingRecord(as0, getAD_Org_ID(), 0, as0.getCostingMethod());
+				assertNotNull(cost, "No MCost record found");
+				BigDecimal inventoryAmt = Env.ZERO;
+				ProductCost pc = new ProductCost (Env.getCtx(), receiptLine2.getM_Product_ID(), receiptLine2.getM_AttributeSetInstance_ID(), getTrxName());
+				MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as0);
+				MMatchInv[] miList1 = MMatchInv.getInOut(Env.getCtx(), receiptLine1.getM_InOut_ID(), getTrxName());
+				MMatchInv[] miList2 = MMatchInv.getInOut(Env.getCtx(), receiptLine2.getM_InOut_ID(), getTrxName());
+				MMatchInv[] miList = Stream.of(miList1, miList2)
+				        .flatMap(Stream::of)
+				        .toArray(MMatchInv[]::new);
+				for (MMatchInv mi : miList) {
+					Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as0.get_ID(), getTrxName());
+					List<MFactAcct> factAccts = query.list();
+					for (MFactAcct factAcct : factAccts) {
+						if (factAcct.getAccount_ID() == acctInvClr.getAccount_ID())
+							inventoryAmt = inventoryAmt.add(factAcct.getAmtAcctCr()).subtract(factAcct.getAmtAcctDr());
+					}
+				}
+				BigDecimal stockQty = qty1.add(qty2);
+	 			assertEquals(stockQty.setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+	 			assertEquals(inventoryAmt.divide(stockQty, RoundingMode.HALF_UP).setScale(2, RoundingMode.HALF_UP), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			}
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
+		}
+	}
+	
+	/**
+	 * IDEMPIERE-6832
+	 * PO Qty=75, Price=23.2896 (GBP)
+	 * PI1 Qty=34, Price=23.2896, Period1 - Date1
+	 * PI2 Qty=41, Price=23.2896, Period2 - Date2
+	 * MR1 Qty=40, Period2 - Date3
+	 * MR2 Qty=1, Period2 - Date3, CostQty=41, CostPrice=884.84 (EUR)
+	 */
+	@Test
+	public void testMultiInvoiceMRInDiffCurrency2() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		MCurrency usd = MCurrency.get(DictionaryIDs.C_Currency.USD.id);
+		MCurrency euro = MCurrency.get(DictionaryIDs.C_Currency.EUR.id);
+		MCurrency pound = MCurrency.get(DictionaryIDs.C_Currency.GBP.id);
+		int C_ConversionType_ID = DictionaryIDs.C_ConversionType.COMPANY.id;
+
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		Calendar cal = Calendar.getInstance();
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -3);
+		Timestamp backDate1 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -2);
+		Timestamp backDate2 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -1);
+		Timestamp backDate3 = new Timestamp(cal.getTimeInMillis());
+		
+		BigDecimal crate1 = new BigDecimal("1.060");
+		BigDecimal crate2 = new BigDecimal("1.068");
+
+		BigDecimal crate3 = new BigDecimal("37.94423615");
+		BigDecimal crate4 = new BigDecimal("38.2275317");
+ 
+		BigDecimal crate5 = new BigDecimal("35.5391046");
+		BigDecimal crate6 = new BigDecimal("35.7936");
+
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
+				MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic();
+				MockedStatic<MPriceList> priceListMock = mockStatic(MPriceList.class)) {
+			validateAcctSchema(ass);
+			
+			mockGetRate(conversionRateMock, pound, usd, 0, backDate1, crate1);
+			mockGetRate(conversionRateMock, pound, usd, 0, backDate2, crate2);
+			mockGetRate(conversionRateMock, pound, usd, 0, backDate3, crate2);
+			mockGetRate(conversionRateMock, pound, euro, 0, backDate1, crate3);
+			mockGetRate(conversionRateMock, pound, euro, 0, backDate2, crate4);
+			mockGetRate(conversionRateMock, pound, euro, 0, backDate3, crate4);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate1, crate5);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate2, crate6);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate3, crate6);
+			
+			MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
+			product.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			product.setName("testMultiInvoiceMRInDiffCurrency2");
+			product.setProductType(MProduct.PRODUCTTYPE_Item);
+			product.setIsStocked(true);
+			product.setIsSold(true);
+			product.setIsPurchased(true);
+			product.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			product.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			product.saveEx();
+			product.set_TrxName(getTrxName());
+			mockProductGet(productMock, product);
+			
+			MPriceList priceList = new MPriceList(Env.getCtx(), 0, getTrxName());
+			priceList.setName("Purchase GBP " + System.currentTimeMillis());
+			priceList.setC_Currency_ID(pound.getC_Currency_ID());
+			priceList.setPricePrecision(pound.getStdPrecision());
+			priceList.saveEx();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), anyInt(), any())).thenCallRealMethod();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), eq(priceList.get_ID()), any())).thenReturn(priceList);
+			
+			MPriceListVersion plv = new MPriceListVersion(priceList);
+			plv.setM_DiscountSchema_ID(DictionaryIDs.M_DiscountSchema.PURCHASE_2001.id); // Purchase 2001
+			plv.setValidFrom(backDate1);
+			plv.saveEx();
+			
+			MProductPrice pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(product.get_ID());
+			BigDecimal price = new BigDecimal("23.2896");
+			pp.setPriceStd(price);
+			pp.setPriceList(price);
+			pp.saveEx();
+			
+			// Purchase Order
+			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(TestBPartners.getPatio());
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setM_PriceList_ID(priceList.getM_PriceList_ID());
+			order.setC_Currency_ID(priceList.getC_Currency_ID());
+			order.setC_ConversionType_ID(C_ConversionType_ID);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(backDate1);
+			order.setDateOrdered(backDate1);
+			order.setDatePromised(backDate1);		
+			order.saveEx();
+
+			MOrderLine orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			orderLine.setQty(new BigDecimal(75));
+			orderLine.setDatePromised(backDate1);
+			orderLine.setPrice(price);
+			orderLine.saveEx();
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());
+
+			// PI1
+			createInvoiceForPO(orderLine, backDate1, new BigDecimal(34));
+
+			// PI2
+			createInvoiceForPO(orderLine, backDate2, new BigDecimal(41));
+
+			// MR1
+			BigDecimal qty1 = new BigDecimal(40);
+			MInOutLine receiptLine1 = createMRForPO(orderLine, backDate3, qty1);
+			product.set_TrxName(getTrxName());
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");
+ 			assertEquals(qty1.setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+			
+			// MR2
+			BigDecimal qty2 = new BigDecimal(1);
+			MInOutLine receiptLine2 = createMRForPO(orderLine, backDate3, qty2);
+			product.set_TrxName(getTrxName());
+			for (MAcctSchema as0 : ass) {
+				cost = product.getCostingRecord(as0, getAD_Org_ID(), 0, as0.getCostingMethod());
+				assertNotNull(cost, "No MCost record found");
+				BigDecimal inventoryAmt = Env.ZERO;
+				ProductCost pc = new ProductCost (Env.getCtx(), receiptLine2.getM_Product_ID(), receiptLine2.getM_AttributeSetInstance_ID(), getTrxName());
+				MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as0);
+				MMatchInv[] miList1 = MMatchInv.getInOut(Env.getCtx(), receiptLine1.getM_InOut_ID(), getTrxName());
+				MMatchInv[] miList2 = MMatchInv.getInOut(Env.getCtx(), receiptLine2.getM_InOut_ID(), getTrxName());
+				MMatchInv[] miList = Stream.of(miList1, miList2)
+				        .flatMap(Stream::of)
+				        .toArray(MMatchInv[]::new);
+				for (MMatchInv mi : miList) {
+					Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as0.get_ID(), getTrxName());
+					List<MFactAcct> factAccts = query.list();
+					for (MFactAcct factAcct : factAccts) {
+						if (factAcct.getAccount_ID() == acctInvClr.getAccount_ID())
+							inventoryAmt = inventoryAmt.add(factAcct.getAmtAcctCr()).subtract(factAcct.getAmtAcctDr());
+					}
+				}
+				BigDecimal stockQty = qty1.add(qty2);
+	 			assertEquals(stockQty.setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+	 			assertEquals(inventoryAmt.divide(stockQty, RoundingMode.HALF_UP).setScale(2, RoundingMode.HALF_UP), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			}
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
+		}
+	}
+	
+	/**
+	 * IDEMPIERE-6832
+	 * PO Qty=75, Price=23.2896 (GBP)
+	 * PI1 Qty=34, Price=23.2896, Period1 - Date1
+	 * PI2 Qty=41, Price=23.2896, Period1 - Date2
+	 * MR1 Qty=40, Period2 - Current Date
+	 * MR2 Qty=1, Period2 - Current Date, CostQty=41, CostPrice=884.84 (EUR)
+	 */
+	@Test
+	public void testMultiInvoiceMRInDiffCurrency3() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		MCurrency usd = MCurrency.get(DictionaryIDs.C_Currency.USD.id);
+		MCurrency euro = MCurrency.get(DictionaryIDs.C_Currency.EUR.id);
+		MCurrency pound = MCurrency.get(DictionaryIDs.C_Currency.GBP.id);
+		int C_ConversionType_ID = DictionaryIDs.C_ConversionType.COMPANY.id;
+
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		Calendar cal = Calendar.getInstance();
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -2);
+		Timestamp backDate1 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -1);
+		Timestamp backDate2 = new Timestamp(cal.getTimeInMillis());
+		
+		BigDecimal crate1 = new BigDecimal("1.060");
+		BigDecimal crate2 = new BigDecimal("1.068");
+
+		BigDecimal crate3 = new BigDecimal("37.94423615");
+		BigDecimal crate4 = new BigDecimal("38.2275317");
+ 
+		BigDecimal crate5 = new BigDecimal("35.5391046");
+		BigDecimal crate6 = new BigDecimal("35.7936");
+
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
+				MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic();
+				MockedStatic<MPriceList> priceListMock = mockStatic(MPriceList.class)) {
+			validateAcctSchema(ass);
+			
+			mockGetRate(conversionRateMock, pound, usd, 0, backDate1, crate1);
+			mockGetRate(conversionRateMock, pound, usd, 0, backDate2, crate1);
+			mockGetRate(conversionRateMock, pound, usd, 0, today, crate2);
+			mockGetRate(conversionRateMock, pound, euro, 0, backDate1, crate3);
+			mockGetRate(conversionRateMock, pound, euro, 0, backDate2, crate3);
+			mockGetRate(conversionRateMock, pound, euro, 0, today, crate4);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate1, crate5);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate2, crate5);
+			mockGetRate(conversionRateMock, euro, usd, 0, today, crate6);
+			
+			MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
+			product.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			product.setName("testMultiInvoiceMRInDiffCurrency3");
+			product.setProductType(MProduct.PRODUCTTYPE_Item);
+			product.setIsStocked(true);
+			product.setIsSold(true);
+			product.setIsPurchased(true);
+			product.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			product.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			product.saveEx();
+			product.set_TrxName(getTrxName());
+			mockProductGet(productMock, product);
+			
+			MPriceList priceList = new MPriceList(Env.getCtx(), 0, getTrxName());
+			priceList.setName("Purchase GBP " + System.currentTimeMillis());
+			priceList.setC_Currency_ID(pound.getC_Currency_ID());
+			priceList.setPricePrecision(pound.getStdPrecision());
+			priceList.saveEx();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), anyInt(), any())).thenCallRealMethod();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), eq(priceList.get_ID()), any())).thenReturn(priceList);
+			
+			MPriceListVersion plv = new MPriceListVersion(priceList);
+			plv.setM_DiscountSchema_ID(DictionaryIDs.M_DiscountSchema.PURCHASE_2001.id); // Purchase 2001
+			plv.setValidFrom(backDate1);
+			plv.saveEx();
+			
+			MProductPrice pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(product.get_ID());
+			BigDecimal price = new BigDecimal("23.2896");
+			pp.setPriceStd(price);
+			pp.setPriceList(price);
+			pp.saveEx();
+			
+			// Purchase Order
+			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(TestBPartners.getPatio());
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setM_PriceList_ID(priceList.getM_PriceList_ID());
+			order.setC_Currency_ID(priceList.getC_Currency_ID());
+			order.setC_ConversionType_ID(C_ConversionType_ID);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(backDate1);
+			order.setDateOrdered(backDate1);
+			order.setDatePromised(backDate1);		
+			order.saveEx();
+
+			MOrderLine orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			orderLine.setQty(new BigDecimal(75));
+			orderLine.setDatePromised(backDate1);
+			orderLine.setPrice(price);
+			orderLine.saveEx();
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());
+
+			// PI1
+			createInvoiceForPO(orderLine, backDate1, new BigDecimal(34));
+
+			// PI2
+			createInvoiceForPO(orderLine, backDate2, new BigDecimal(41));
+
+			// MR1
+			BigDecimal qty1 = new BigDecimal(40);
+			MInOutLine receiptLine1 = createMRForPO(orderLine, today, qty1);
+			product.set_TrxName(getTrxName());
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");
+ 			assertEquals(qty1.setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+			
+			// MR2
+			BigDecimal qty2 = new BigDecimal(1);
+			MInOutLine receiptLine2 = createMRForPO(orderLine, today, qty2);
+			product.set_TrxName(getTrxName());
+			for (MAcctSchema as0 : ass) {
+				cost = product.getCostingRecord(as0, getAD_Org_ID(), 0, as0.getCostingMethod());
+				assertNotNull(cost, "No MCost record found");
+				BigDecimal inventoryAmt = Env.ZERO;
+				ProductCost pc = new ProductCost (Env.getCtx(), receiptLine2.getM_Product_ID(), receiptLine2.getM_AttributeSetInstance_ID(), getTrxName());
+				MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as0);
+				MMatchInv[] miList1 = MMatchInv.getInOut(Env.getCtx(), receiptLine1.getM_InOut_ID(), getTrxName());
+				MMatchInv[] miList2 = MMatchInv.getInOut(Env.getCtx(), receiptLine2.getM_InOut_ID(), getTrxName());
+				MMatchInv[] miList = Stream.of(miList1, miList2)
+				        .flatMap(Stream::of)
+				        .toArray(MMatchInv[]::new);
+				for (MMatchInv mi : miList) {
+					Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as0.get_ID(), getTrxName());
+					List<MFactAcct> factAccts = query.list();
+					for (MFactAcct factAcct : factAccts) {
+						if (factAcct.getAccount_ID() == acctInvClr.getAccount_ID())
+							inventoryAmt = inventoryAmt.add(factAcct.getAmtAcctCr()).subtract(factAcct.getAmtAcctDr());
+					}
+				}
+				BigDecimal stockQty = qty1.add(qty2);
+	 			assertEquals(stockQty.setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+	 			assertEquals(inventoryAmt.divide(stockQty, RoundingMode.HALF_UP).setScale(2, RoundingMode.HALF_UP), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			}
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
+		}
+	}
+	
+	/**
+	 * IDEMPIERE-6832
+	 * PO Qty=75, Price=23.2896 (GBP)
+	 * PI1 Qty=34, Price=23.2896, Period1 - Date1
+	 * PI2 Qty=41, Price=23.2896, Period1 - Date2
+	 * MR1 Qty=40, Period2 - Date3
+	 * MR2 Qty=1, Period2 - Date3, CostQty=41, CostPrice=884.84 (EUR)
+	 */
+	@Test
+	public void testMultiInvoiceMRInDiffCurrency4() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		MCurrency usd = MCurrency.get(DictionaryIDs.C_Currency.USD.id);
+		MCurrency euro = MCurrency.get(DictionaryIDs.C_Currency.EUR.id);
+		MCurrency pound = MCurrency.get(DictionaryIDs.C_Currency.GBP.id);
+		int C_ConversionType_ID = DictionaryIDs.C_ConversionType.COMPANY.id;
+
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		Calendar cal = Calendar.getInstance();
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -3);
+		Timestamp backDate1 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -2);
+		Timestamp backDate2 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -1);
+		Timestamp backDate3 = new Timestamp(cal.getTimeInMillis());
+		
+		BigDecimal crate1 = new BigDecimal("1.060");
+		BigDecimal crate2 = new BigDecimal("1.068");
+
+		BigDecimal crate3 = new BigDecimal("37.94423615");
+		BigDecimal crate4 = new BigDecimal("38.2275317");
+ 
+		BigDecimal crate5 = new BigDecimal("35.5391046");
+		BigDecimal crate6 = new BigDecimal("35.7936");
+
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
+				MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic();
+				MockedStatic<MPriceList> priceListMock = mockStatic(MPriceList.class)) {
+			validateAcctSchema(ass);
+			
+			mockGetRate(conversionRateMock, pound, usd, 0, backDate1, crate1);
+			mockGetRate(conversionRateMock, pound, usd, 0, backDate2, crate1);
+			mockGetRate(conversionRateMock, pound, usd, 0, backDate3, crate2);
+			mockGetRate(conversionRateMock, pound, euro, 0, backDate1, crate3);
+			mockGetRate(conversionRateMock, pound, euro, 0, backDate2, crate3);
+			mockGetRate(conversionRateMock, pound, euro, 0, backDate3, crate4);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate1, crate5);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate2, crate5);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate3, crate6);
+			
+			MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
+			product.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			product.setName("testMultiInvoiceMRInDiffCurrency4");
+			product.setProductType(MProduct.PRODUCTTYPE_Item);
+			product.setIsStocked(true);
+			product.setIsSold(true);
+			product.setIsPurchased(true);
+			product.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			product.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			product.saveEx();
+			product.set_TrxName(getTrxName());
+			mockProductGet(productMock, product);
+			
+			MPriceList priceList = new MPriceList(Env.getCtx(), 0, getTrxName());
+			priceList.setName("Purchase GBP " + System.currentTimeMillis());
+			priceList.setC_Currency_ID(pound.getC_Currency_ID());
+			priceList.setPricePrecision(pound.getStdPrecision());
+			priceList.saveEx();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), anyInt(), any())).thenCallRealMethod();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), eq(priceList.get_ID()), any())).thenReturn(priceList);
+			
+			MPriceListVersion plv = new MPriceListVersion(priceList);
+			plv.setM_DiscountSchema_ID(DictionaryIDs.M_DiscountSchema.PURCHASE_2001.id); // Purchase 2001
+			plv.setValidFrom(backDate1);
+			plv.saveEx();
+			
+			MProductPrice pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(product.get_ID());
+			BigDecimal price = new BigDecimal("23.2896");
+			pp.setPriceStd(price);
+			pp.setPriceList(price);
+			pp.saveEx();
+			
+			// Purchase Order
+			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(TestBPartners.getPatio());
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setM_PriceList_ID(priceList.getM_PriceList_ID());
+			order.setC_Currency_ID(priceList.getC_Currency_ID());
+			order.setC_ConversionType_ID(C_ConversionType_ID);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(backDate1);
+			order.setDateOrdered(backDate1);
+			order.setDatePromised(backDate1);		
+			order.saveEx();
+
+			MOrderLine orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			orderLine.setQty(new BigDecimal(75));
+			orderLine.setDatePromised(backDate1);
+			orderLine.setPrice(price);
+			orderLine.saveEx();
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());
+
+			// PI1
+			createInvoiceForPO(orderLine, backDate1, new BigDecimal(34));
+
+			// PI2
+			createInvoiceForPO(orderLine, backDate2, new BigDecimal(41));
+
+			// MR1
+			BigDecimal qty1 = new BigDecimal(40);
+			MInOutLine receiptLine1 = createMRForPO(orderLine, backDate3, qty1);
+			product.set_TrxName(getTrxName());
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");
+ 			assertEquals(qty1.setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+			
+			// MR2
+			BigDecimal qty2 = new BigDecimal(1);
+			MInOutLine receiptLine2 = createMRForPO(orderLine, backDate3, qty2);
+			product.set_TrxName(getTrxName());
+			for (MAcctSchema as0 : ass) {
+				cost = product.getCostingRecord(as0, getAD_Org_ID(), 0, as0.getCostingMethod());
+				assertNotNull(cost, "No MCost record found");
+				BigDecimal inventoryAmt = Env.ZERO;
+				ProductCost pc = new ProductCost (Env.getCtx(), receiptLine2.getM_Product_ID(), receiptLine2.getM_AttributeSetInstance_ID(), getTrxName());
+				MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as0);
+				MMatchInv[] miList1 = MMatchInv.getInOut(Env.getCtx(), receiptLine1.getM_InOut_ID(), getTrxName());
+				MMatchInv[] miList2 = MMatchInv.getInOut(Env.getCtx(), receiptLine2.getM_InOut_ID(), getTrxName());
+				MMatchInv[] miList = Stream.of(miList1, miList2)
+				        .flatMap(Stream::of)
+				        .toArray(MMatchInv[]::new);
+				for (MMatchInv mi : miList) {
+					Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as0.get_ID(), getTrxName());
+					List<MFactAcct> factAccts = query.list();
+					for (MFactAcct factAcct : factAccts) {
+						if (factAcct.getAccount_ID() == acctInvClr.getAccount_ID())
+							inventoryAmt = inventoryAmt.add(factAcct.getAmtAcctCr()).subtract(factAcct.getAmtAcctDr());
+					}
+				}
+				BigDecimal stockQty = qty1.add(qty2);
+	 			assertEquals(stockQty.setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+	 			assertEquals(inventoryAmt.divide(stockQty, RoundingMode.HALF_UP).setScale(2, RoundingMode.HALF_UP), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			}
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
+		}
+	}
+	
+	/**
+	 * IDEMPIERE-6973
+	 * PO, Qty=10, Price=10
+	 * PI, Qty=10, Price=10 (from PO)
+	 * MR, Qty=10 (from PO) - Current cost=10
+	 * Landed Cost - Current cost=12
+	 *  Landed Cost1, Price=5, Cost Distribution=Quantity
+	 *  Landed Cost2, Price=5, Cost Distribution=Cost
+	 *  Landed Cost3, Price=10, Cost Distribution=Line
+	 * Landed Cost (Reverse-Correct) - Current cost=10
+	 */
+	@Test
+	public void testReverseCorrectMultiUnplannedLandedCost() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
+			validateAcctSchema(ass);
+			MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
+			product.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			product.setName("testReverseCorrectMultiUnplannedLandedCost");
+			product.setProductType(MProduct.PRODUCTTYPE_Item);
+			product.setIsStocked(true);
+			product.setIsSold(true);
+			product.setIsPurchased(true);
+			product.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			product.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			product.saveEx();
+			
+			mockProductGet(productMock, product);
+			
+			MPriceListVersion plv = MPriceList.get(DictionaryIDs.M_PriceList.PURCHASE.id).getPriceListVersion(null);
+			MProductPrice pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(product.get_ID());
+			pp.setPriceStd(new BigDecimal("10"));
+			pp.setPriceList(new BigDecimal("10"));
+			pp.saveEx();
+			
+			// PO
+			MBPartner bpartner = TestBPartners.getPatio();
+			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(bpartner);
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+			order.setDateOrdered(today);
+			order.setDatePromised(today);
+			order.saveEx();
+
+			MOrderLine orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(new MProduct(Env.getCtx(), product.get_ID(), getTrxName()));
+			orderLine.setQty(new BigDecimal("10"));
+			orderLine.setDatePromised(today);
+			orderLine.setPrice(new BigDecimal("10"));
+			orderLine.saveEx();
+						
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			order.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());
+			
+			// Purchase Invoice
+			MInvoice invoice = new MInvoice(order, DictionaryIDs.C_DocType.AP_INVOICE.id, today);
+			invoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+			invoice.setDocStatus(DocAction.STATUS_Drafted);
+			invoice.setDocAction(DocAction.ACTION_Complete);
+			invoice.saveEx();
+			
+			MInvoiceLine invoiceLine = new MInvoiceLine(invoice);
+			invoiceLine.setC_OrderLine_ID(orderLine.get_ID());
+			invoiceLine.setLine(10);
+			invoiceLine.setProduct(product);
+			invoiceLine.setQty(new BigDecimal("10"));
+			invoiceLine.saveEx();
+			
+			info = MWorkflow.runDocumentActionWorkflow(invoice, DocAction.ACTION_Complete);
+			invoice.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, invoice.getDocStatus());
+			
+			if (!invoice.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), invoice.getAD_Client_ID(), MInvoice.Table_ID, invoice.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			invoice.load(getTrxName());
+			assertTrue(invoice.isPosted());
+			
+			// MR
+			MInOut receipt = new MInOut(order, DictionaryIDs.C_DocType.MM_RECEIPT.id, order.getDateOrdered());
+			receipt.setDocStatus(DocAction.STATUS_Drafted);
+			receipt.setDocAction(DocAction.ACTION_Complete);
+			receipt.saveEx();
+
+			MInOutLine receiptLine = new MInOutLine(receipt);
+			receiptLine.setOrderLine(orderLine, 0, new BigDecimal("10"));
+			receiptLine.setQty(new BigDecimal("10"));
+			receiptLine.saveEx();
+
+			info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			receipt.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, receipt.getDocStatus());
+			if (!receipt.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), receipt.getAD_Client_ID(), receipt.get_Table_ID(), receipt.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			
+			product.set_TrxName(getTrxName());			
+			MCost cost1 = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			MCost cost2 = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_StandardCosting);
+			assertNotNull(cost1, "No MCost record found");
+			assertNotNull(cost2, "No MCost record found");
+			assertEquals(new BigDecimal("10.00"), cost1.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			assertEquals(new BigDecimal("10.00"), cost2.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			
+			// Landed Cost
+			MInvoice landedCostInvoice = new MInvoice(Env.getCtx(), 0, getTrxName());
+			landedCostInvoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+			landedCostInvoice.setBPartner(bpartner);
+			landedCostInvoice.setDocStatus(DocAction.STATUS_Drafted);
+			landedCostInvoice.setDocAction(DocAction.ACTION_Complete);
+			landedCostInvoice.saveEx();
+			
+			MInvoiceLine invoiceLine1 = new MInvoiceLine(landedCostInvoice);
+			invoiceLine1.setLine(10);
+			invoiceLine1.setC_Charge_ID(DictionaryIDs.C_Charge.FREIGHT.id);
+			invoiceLine1.setQty(BigDecimal.ONE);
+			invoiceLine1.setPrice(new BigDecimal("5"));
+			invoiceLine1.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			invoiceLine1.saveEx();
+			
+			MLandedCost landedCost1 = new MLandedCost(Env.getCtx(), 0, getTrxName());
+			landedCost1.setC_InvoiceLine_ID(invoiceLine1.get_ID());
+			landedCost1.setM_CostElement_ID(DictionaryIDs.M_CostElement.FREIGHT.id);
+			landedCost1.setM_InOut_ID(receipt.get_ID());
+			landedCost1.setM_InOutLine_ID(receiptLine.get_ID());
+			landedCost1.setLandedCostDistribution(MLandedCost.LANDEDCOSTDISTRIBUTION_Quantity);		
+			landedCost1.saveEx();			
+			String error = landedCost1.allocateCosts();
+			assertTrue(Util.isEmpty(error, true), error);
+			
+			MInvoiceLine invoiceLine2 = new MInvoiceLine(landedCostInvoice);
+			invoiceLine2.setLine(20);
+			invoiceLine2.setC_Charge_ID(DictionaryIDs.C_Charge.BANK.id);
+			invoiceLine2.setQty(BigDecimal.ONE);
+			invoiceLine2.setPrice(new BigDecimal("5"));
+			invoiceLine2.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			invoiceLine2.saveEx();
+			
+			MLandedCost landedCost2 = new MLandedCost(Env.getCtx(), 0, getTrxName());
+			landedCost2.setC_InvoiceLine_ID(invoiceLine2.get_ID());
+			landedCost2.setM_CostElement_ID(DictionaryIDs.M_CostElement.FREIGHT.id);
+			landedCost2.setM_InOut_ID(receipt.get_ID());
+			landedCost2.setM_InOutLine_ID(receiptLine.get_ID());
+			landedCost2.setLandedCostDistribution(MLandedCost.LANDEDCOSTDISTRIBUTION_Costs);		
+			landedCost2.saveEx();			
+			error = landedCost2.allocateCosts();
+			assertTrue(Util.isEmpty(error, true), error);
+			
+			MInvoiceLine invoiceLine3 = new MInvoiceLine(landedCostInvoice);
+			invoiceLine3.setLine(30);
+			invoiceLine3.setC_Charge_ID(DictionaryIDs.C_Charge.COMMISSIONS.id);
+			invoiceLine3.setQty(BigDecimal.ONE);
+			invoiceLine3.setPrice(new BigDecimal("10"));
+			invoiceLine3.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			invoiceLine3.saveEx();
+			
+			MLandedCost landedCost3 = new MLandedCost(Env.getCtx(), 0, getTrxName());
+			landedCost3.setC_InvoiceLine_ID(invoiceLine3.get_ID());
+			landedCost3.setM_CostElement_ID(DictionaryIDs.M_CostElement.FREIGHT.id);
+			landedCost3.setM_InOut_ID(receipt.get_ID());
+			landedCost3.setM_InOutLine_ID(receiptLine.get_ID());
+			landedCost3.setLandedCostDistribution(MLandedCost.LANDEDCOSTDISTRIBUTION_Line);		
+			landedCost3.saveEx();			
+			error = landedCost3.allocateCosts();
+			assertTrue(Util.isEmpty(error, true), error);
+
+			info = MWorkflow.runDocumentActionWorkflow(landedCostInvoice, DocAction.ACTION_Complete);
+			landedCostInvoice.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, landedCostInvoice.getDocStatus());
+			
+			if (!landedCostInvoice.isPosted()) {
+				error = DocumentEngine.postImmediate(Env.getCtx(), landedCostInvoice.getAD_Client_ID(), MInvoice.Table_ID, landedCostInvoice.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			landedCostInvoice.load(getTrxName());
+			assertTrue(landedCostInvoice.isPosted());
+			
+			product.set_TrxName(getTrxName());
+			cost1.load(getTrxName());
+			cost2.load(getTrxName());
+			cost1 = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			cost2 = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_StandardCosting);
+			assertNotNull(cost1, "No MCost record found");
+			assertNotNull(cost2, "No MCost record found");
+			assertEquals(new BigDecimal("12.00"), cost1.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			assertEquals(new BigDecimal("10.00"), cost2.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			
+			// Landed Cost (Reverse-Correct)
+			info = MWorkflow.runDocumentActionWorkflow(landedCostInvoice, DocAction.ACTION_Reverse_Correct);
+			landedCostInvoice.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Reversed, landedCostInvoice.getDocStatus());
+			assertTrue(landedCostInvoice.getReversal_ID() > 0, "Unexpected reversal id");			
+			MInvoice reversal = new MInvoice(Env.getCtx(), landedCostInvoice.getReversal_ID(), getTrxName());
+			assertEquals(landedCostInvoice.getReversal_ID(), reversal.get_ID(), "Failed to load reversal invoice");
+			if (!reversal.isPosted()) {
+				error = DocumentEngine.postImmediate(Env.getCtx(), reversal.getAD_Client_ID(), MInvoice.Table_ID, reversal.get_ID(), false, getTrxName());
+				assertTrue(error == null, error);
+				reversal.load(getTrxName());
+			}
+			
+			product.set_TrxName(getTrxName());
+			cost1.load(getTrxName());
+			cost2.load(getTrxName());
+			cost1 = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			cost2 = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_StandardCosting);
+			assertNotNull(cost1, "No MCost record found");
+			assertNotNull(cost2, "No MCost record found");
+			assertEquals(new BigDecimal("10.00"), cost1.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			assertEquals(new BigDecimal("10.00"), cost2.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
+		}
+	}
+	
+	/**
+	 * IDEMPIERE-6973
+	 * PO
+	 *  Line1, Qty=2, Price=30
+	 *  Line2, Qty=3, Price=10
+	 * PI (from PO)
+	 * 	Line1, Qty=2, Price=30
+	 *  Line2, Qty=3, Price=10
+	 * MR (from PO)
+	 * 	Line1, Qty=2
+	 *  Line2, Qty=3
+	 * Landed Cost
+	 *  Landed Cost1, Price=10, Cost Distribution=Quantity
+	 *  Landed Cost2, Price=10, Cost Distribution=Cost
+	 *  Landed Cost3, Price=10, Cost Distribution=Line
+	 * Landed Cost (Reverse-Correct) - Current cost=10
+	 */
+	@Test
+	public void testReverseCorrectMultiMRUnplannedLandedCost() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
+			validateAcctSchema(ass);
+	        MProduct productA = new MProduct(Env.getCtx(), 0, getTrxName());
+	        productA.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+	        productA.setName("testReverseCorrectMultiMRUnplannedLandedCostA");
+	        productA.setProductType(MProduct.PRODUCTTYPE_Item);
+	        productA.setIsStocked(true);
+	        productA.setIsSold(true);
+	        productA.setIsPurchased(true);
+	        productA.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+	        productA.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+	        productA.saveEx();
+
+	        MProduct productB = new MProduct(Env.getCtx(), 0, getTrxName());
+	        productB.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+	        productB.setName("testReverseCorrectMultiMRUnplannedLandedCostB");
+	        productB.setProductType(MProduct.PRODUCTTYPE_Item);
+	        productB.setIsStocked(true);
+	        productB.setIsSold(true);
+	        productB.setIsPurchased(true);
+	        productB.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+	        productB.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+	        productB.saveEx();
+
+	        mockProductGet(productMock, productA);
+	        mockProductGet(productMock, productB);
+
+	        MPriceListVersion plv = MPriceList.get(DictionaryIDs.M_PriceList.PURCHASE.id).getPriceListVersion(null);
+
+	        MProductPrice ppA = new MProductPrice(Env.getCtx(), 0, getTrxName());
+	        ppA.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+	        ppA.setM_Product_ID(productA.get_ID());
+	        ppA.setPriceStd(new BigDecimal("30"));
+	        ppA.setPriceList(new BigDecimal("30"));
+	        ppA.saveEx();
+
+	        MProductPrice ppB = new MProductPrice(Env.getCtx(), 0, getTrxName());
+	        ppB.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+	        ppB.setM_Product_ID(productB.get_ID());
+	        ppB.setPriceStd(new BigDecimal("10"));
+	        ppB.setPriceList(new BigDecimal("10"));
+	        ppB.saveEx();
+
+	        // PO
+	        MBPartner bpartner = TestBPartners.getPatio();
+	        MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+	        order.setBPartner(bpartner);
+	        order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+	        order.setIsSOTrx(false);
+	        order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+	        order.setDocStatus(DocAction.STATUS_Drafted);
+	        order.setDocAction(DocAction.ACTION_Complete);
+	        Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+	        order.setDateOrdered(today);
+	        order.setDatePromised(today);
+	        order.saveEx();
+
+	        MOrderLine orderLineA = new MOrderLine(order);
+	        orderLineA.setLine(10);
+	        orderLineA.setProduct(new MProduct(Env.getCtx(), productA.get_ID(), getTrxName()));
+	        orderLineA.setQty(new BigDecimal("2"));
+	        orderLineA.setDatePromised(today);
+	        orderLineA.setPrice(new BigDecimal("30"));
+	        orderLineA.saveEx();
+
+	        MOrderLine orderLineB = new MOrderLine(order);
+	        orderLineB.setLine(20);
+	        orderLineB.setProduct(new MProduct(Env.getCtx(), productB.get_ID(), getTrxName()));
+	        orderLineB.setQty(new BigDecimal("3"));
+	        orderLineB.setDatePromised(today);
+	        orderLineB.setPrice(new BigDecimal("10"));
+	        orderLineB.saveEx();
+
+	        ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+	        assertFalse(info.isError(), info.getSummary());
+	        order.load(getTrxName());
+	        assertEquals(DocAction.STATUS_Completed, order.getDocStatus());
+
+	        // PI
+	        MInvoice invoice = new MInvoice(order, DictionaryIDs.C_DocType.AP_INVOICE.id, today);
+	        invoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+	        invoice.setDocStatus(DocAction.STATUS_Drafted);
+	        invoice.setDocAction(DocAction.ACTION_Complete);
+	        invoice.saveEx();
+
+	        MInvoiceLine invLineA = new MInvoiceLine(invoice);
+	        invLineA.setC_OrderLine_ID(orderLineA.get_ID());
+	        invLineA.setLine(10);
+	        invLineA.setProduct(productA);
+	        invLineA.setQty(new BigDecimal("2"));
+	        invLineA.saveEx();
+
+	        MInvoiceLine invLineB = new MInvoiceLine(invoice);
+	        invLineB.setC_OrderLine_ID(orderLineB.get_ID());
+	        invLineB.setLine(20);
+	        invLineB.setProduct(productB);
+	        invLineB.setQty(new BigDecimal("3"));
+	        invLineB.saveEx();
+
+	        info = MWorkflow.runDocumentActionWorkflow(invoice, DocAction.ACTION_Complete);
+	        invoice.load(getTrxName());
+	        assertFalse(info.isError(), info.getSummary());
+	        assertEquals(DocAction.STATUS_Completed, invoice.getDocStatus());
+
+	        if (!invoice.isPosted()) {
+	            String error = DocumentEngine.postImmediate(Env.getCtx(), invoice.getAD_Client_ID(), MInvoice.Table_ID, invoice.get_ID(), false, getTrxName());
+	            assertNull(error, error);
+	        }
+	        invoice.load(getTrxName());
+	        assertTrue(invoice.isPosted());
+
+	        // MR
+	        MInOut receipt = new MInOut(order, DictionaryIDs.C_DocType.MM_RECEIPT.id, order.getDateOrdered());
+	        receipt.setDocStatus(DocAction.STATUS_Drafted);
+	        receipt.setDocAction(DocAction.ACTION_Complete);
+	        receipt.saveEx();
+
+	        MInOutLine receiptLine1 = new MInOutLine(receipt);
+	        receiptLine1.setOrderLine(orderLineA, 0, new BigDecimal("2"));
+	        receiptLine1.setQty(new BigDecimal("2"));
+	        receiptLine1.saveEx();
+
+	        MInOutLine receiptLine2 = new MInOutLine(receipt);
+	        receiptLine2.setOrderLine(orderLineB, 0, new BigDecimal("3"));
+	        receiptLine2.setQty(new BigDecimal("3"));
+	        receiptLine2.saveEx();
+
+	        info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Complete);
+	        assertFalse(info.isError(), info.getSummary());
+	        receipt.load(getTrxName());
+	        assertEquals(DocAction.STATUS_Completed, receipt.getDocStatus());
+
+	        if (!receipt.isPosted()) {
+	            String error = DocumentEngine.postImmediate(Env.getCtx(), receipt.getAD_Client_ID(), receipt.get_Table_ID(), receipt.get_ID(), false, getTrxName());
+	            assertNull(error, error);
+	        }
+
+	        productA.set_TrxName(getTrxName());
+	        productB.set_TrxName(getTrxName());
+	        MCost costA1 = productA.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+	        MCost costB1 = productB.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+	        assertNotNull(costA1, "No MCost record found for productA");
+	        assertNotNull(costB1, "No MCost record found for productB");
+	        assertEquals(new BigDecimal("30.00"), costA1.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "productA baseline cost");
+	        assertEquals(new BigDecimal("10.00"), costB1.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "productB baseline cost");
+
+	        // Landed Cost
+	        MInvoice landedCostInvoice = new MInvoice(Env.getCtx(), 0, getTrxName());
+	        landedCostInvoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+	        landedCostInvoice.setBPartner(bpartner);
+	        landedCostInvoice.setDocStatus(DocAction.STATUS_Drafted);
+	        landedCostInvoice.setDocAction(DocAction.ACTION_Complete);
+	        landedCostInvoice.saveEx();
+
+	        MInvoiceLine lcInvLine1 = new MInvoiceLine(landedCostInvoice);
+	        lcInvLine1.setLine(10);
+	        lcInvLine1.setC_Charge_ID(DictionaryIDs.C_Charge.FREIGHT.id);
+	        lcInvLine1.setQty(BigDecimal.ONE);
+	        lcInvLine1.setPrice(new BigDecimal("10"));
+	        lcInvLine1.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+	        lcInvLine1.saveEx();
+
+	        MLandedCost landedCost1 = new MLandedCost(Env.getCtx(), 0, getTrxName());
+	        landedCost1.setC_InvoiceLine_ID(lcInvLine1.get_ID());
+	        landedCost1.setM_CostElement_ID(DictionaryIDs.M_CostElement.FREIGHT.id);
+	        landedCost1.setM_InOut_ID(receipt.get_ID());
+	        landedCost1.setLandedCostDistribution(MLandedCost.LANDEDCOSTDISTRIBUTION_Quantity);
+	        landedCost1.saveEx();
+	        String error = landedCost1.allocateCosts();
+	        assertTrue(Util.isEmpty(error, true), error);
+
+	        MInvoiceLine lcInvLine2 = new MInvoiceLine(landedCostInvoice);
+	        lcInvLine2.setLine(20);
+	        lcInvLine2.setC_Charge_ID(DictionaryIDs.C_Charge.BANK.id);
+	        lcInvLine2.setQty(BigDecimal.ONE);
+	        lcInvLine2.setPrice(new BigDecimal("10"));
+	        lcInvLine2.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+	        lcInvLine2.saveEx();
+
+	        MLandedCost landedCost2 = new MLandedCost(Env.getCtx(), 0, getTrxName());
+	        landedCost2.setC_InvoiceLine_ID(lcInvLine2.get_ID());
+	        landedCost2.setM_CostElement_ID(DictionaryIDs.M_CostElement.FREIGHT.id);
+	        landedCost2.setM_InOut_ID(receipt.get_ID());
+	        landedCost2.setLandedCostDistribution(MLandedCost.LANDEDCOSTDISTRIBUTION_Costs);
+	        landedCost2.saveEx();
+	        error = landedCost2.allocateCosts();
+	        assertTrue(Util.isEmpty(error, true), error);
+
+	        MInvoiceLine lcInvLine3 = new MInvoiceLine(landedCostInvoice);
+	        lcInvLine3.setLine(30);
+	        lcInvLine3.setC_Charge_ID(DictionaryIDs.C_Charge.COMMISSIONS.id);
+	        lcInvLine3.setQty(BigDecimal.ONE);
+	        lcInvLine3.setPrice(new BigDecimal("10"));
+	        lcInvLine3.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+	        lcInvLine3.saveEx();
+
+	        MLandedCost landedCost3 = new MLandedCost(Env.getCtx(), 0, getTrxName());
+	        landedCost3.setC_InvoiceLine_ID(lcInvLine3.get_ID());
+	        landedCost3.setM_CostElement_ID(DictionaryIDs.M_CostElement.FREIGHT.id);
+	        landedCost3.setM_InOut_ID(receipt.get_ID());
+	        landedCost3.setLandedCostDistribution(MLandedCost.LANDEDCOSTDISTRIBUTION_Line);
+	        landedCost3.saveEx();
+	        error = landedCost3.allocateCosts();
+	        assertTrue(Util.isEmpty(error, true), error);
+
+	        info = MWorkflow.runDocumentActionWorkflow(landedCostInvoice, DocAction.ACTION_Complete);
+	        landedCostInvoice.load(getTrxName());
+	        assertFalse(info.isError(), info.getSummary());
+	        assertEquals(DocAction.STATUS_Completed, landedCostInvoice.getDocStatus());
+
+	        if (!landedCostInvoice.isPosted()) {
+	            error = DocumentEngine.postImmediate(Env.getCtx(), landedCostInvoice.getAD_Client_ID(), MInvoice.Table_ID, landedCostInvoice.get_ID(), false, getTrxName());
+	            assertNull(error, error);
+	        }
+	        landedCostInvoice.load(getTrxName());
+	        assertTrue(landedCostInvoice.isPosted());
+
+	        productA.set_TrxName(getTrxName());
+	        productB.set_TrxName(getTrxName());
+	        MCost costA2 = productA.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+	        MCost costB2 = productB.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+	        assertNotNull(costA2, "No MCost record found for productA after landed cost");
+	        assertNotNull(costB2, "No MCost record found for productB after landed cost");
+	        assertEquals(new BigDecimal("37.84"), costA2.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "productA cost after landed cost");
+	        assertEquals(new BigDecimal("14.78"), costB2.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "productB cost after landed cost");
+
+	        // Landed Cost (Reverse-Correct)
+	        info = MWorkflow.runDocumentActionWorkflow(landedCostInvoice, DocAction.ACTION_Reverse_Correct);
+	        landedCostInvoice.load(getTrxName());
+	        assertFalse(info.isError(), info.getSummary());
+	        assertEquals(DocAction.STATUS_Reversed, landedCostInvoice.getDocStatus());
+	        assertTrue(landedCostInvoice.getReversal_ID() > 0, "Unexpected reversal id");
+
+	        MInvoice reversal = new MInvoice(Env.getCtx(), landedCostInvoice.getReversal_ID(), getTrxName());
+	        assertEquals(landedCostInvoice.getReversal_ID(), reversal.get_ID(), "Failed to load reversal invoice");
+
+	        if (!reversal.isPosted()) {
+	            error = DocumentEngine.postImmediate(Env.getCtx(), reversal.getAD_Client_ID(), MInvoice.Table_ID, reversal.get_ID(), false, getTrxName());
+	            assertNull(error, error);
+	            reversal.load(getTrxName());
+	        }
+
+	        productA.set_TrxName(getTrxName());
+	        productB.set_TrxName(getTrxName());
+	        MCost costA3 = productA.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+	        MCost costB3 = productB.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+	        assertNotNull(costA3, "No MCost record found for productA after reversal");
+	        assertNotNull(costB3, "No MCost record found for productB after reversal");
+	        assertEquals(new BigDecimal("30.00"), costA3.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "productA cost must revert to baseline after reversal");
+	        assertEquals(new BigDecimal("10.00"), costB3.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "productB cost must revert to baseline after reversal");
+	    } finally {
+			rollback();
+		}
+	}
+	
+	@Test
+	/**
+	 * IDEMPIERE-6993
+	 * Product, Attribute Set=Fertilizer Lot, Date1, Opening Stock=1, AVG cost price=1
+	 * PO Qty=10, Price=10
+	 * PI Qty=10, Price=12, Date2 (from PO)
+	 * MR, Date3 (from PO), Current Stock=11, Cost price=11
+	 * 	Line1, Qty=2, ASI=L#1
+	 *  Line2, Qty=8, ASI=L#2
+	 * MR (Reverse-Correct), Cost price=1
+	 */
+	public void testReverseCorrectMRWithMultiASILines1() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		Calendar cal = Calendar.getInstance();
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -3);
+		Timestamp date1 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -2);
+		Timestamp date2  = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -1);
+		Timestamp date3  = new Timestamp(cal.getTimeInMillis());
+		
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
+			validateAcctSchema(ass);
+			MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
+			product.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			product.setName("testReverseCorrectMRWithMultiASILines1");
+			product.setProductType(MProduct.PRODUCTTYPE_Item);
+			product.setIsStocked(true);
+			product.setIsSold(true);
+			product.setIsPurchased(true);
+			product.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			product.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			product.setM_AttributeSet_ID(DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id);
+			product.saveEx();
+			mockProductGet(productMock, product);
+			
+			MPriceListVersion plv = MPriceList.get(DictionaryIDs.M_PriceList.PURCHASE.id).getPriceListVersion(null);
+			MProductPrice pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(product.get_ID());
+			pp.setPriceStd(Env.ONE);
+			pp.setPriceList(Env.ONE);
+			pp.saveEx();
+			
+			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(TestBPartners.getPatio());
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(date1);
+			order.setDateOrdered(date1);
+			order.setDatePromised(date1);		
+			order.saveEx();
+
+			MOrderLine orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			orderLine.setQty(Env.ONE);
+			orderLine.setDatePromised(date1);
+			orderLine.setPrice(Env.ONE);
+			orderLine.saveEx();
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());		
+			
+			MInOut receipt = new MInOut(order, DictionaryIDs.C_DocType.MM_RECEIPT.id, order.getDateOrdered());
+			receipt.setDocStatus(DocAction.STATUS_Drafted);
+			receipt.setDocAction(DocAction.ACTION_Complete);
+			receipt.saveEx();
+
+			MInOutLine receiptLine = new MInOutLine(receipt);
+			receiptLine.setOrderLine(orderLine, 0, Env.ONE);
+			receiptLine.setQty(Env.ONE);
+			receiptLine.saveEx();
+
+			info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Complete);
+			receipt.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, receipt.getDocStatus());
+			if (!receipt.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), receipt.getAD_Client_ID(), receipt.get_Table_ID(), receipt.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			receipt.load(getTrxName());
+			assertTrue(receipt.isPosted());
+			
+			MInvoice invoice = new MInvoice(order, DictionaryIDs.C_DocType.AP_INVOICE.id, date1);
+			invoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+			invoice.setDocStatus(DocAction.STATUS_Drafted);
+			invoice.setDocAction(DocAction.ACTION_Complete);
+			invoice.saveEx();
+			
+			MInvoiceLine invoiceLine = new MInvoiceLine(invoice);
+			invoiceLine.setOrderLine(orderLine);
+			invoiceLine.setLine(10);
+			invoiceLine.setProduct(orderLine.getProduct());
+			invoiceLine.setQty(Env.ONE);
+			invoiceLine.saveEx();
+			
+			info = MWorkflow.runDocumentActionWorkflow(invoice, DocAction.ACTION_Complete);
+			invoice.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, invoice.getDocStatus());
+			if (!invoice.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), invoice.getAD_Client_ID(), MInvoice.Table_ID, invoice.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			invoice.load(getTrxName());
+			assertTrue(invoice.isPosted());
+			
+			MMatchInv[] miList = MMatchInv.getInvoiceLine(Env.getCtx(), invoiceLine.get_ID(), getTrxName());
+			for (MMatchInv mi : miList) {
+				if (!mi.isPosted()) {
+					String error = DocumentEngine.postImmediate(Env.getCtx(), mi.getAD_Client_ID(), MMatchInv.Table_ID, mi.get_ID(), false, getTrxName());
+					assertNull(error, error);
+				}
+				mi.load(getTrxName());
+				assertTrue(mi.isPosted());
+			}
+			
+			product.set_TrxName(getTrxName());
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			assertNotNull(cost, "No MCost record found");
+			assertEquals(new BigDecimal("1.00"), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			assertEquals(new BigDecimal("1.00"), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			
+			// PO
+			order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(TestBPartners.getPatio());
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(date2);
+			order.setDateOrdered(date2);
+			order.setDatePromised(date2);		
+			order.saveEx();
+
+			BigDecimal poQty = new BigDecimal("10");
+			BigDecimal poPrice = new BigDecimal("10");
+			orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			orderLine.setQty(poQty);
+			orderLine.setDatePromised(date2);
+			orderLine.setPrice(poPrice);
+			orderLine.saveEx();
+			
+			info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());		
+			
+			// PI
+			invoice = new MInvoice(order, DictionaryIDs.C_DocType.AP_INVOICE.id, date2);
+			invoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+			invoice.setDocStatus(DocAction.STATUS_Drafted);
+			invoice.setDocAction(DocAction.ACTION_Complete);
+			invoice.saveEx();
+			
+			BigDecimal invQty = new BigDecimal("10");			
+			BigDecimal invPrice = new BigDecimal("12");
+			invoiceLine = new MInvoiceLine(invoice);
+			invoiceLine.setOrderLine(orderLine);
+			invoiceLine.setLine(10);
+			invoiceLine.setProduct(orderLine.getProduct());
+			invoiceLine.setQty(invQty);
+			invoiceLine.setPrice(invPrice);
+			invoiceLine.saveEx();
+			
+			info = MWorkflow.runDocumentActionWorkflow(invoice, DocAction.ACTION_Complete);
+			invoice.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, invoice.getDocStatus());
+			if (!invoice.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), invoice.getAD_Client_ID(), MInvoice.Table_ID, invoice.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			invoice.load(getTrxName());
+			assertTrue(invoice.isPosted());
+			
+			// MR
+			receipt = new MInOut(order, DictionaryIDs.C_DocType.MM_RECEIPT.id, date3);
+			receipt.setDocStatus(DocAction.STATUS_Drafted);
+			receipt.setDocAction(DocAction.ACTION_Complete);
+			receipt.saveEx();
+
+			MInOutLine receiptLine1 = new MInOutLine(receipt);
+			BigDecimal mrQty1 = new BigDecimal("2");
+			receiptLine1.setOrderLine(orderLine, 0, mrQty1);
+			receiptLine1.setQty(mrQty1);
+			MAttributeSetInstance asi1 = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			asi1.setM_AttributeSet_ID(product.getM_AttributeSet_ID());
+			asi1.setLot("asi1");
+			asi1.setDescription();
+			asi1.saveEx();
+			receiptLine1.setM_AttributeSetInstance_ID(asi1.get_ID());
+			receiptLine1.saveEx();
+			
+			MInOutLine receiptLine2 = new MInOutLine(receipt);
+			BigDecimal mrQty2 = new BigDecimal("8");
+			receiptLine2.setOrderLine(orderLine, 0, mrQty2);
+			receiptLine2.setQty(mrQty2);
+			MAttributeSetInstance asi2 = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			asi2.setM_AttributeSet_ID(product.getM_AttributeSet_ID());
+			asi2.setLot("asi2");
+			asi2.setDescription();
+			asi2.saveEx();
+			receiptLine2.setM_AttributeSetInstance_ID(asi2.get_ID());
+			receiptLine2.saveEx();
+
+			info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Complete);
+			receipt.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, receipt.getDocStatus());
+			if (!receipt.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), receipt.getAD_Client_ID(), receipt.get_Table_ID(), receipt.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			receipt.load(getTrxName());
+			assertTrue(receipt.isPosted());
+			
+			miList = MMatchInv.getInvoiceLine(Env.getCtx(), invoiceLine.get_ID(), getTrxName());
+			assertEquals(2, miList.length, "Unexpected number of match invoice records before reversal");
+			for (MMatchInv mi : miList) {
+				if (!mi.isPosted()) {
+					String error = DocumentEngine.postImmediate(Env.getCtx(), mi.getAD_Client_ID(), MMatchInv.Table_ID, mi.get_ID(), false, getTrxName());
+					assertNull(error, error);
+				}
+				mi.load(getTrxName());
+				assertTrue(mi.isPosted());
+				
+				Doc doc = DocManager.getDocument(as, MMatchInv.Table_ID, mi.get_ID(), getTrxName());
+				MInvoiceLine invLine = new MInvoiceLine(Env.getCtx(), mi.getC_InvoiceLine_ID(), getTrxName());
+				doc.setC_BPartner_ID(invLine.getParent().getC_BPartner_ID());
+				MAccount acctNIR = doc.getAccount(Doc.ACCTTYPE_NotInvoicedReceipts, as);
+				ProductCost pc = new ProductCost (Env.getCtx(), mi.getM_Product_ID(), mi.getM_AttributeSetInstance_ID(), getTrxName());
+				MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as);
+				MAccount assetAccount = pc.getAccount(ProductCost.ACCTTYPE_P_Asset, as);
+				Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as.getC_AcctSchema_ID(), getTrxName());
+				List<MFactAcct> factAccts = query.list();
+				List<FactAcct> expected = new ArrayList<FactAcct>();
+				if (mi.getM_InOutLine_ID() == receiptLine1.getM_InOutLine_ID()) {
+					assertEquals(receiptLine1.getM_AttributeSetInstance_ID(), mi.getM_AttributeSetInstance_ID(), "Unexpected match invoice ASI for receipt line 1");
+					expected.add(new FactAcct(acctNIR, mrQty1.multiply(poPrice), 2, true));
+					expected.add(new FactAcct(acctInvClr, mrQty1.multiply(invPrice), 2, false));
+					expected.add(new FactAcct(assetAccount, mrQty1.multiply(invPrice.subtract(poPrice)), 2, true));
+				} else if (mi.getM_InOutLine_ID() == receiptLine2.getM_InOutLine_ID()) {
+					assertEquals(receiptLine2.getM_AttributeSetInstance_ID(), mi.getM_AttributeSetInstance_ID(), "Unexpected match invoice ASI for receipt line 2");
+					expected.add(new FactAcct(acctNIR, mrQty2.multiply(poPrice), 2, true));
+					expected.add(new FactAcct(acctInvClr, mrQty2.multiply(invPrice), 2, false));
+					expected.add(new FactAcct(assetAccount, mrQty2.multiply(invPrice.subtract(poPrice)), 2, true));
+				}
+				assertFactAcctEntries(factAccts, expected);
+				
+				List<MCostDetail> costDetails = MCostDetail.list(Env.getCtx(),
+						"M_MatchInv_ID=? AND M_CostElement_ID IS NULL", mi.get_ID(),
+						mi.getM_AttributeSetInstance_ID(), as.get_ID(), getTrxName());
+				assertEquals(1, costDetails.size(), "Unexpected IPV cost detail for match invoice ASI");
+			}
+			
+			product.set_TrxName(getTrxName());
+			cost = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			assertNotNull(cost, "No MCost record found");
+			assertEquals(new BigDecimal("11.00"), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			assertEquals(new BigDecimal("11.00"), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			
+			// MR (Reverse-Correct)
+			info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Reverse_Correct);
+			receipt.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Reversed, receipt.getDocStatus(), "Unexpected Document Status");
+			
+			MInOut reversal = new MInOut(Env.getCtx(), receipt.getReversal_ID(), getTrxName());
+			if (!reversal.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), reversal.getAD_Client_ID(), reversal.get_Table_ID(), reversal.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			reversal.load(getTrxName());
+			assertTrue(reversal.isPosted());
+			
+			miList = MMatchInv.getInvoiceLine(Env.getCtx(), invoiceLine.get_ID(), getTrxName());
+			assertEquals(4, miList.length, "Unexpected number of match invoice records after reversal");
+			for (MMatchInv mi : miList) {
+				if (!mi.isPosted()) {
+					String error = DocumentEngine.postImmediate(Env.getCtx(), mi.getAD_Client_ID(), MMatchInv.Table_ID, mi.get_ID(), false, getTrxName());
+					assertNull(error, error);
+				}
+				mi.load(getTrxName());
+				assertTrue(mi.isPosted());
+				
+				Doc doc = DocManager.getDocument(as, MMatchInv.Table_ID, mi.get_ID(), getTrxName());
+				MInvoiceLine invLine = new MInvoiceLine(Env.getCtx(), mi.getC_InvoiceLine_ID(), getTrxName());
+				doc.setC_BPartner_ID(invLine.getParent().getC_BPartner_ID());
+				MAccount acctNIR = doc.getAccount(Doc.ACCTTYPE_NotInvoicedReceipts, as);
+				ProductCost pc = new ProductCost (Env.getCtx(), mi.getM_Product_ID(), mi.getM_AttributeSetInstance_ID(), getTrxName());
+				MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as);
+				MAccount assetAccount = pc.getAccount(ProductCost.ACCTTYPE_P_Asset, as);
+				Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as.getC_AcctSchema_ID(), getTrxName());
+				List<MFactAcct> factAccts = query.list();
+				boolean isDebit = mi.getQty().signum() >= 0;
+				List<FactAcct> expected = new ArrayList<FactAcct>();
+				if (mi.getM_InOutLine_ID() == receiptLine1.getM_InOutLine_ID()) {
+					assertEquals(receiptLine1.getM_AttributeSetInstance_ID(), mi.getM_AttributeSetInstance_ID(), "Unexpected match invoice ASI for receipt line 1");
+					expected.add(new FactAcct(acctNIR, mrQty1.multiply(poPrice), 2, isDebit));
+					expected.add(new FactAcct(acctInvClr, mrQty1.multiply(invPrice), 2, !isDebit));
+					expected.add(new FactAcct(assetAccount, mrQty1.multiply(invPrice.subtract(poPrice)), 2, isDebit));
+				} else if (mi.getM_InOutLine_ID() == receiptLine2.getM_InOutLine_ID()) {
+					assertEquals(receiptLine2.getM_AttributeSetInstance_ID(), mi.getM_AttributeSetInstance_ID(), "Unexpected match invoice ASI for receipt line 2");
+					expected.add(new FactAcct(acctNIR, mrQty2.multiply(poPrice), 2, isDebit));
+					expected.add(new FactAcct(acctInvClr, mrQty2.multiply(invPrice), 2, !isDebit));
+					expected.add(new FactAcct(assetAccount, mrQty2.multiply(invPrice.subtract(poPrice)), 2, isDebit));
+				}
+				assertFactAcctEntries(factAccts, expected);
+				
+				List<MCostDetail> costDetails = MCostDetail.list(Env.getCtx(),
+						"M_MatchInv_ID=? AND M_CostElement_ID IS NULL", mi.get_ID(),
+						mi.getM_AttributeSetInstance_ID(), as.get_ID(), getTrxName());
+				assertEquals(1, costDetails.size(), "Unexpected IPV cost detail for match invoice ASI");
+			}
+			
+			product.set_TrxName(getTrxName());
+			cost = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			assertNotNull(cost, "No MCost record found");
+			assertEquals(new BigDecimal("1.00"), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			assertEquals(new BigDecimal("1.00"), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
+		}
+	}
+	
+	@Test
+	/**
+	 * IDEMPIERE-6993
+	 * Product, Attribute Set=Fertilizer Lot, Date1, Opening Stock=1, AVG cost price=10
+	 * PO Qty=10, Price=12
+	 * PI Qty=10, Price=10, Date2 (from PO)
+	 * MR, Current Date (from PO), Current Stock=11, Cost price=10
+	 * 	Line1, Qty=2, ASI=L#1
+	 *  Line2, Qty=8, ASI=L#2
+	 * MR (Reverse-Correct), Cost price=10
+	 */
+	public void testReverseCorrectMRWithMultiASILines2() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		Calendar cal = Calendar.getInstance();
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -2);
+		Timestamp date1 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -1);
+		Timestamp date2  = new Timestamp(cal.getTimeInMillis());
+		
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
+			validateAcctSchema(ass);
+			MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
+			product.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			product.setName("testReverseCorrectMRWithMultiASILines2");
+			product.setProductType(MProduct.PRODUCTTYPE_Item);
+			product.setIsStocked(true);
+			product.setIsSold(true);
+			product.setIsPurchased(true);
+			product.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			product.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			product.setM_AttributeSet_ID(DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id);
+			product.saveEx();
+			mockProductGet(productMock, product);
+			
+			BigDecimal price = new BigDecimal("10");
+			MPriceListVersion plv = MPriceList.get(DictionaryIDs.M_PriceList.PURCHASE.id).getPriceListVersion(null);
+			MProductPrice pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(product.get_ID());
+			pp.setPriceStd(price);
+			pp.setPriceList(price);
+			pp.saveEx();
+			
+			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(TestBPartners.getPatio());
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(date1);
+			order.setDateOrdered(date1);
+			order.setDatePromised(date1);		
+			order.saveEx();
+
+			MOrderLine orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			orderLine.setQty(Env.ONE);
+			orderLine.setDatePromised(date1);
+			orderLine.setPrice(price);
+			orderLine.saveEx();
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());		
+			
+			MInOut receipt = new MInOut(order, DictionaryIDs.C_DocType.MM_RECEIPT.id, order.getDateOrdered());
+			receipt.setDocStatus(DocAction.STATUS_Drafted);
+			receipt.setDocAction(DocAction.ACTION_Complete);
+			receipt.saveEx();
+
+			MInOutLine receiptLine = new MInOutLine(receipt);
+			receiptLine.setOrderLine(orderLine, 0, Env.ONE);
+			receiptLine.setQty(Env.ONE);
+			receiptLine.saveEx();
+
+			info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Complete);
+			receipt.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, receipt.getDocStatus());
+			if (!receipt.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), receipt.getAD_Client_ID(), receipt.get_Table_ID(), receipt.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			receipt.load(getTrxName());
+			assertTrue(receipt.isPosted());
+			
+			MInvoice invoice = new MInvoice(order, DictionaryIDs.C_DocType.AP_INVOICE.id, date1);
+			invoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+			invoice.setDocStatus(DocAction.STATUS_Drafted);
+			invoice.setDocAction(DocAction.ACTION_Complete);
+			invoice.saveEx();
+			
+			MInvoiceLine invoiceLine = new MInvoiceLine(invoice);
+			invoiceLine.setOrderLine(orderLine);
+			invoiceLine.setLine(10);
+			invoiceLine.setProduct(orderLine.getProduct());
+			invoiceLine.setQty(Env.ONE);
+			invoiceLine.saveEx();
+			
+			info = MWorkflow.runDocumentActionWorkflow(invoice, DocAction.ACTION_Complete);
+			invoice.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, invoice.getDocStatus());
+			if (!invoice.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), invoice.getAD_Client_ID(), MInvoice.Table_ID, invoice.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			invoice.load(getTrxName());
+			assertTrue(invoice.isPosted());
+			
+			MMatchInv[] miList = MMatchInv.getInvoiceLine(Env.getCtx(), invoiceLine.get_ID(), getTrxName());
+			for (MMatchInv mi : miList) {
+				if (!mi.isPosted()) {
+					String error = DocumentEngine.postImmediate(Env.getCtx(), mi.getAD_Client_ID(), MMatchInv.Table_ID, mi.get_ID(), false, getTrxName());
+					assertNull(error, error);
+				}
+				mi.load(getTrxName());
+				assertTrue(mi.isPosted());
+			}
+			
+			product.set_TrxName(getTrxName());
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			assertNotNull(cost, "No MCost record found");
+			assertEquals(new BigDecimal("1.00"), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			assertEquals(new BigDecimal("10.00"), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			
+			// PO
+			order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(TestBPartners.getPatio());
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(date2);
+			order.setDateOrdered(date2);
+			order.setDatePromised(date2);		
+			order.saveEx();
+
+			BigDecimal poQty = new BigDecimal("10");
+			BigDecimal poPrice = new BigDecimal("12");
+			orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			orderLine.setQty(poQty);
+			orderLine.setDatePromised(date2);
+			orderLine.setPrice(poPrice);
+			orderLine.saveEx();
+			
+			info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());		
+			
+			// PI
+			invoice = new MInvoice(order, DictionaryIDs.C_DocType.AP_INVOICE.id, date2);
+			invoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+			invoice.setDocStatus(DocAction.STATUS_Drafted);
+			invoice.setDocAction(DocAction.ACTION_Complete);
+			invoice.saveEx();
+			
+			BigDecimal invQty = new BigDecimal("10");			
+			BigDecimal invPrice = new BigDecimal("10");
+			invoiceLine = new MInvoiceLine(invoice);
+			invoiceLine.setOrderLine(orderLine);
+			invoiceLine.setLine(10);
+			invoiceLine.setProduct(orderLine.getProduct());
+			invoiceLine.setQty(invQty);
+			invoiceLine.setPrice(invPrice);
+			invoiceLine.saveEx();
+			
+			info = MWorkflow.runDocumentActionWorkflow(invoice, DocAction.ACTION_Complete);
+			invoice.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, invoice.getDocStatus());
+			if (!invoice.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), invoice.getAD_Client_ID(), MInvoice.Table_ID, invoice.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			invoice.load(getTrxName());
+			assertTrue(invoice.isPosted());
+			
+			// MR
+			receipt = new MInOut(order, DictionaryIDs.C_DocType.MM_RECEIPT.id, today);
+			receipt.setDocStatus(DocAction.STATUS_Drafted);
+			receipt.setDocAction(DocAction.ACTION_Complete);
+			receipt.saveEx();
+
+			MInOutLine receiptLine1 = new MInOutLine(receipt);
+			BigDecimal mrQty1 = new BigDecimal("2");
+			receiptLine1.setOrderLine(orderLine, 0, mrQty1);
+			receiptLine1.setQty(mrQty1);
+			MAttributeSetInstance asi1 = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			asi1.setM_AttributeSet_ID(product.getM_AttributeSet_ID());
+			asi1.setLot("asi1");
+			asi1.setDescription();
+			asi1.saveEx();
+			receiptLine1.setM_AttributeSetInstance_ID(asi1.get_ID());
+			receiptLine1.saveEx();
+			
+			MInOutLine receiptLine2 = new MInOutLine(receipt);
+			BigDecimal mrQty2 = new BigDecimal("8");
+			receiptLine2.setOrderLine(orderLine, 0, mrQty2);
+			receiptLine2.setQty(mrQty2);
+			MAttributeSetInstance asi2 = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			asi2.setM_AttributeSet_ID(product.getM_AttributeSet_ID());
+			asi2.setLot("asi2");
+			asi2.setDescription();
+			asi2.saveEx();
+			receiptLine2.setM_AttributeSetInstance_ID(asi2.get_ID());
+			receiptLine2.saveEx();
+
+			info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Complete);
+			receipt.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, receipt.getDocStatus());
+			if (!receipt.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), receipt.getAD_Client_ID(), receipt.get_Table_ID(), receipt.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			receipt.load(getTrxName());
+			assertTrue(receipt.isPosted());
+			
+			miList = MMatchInv.getInvoiceLine(Env.getCtx(), invoiceLine.get_ID(), getTrxName());
+			assertEquals(2, miList.length, "Unexpected number of match invoice records before reversal");
+			for (MMatchInv mi : miList) {
+				if (!mi.isPosted()) {
+					String error = DocumentEngine.postImmediate(Env.getCtx(), mi.getAD_Client_ID(), MMatchInv.Table_ID, mi.get_ID(), false, getTrxName());
+					assertNull(error, error);
+				}
+				mi.load(getTrxName());
+				assertTrue(mi.isPosted());
+				
+				Doc doc = DocManager.getDocument(as, MMatchInv.Table_ID, mi.get_ID(), getTrxName());
+				MInvoiceLine invLine = new MInvoiceLine(Env.getCtx(), mi.getC_InvoiceLine_ID(), getTrxName());
+				doc.setC_BPartner_ID(invLine.getParent().getC_BPartner_ID());
+				MAccount acctNIR = doc.getAccount(Doc.ACCTTYPE_NotInvoicedReceipts, as);
+				ProductCost pc = new ProductCost (Env.getCtx(), mi.getM_Product_ID(), mi.getM_AttributeSetInstance_ID(), getTrxName());
+				MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as);
+				MAccount assetAccount = pc.getAccount(ProductCost.ACCTTYPE_P_Asset, as);
+				Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as.getC_AcctSchema_ID(), getTrxName());
+				List<MFactAcct> factAccts = query.list();
+				List<FactAcct> expected = new ArrayList<FactAcct>();
+				if (mi.getM_InOutLine_ID() == receiptLine1.getM_InOutLine_ID()) {
+					assertEquals(receiptLine1.getM_AttributeSetInstance_ID(), mi.getM_AttributeSetInstance_ID(), "Unexpected match invoice ASI for receipt line 1");
+					expected.add(new FactAcct(acctNIR, mrQty1.multiply(poPrice), 2, true));
+					expected.add(new FactAcct(acctInvClr, mrQty1.multiply(invPrice), 2, false));
+					expected.add(new FactAcct(assetAccount, mrQty1.multiply(poPrice.subtract(invPrice)), 2, false));
+				} else if (mi.getM_InOutLine_ID() == receiptLine2.getM_InOutLine_ID()) {
+					assertEquals(receiptLine2.getM_AttributeSetInstance_ID(), mi.getM_AttributeSetInstance_ID(), "Unexpected match invoice ASI for receipt line 2");
+					expected.add(new FactAcct(acctNIR, mrQty2.multiply(poPrice), 2, true));
+					expected.add(new FactAcct(acctInvClr, mrQty2.multiply(invPrice), 2, false));
+					expected.add(new FactAcct(assetAccount, mrQty2.multiply(poPrice.subtract(invPrice)), 2, false));
+				}
+				assertFactAcctEntries(factAccts, expected);
+				
+				List<MCostDetail> costDetails = MCostDetail.list(Env.getCtx(),
+						"M_MatchInv_ID=? AND M_CostElement_ID IS NULL", mi.get_ID(),
+						mi.getM_AttributeSetInstance_ID(), as.get_ID(), getTrxName());
+				assertEquals(1, costDetails.size(), "Unexpected IPV cost detail for match invoice ASI");
+			}
+			
+			product.set_TrxName(getTrxName());
+			cost = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			assertNotNull(cost, "No MCost record found");
+			assertEquals(new BigDecimal("11.00"), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			assertEquals(new BigDecimal("10.00"), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			
+			// MR (Reverse-Correct)
+			info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Reverse_Correct);
+			receipt.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Reversed, receipt.getDocStatus(), "Unexpected Document Status");
+			
+			MInOut reversal = new MInOut(Env.getCtx(), receipt.getReversal_ID(), getTrxName());
+			if (!reversal.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), reversal.getAD_Client_ID(), reversal.get_Table_ID(), reversal.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			reversal.load(getTrxName());
+			assertTrue(reversal.isPosted());
+			
+			miList = MMatchInv.getInvoiceLine(Env.getCtx(), invoiceLine.get_ID(), getTrxName());
+			assertEquals(4, miList.length, "Unexpected number of match invoice records after reversal");
+			for (MMatchInv mi : miList) {
+				if (!mi.isPosted()) {
+					String error = DocumentEngine.postImmediate(Env.getCtx(), mi.getAD_Client_ID(), MMatchInv.Table_ID, mi.get_ID(), false, getTrxName());
+					assertNull(error, error);
+				}
+				mi.load(getTrxName());
+				assertTrue(mi.isPosted());
+				
+				Doc doc = DocManager.getDocument(as, MMatchInv.Table_ID, mi.get_ID(), getTrxName());
+				MInvoiceLine invLine = new MInvoiceLine(Env.getCtx(), mi.getC_InvoiceLine_ID(), getTrxName());
+				doc.setC_BPartner_ID(invLine.getParent().getC_BPartner_ID());
+				MAccount acctNIR = doc.getAccount(Doc.ACCTTYPE_NotInvoicedReceipts, as);
+				ProductCost pc = new ProductCost (Env.getCtx(), mi.getM_Product_ID(), mi.getM_AttributeSetInstance_ID(), getTrxName());
+				MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as);
+				MAccount assetAccount = pc.getAccount(ProductCost.ACCTTYPE_P_Asset, as);
+				Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as.getC_AcctSchema_ID(), getTrxName());
+				List<MFactAcct> factAccts = query.list();
+				boolean isDebit = mi.getQty().signum() >= 0;
+				List<FactAcct> expected = new ArrayList<FactAcct>();
+				if (mi.getM_InOutLine_ID() == receiptLine1.getM_InOutLine_ID()) {
+					assertEquals(receiptLine1.getM_AttributeSetInstance_ID(), mi.getM_AttributeSetInstance_ID(), "Unexpected match invoice ASI for receipt line 1");
+					expected.add(new FactAcct(acctNIR, mrQty1.multiply(poPrice), 2, isDebit));
+					expected.add(new FactAcct(acctInvClr, mrQty1.multiply(invPrice), 2, !isDebit));
+					expected.add(new FactAcct(assetAccount, mrQty1.multiply(poPrice.subtract(invPrice)), 2, !isDebit));
+				} else if (mi.getM_InOutLine_ID() == receiptLine2.getM_InOutLine_ID()) {
+					assertEquals(receiptLine2.getM_AttributeSetInstance_ID(), mi.getM_AttributeSetInstance_ID(), "Unexpected match invoice ASI for receipt line 2");
+					expected.add(new FactAcct(acctNIR, mrQty2.multiply(poPrice), 2, isDebit));
+					expected.add(new FactAcct(acctInvClr, mrQty2.multiply(invPrice), 2, !isDebit));
+					expected.add(new FactAcct(assetAccount, mrQty2.multiply(poPrice.subtract(invPrice)), 2, !isDebit));
+				}
+				assertFactAcctEntries(factAccts, expected);
+				
+				List<MCostDetail> costDetails = MCostDetail.list(Env.getCtx(),
+						"M_MatchInv_ID=? AND M_CostElement_ID IS NULL", mi.get_ID(),
+						mi.getM_AttributeSetInstance_ID(), as.get_ID(), getTrxName());
+				assertEquals(1, costDetails.size(), "Unexpected IPV cost detail for match invoice ASI");
+			}
+			
+			product.set_TrxName(getTrxName());
+			cost = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			assertNotNull(cost, "No MCost record found");
+			assertEquals(new BigDecimal("1.00"), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			assertEquals(new BigDecimal("10.00"), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
+		}
+	}
+	
+	@Test
+	/**
+	 * IDEMPIERE-6993
+	 * Product, Attribute Set=Fertilizer Lot
+	 * PO Qty=10, Price=10
+	 * PI Qty=10, Price=10, Date2 (from PO)
+	 * MR1, Current Date (from PO)
+	 * 	Line1, Qty=2, ASI=L#1
+	 *  Line2, Qty=8, ASI=L#2
+	 * MR1 (Reverse-Correct)
+	 * MR2, Current Date (from PO)
+	 * 	Line1, Qty=10, ASI=L#3, Cost Qty=10
+	 */
+	public void testReverseCorrectMRWithMultiASILines3() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		Calendar cal = Calendar.getInstance();
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -1);
+		Timestamp date1 = new Timestamp(cal.getTimeInMillis());
+		
+		MCurrency usd = MCurrency.get(DictionaryIDs.C_Currency.USD.id);
+		MCurrency euro = MCurrency.get(DictionaryIDs.C_Currency.EUR.id);
+
+		BigDecimal crate1 = new BigDecimal("31.346223109251");
+		BigDecimal crate2 = new BigDecimal("32.573724925968");
+
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
+				MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic()) {
+			validateAcctSchema(ass);
+			
+			mockGetRate(conversionRateMock, usd, euro, 0, date1, crate1);
+			mockGetRate(conversionRateMock, usd, euro, 0, today, crate2);
+			
+			MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
+			product.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			product.setName("testReverseCorrectMRWithMultiASILines3");
+			product.setProductType(MProduct.PRODUCTTYPE_Item);
+			product.setIsStocked(true);
+			product.setIsSold(true);
+			product.setIsPurchased(true);
+			product.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			product.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			product.setM_AttributeSet_ID(DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id);
+			product.saveEx();
+			mockProductGet(productMock, product);
+			
+			BigDecimal price = new BigDecimal("10");
+			MPriceListVersion plv = MPriceList.get(DictionaryIDs.M_PriceList.PURCHASE.id).getPriceListVersion(null);
+			MProductPrice pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(product.get_ID());
+			pp.setPriceStd(price);
+			pp.setPriceList(price);
+			pp.saveEx();
+				
+			// PO
+			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(TestBPartners.getPatio());
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(date1);
+			order.setDateOrdered(date1);
+			order.setDatePromised(date1);		
+			order.saveEx();
+
+			BigDecimal poQty = new BigDecimal("10");
+			BigDecimal poPrice = new BigDecimal("10");
+			MOrderLine orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			orderLine.setQty(poQty);
+			orderLine.setDatePromised(date1);
+			orderLine.setPrice(poPrice);
+			orderLine.saveEx();
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());		
+			
+			// PI
+			MInvoice invoice = new MInvoice(order, DictionaryIDs.C_DocType.AP_INVOICE.id, date1);
+			invoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+			invoice.setDocStatus(DocAction.STATUS_Drafted);
+			invoice.setDocAction(DocAction.ACTION_Complete);
+			invoice.saveEx();
+			
+			BigDecimal invQty = new BigDecimal("10");			
+			BigDecimal invPrice = new BigDecimal("10");
+			MInvoiceLine invoiceLine = new MInvoiceLine(invoice);
+			invoiceLine.setOrderLine(orderLine);
+			invoiceLine.setLine(10);
+			invoiceLine.setProduct(orderLine.getProduct());
+			invoiceLine.setQty(invQty);
+			invoiceLine.setPrice(invPrice);
+			invoiceLine.saveEx();
+			
+			info = MWorkflow.runDocumentActionWorkflow(invoice, DocAction.ACTION_Complete);
+			invoice.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, invoice.getDocStatus());
+			if (!invoice.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), invoice.getAD_Client_ID(), MInvoice.Table_ID, invoice.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			invoice.load(getTrxName());
+			assertTrue(invoice.isPosted());
+			
+			// MR1
+			MInOut receipt = new MInOut(order, DictionaryIDs.C_DocType.MM_RECEIPT.id, today);
+			receipt.setDocStatus(DocAction.STATUS_Drafted);
+			receipt.setDocAction(DocAction.ACTION_Complete);
+			receipt.saveEx();
+
+			MInOutLine receiptLine1 = new MInOutLine(receipt);
+			BigDecimal mrQty1 = new BigDecimal("2");
+			receiptLine1.setOrderLine(orderLine, 0, mrQty1);
+			receiptLine1.setQty(mrQty1);
+			MAttributeSetInstance asi1 = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			asi1.setM_AttributeSet_ID(product.getM_AttributeSet_ID());
+			asi1.setLot("asi1");
+			asi1.setDescription();
+			asi1.saveEx();
+			receiptLine1.setM_AttributeSetInstance_ID(asi1.get_ID());
+			receiptLine1.saveEx();
+			
+			MInOutLine receiptLine2 = new MInOutLine(receipt);
+			BigDecimal mrQty2 = new BigDecimal("8");
+			receiptLine2.setOrderLine(orderLine, 0, mrQty2);
+			receiptLine2.setQty(mrQty2);
+			MAttributeSetInstance asi2 = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			asi2.setM_AttributeSet_ID(product.getM_AttributeSet_ID());
+			asi2.setLot("asi2");
+			asi2.setDescription();
+			asi2.saveEx();
+			receiptLine2.setM_AttributeSetInstance_ID(asi2.get_ID());
+			receiptLine2.saveEx();
+
+			info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Complete);
+			receipt.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, receipt.getDocStatus());
+			if (!receipt.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), receipt.getAD_Client_ID(), receipt.get_Table_ID(), receipt.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			receipt.load(getTrxName());
+			assertTrue(receipt.isPosted());
+			
+			MMatchInv[] miList = MMatchInv.getInvoiceLine(Env.getCtx(), invoiceLine.get_ID(), getTrxName());
+			assertEquals(2, miList.length, "Unexpected number of match invoice records before reversal");
+			for (MMatchInv mi : miList) {
+				if (!mi.isPosted()) {
+					String error = DocumentEngine.postImmediate(Env.getCtx(), mi.getAD_Client_ID(), MMatchInv.Table_ID, mi.get_ID(), false, getTrxName());
+					assertNull(error, error);
+				}
+				mi.load(getTrxName());
+				assertTrue(mi.isPosted());
+				
+				Doc doc = DocManager.getDocument(as, MMatchInv.Table_ID, mi.get_ID(), getTrxName());
+				MInvoiceLine invLine = new MInvoiceLine(Env.getCtx(), mi.getC_InvoiceLine_ID(), getTrxName());
+				doc.setC_BPartner_ID(invLine.getParent().getC_BPartner_ID());
+				MAccount acctNIR = doc.getAccount(Doc.ACCTTYPE_NotInvoicedReceipts, as);
+				ProductCost pc = new ProductCost (Env.getCtx(), mi.getM_Product_ID(), mi.getM_AttributeSetInstance_ID(), getTrxName());
+				MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as);
+				Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as.getC_AcctSchema_ID(), getTrxName());
+				List<MFactAcct> factAccts = query.list();
+				List<FactAcct> expected = new ArrayList<FactAcct>();
+				if (mi.getM_InOutLine_ID() == receiptLine1.getM_InOutLine_ID()) {
+					assertEquals(receiptLine1.getM_AttributeSetInstance_ID(), mi.getM_AttributeSetInstance_ID(), "Unexpected match invoice ASI for receipt line 1");
+					expected.add(new FactAcct(acctNIR, mrQty1.multiply(poPrice), 2, true));
+					expected.add(new FactAcct(acctInvClr, mrQty1.multiply(invPrice), 2, false));
+				} else if (mi.getM_InOutLine_ID() == receiptLine2.getM_InOutLine_ID()) {
+					assertEquals(receiptLine2.getM_AttributeSetInstance_ID(), mi.getM_AttributeSetInstance_ID(), "Unexpected match invoice ASI for receipt line 2");
+					expected.add(new FactAcct(acctNIR, mrQty2.multiply(poPrice), 2, true));
+					expected.add(new FactAcct(acctInvClr, mrQty2.multiply(invPrice), 2, false));
+				}
+				assertFactAcctEntries(factAccts, expected);
+			}
+			
+			product.set_TrxName(getTrxName());
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			assertNotNull(cost, "No MCost record found");
+			assertEquals(new BigDecimal("10.00"), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			assertEquals(new BigDecimal("10.00"), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			
+			// MR1 (Reverse-Correct)
+			info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Reverse_Correct);
+			receipt.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Reversed, receipt.getDocStatus(), "Unexpected Document Status");
+			
+			MInOut reversal = new MInOut(Env.getCtx(), receipt.getReversal_ID(), getTrxName());
+			if (!reversal.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), reversal.getAD_Client_ID(), reversal.get_Table_ID(), reversal.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			reversal.load(getTrxName());
+			assertTrue(reversal.isPosted());
+			
+			miList = MMatchInv.getInvoiceLine(Env.getCtx(), invoiceLine.get_ID(), getTrxName());
+			assertEquals(4, miList.length, "Unexpected number of match invoice records after reversal");
+			for (MMatchInv mi : miList) {
+				if (!mi.isPosted()) {
+					String error = DocumentEngine.postImmediate(Env.getCtx(), mi.getAD_Client_ID(), MMatchInv.Table_ID, mi.get_ID(), false, getTrxName());
+					assertNull(error, error);
+				}
+				mi.load(getTrxName());
+				assertTrue(mi.isPosted());
+				
+				Doc doc = DocManager.getDocument(as, MMatchInv.Table_ID, mi.get_ID(), getTrxName());
+				MInvoiceLine invLine = new MInvoiceLine(Env.getCtx(), mi.getC_InvoiceLine_ID(), getTrxName());
+				doc.setC_BPartner_ID(invLine.getParent().getC_BPartner_ID());
+				MAccount acctNIR = doc.getAccount(Doc.ACCTTYPE_NotInvoicedReceipts, as);
+				ProductCost pc = new ProductCost (Env.getCtx(), mi.getM_Product_ID(), mi.getM_AttributeSetInstance_ID(), getTrxName());
+				MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as);
+				Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as.getC_AcctSchema_ID(), getTrxName());
+				List<MFactAcct> factAccts = query.list();
+				boolean isDebit = mi.getQty().signum() >= 0;
+				List<FactAcct> expected = new ArrayList<FactAcct>();
+				if (mi.getM_InOutLine_ID() == receiptLine1.getM_InOutLine_ID()) {
+					assertEquals(receiptLine1.getM_AttributeSetInstance_ID(), mi.getM_AttributeSetInstance_ID(), "Unexpected match invoice ASI for receipt line 1");
+					expected.add(new FactAcct(acctNIR, mrQty1.multiply(poPrice), 2, isDebit));
+					expected.add(new FactAcct(acctInvClr, mrQty1.multiply(invPrice), 2, !isDebit));
+				} else if (mi.getM_InOutLine_ID() == receiptLine2.getM_InOutLine_ID()) {
+					assertEquals(receiptLine2.getM_AttributeSetInstance_ID(), mi.getM_AttributeSetInstance_ID(), "Unexpected match invoice ASI for receipt line 2");
+					expected.add(new FactAcct(acctNIR, mrQty2.multiply(poPrice), 2, isDebit));
+					expected.add(new FactAcct(acctInvClr, mrQty2.multiply(invPrice), 2, !isDebit));
+				}
+				assertFactAcctEntries(factAccts, expected);
+			}
+			
+			product.set_TrxName(getTrxName());
+			cost = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			assertNotNull(cost, "No MCost record found");
+			assertEquals(new BigDecimal("0.00"), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			assertEquals(new BigDecimal("10.00"), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			
+			// MR2
+			receipt = new MInOut(order, DictionaryIDs.C_DocType.MM_RECEIPT.id, today);
+			receipt.setDocStatus(DocAction.STATUS_Drafted);
+			receipt.setDocAction(DocAction.ACTION_Complete);
+			receipt.saveEx();
+
+			receiptLine1 = new MInOutLine(receipt);
+			mrQty1 = new BigDecimal("10");
+			receiptLine1.setOrderLine(orderLine, 0, mrQty1);
+			receiptLine1.setQty(mrQty1);
+			MAttributeSetInstance asi3 = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			asi3.setM_AttributeSet_ID(product.getM_AttributeSet_ID());
+			asi3.setLot("asi3");
+			asi3.setDescription();
+			asi3.saveEx();
+			receiptLine1.setM_AttributeSetInstance_ID(asi3.get_ID());
+			receiptLine1.saveEx();
+
+			info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Complete);
+			receipt.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, receipt.getDocStatus());
+			if (!receipt.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), receipt.getAD_Client_ID(), receipt.get_Table_ID(), receipt.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			receipt.load(getTrxName());
+			assertTrue(receipt.isPosted());
+			
+			miList = MMatchInv.getInOutLine(Env.getCtx(), receiptLine1.get_ID(), getTrxName());
+			assertEquals(1, miList.length, "Unexpected number of match invoice record");
+			for (MMatchInv mi : miList) {
+				if (!mi.isPosted()) {
+					String error = DocumentEngine.postImmediate(Env.getCtx(), mi.getAD_Client_ID(), MMatchInv.Table_ID, mi.get_ID(), false, getTrxName());
+					assertNull(error, error);
+				}
+				mi.load(getTrxName());
+				assertTrue(mi.isPosted());
+				
+				Doc doc = DocManager.getDocument(as, MMatchInv.Table_ID, mi.get_ID(), getTrxName());
+				MInvoiceLine invLine = new MInvoiceLine(Env.getCtx(), mi.getC_InvoiceLine_ID(), getTrxName());
+				doc.setC_BPartner_ID(invLine.getParent().getC_BPartner_ID());
+				MAccount acctNIR = doc.getAccount(Doc.ACCTTYPE_NotInvoicedReceipts, as);
+				ProductCost pc = new ProductCost (Env.getCtx(), mi.getM_Product_ID(), mi.getM_AttributeSetInstance_ID(), getTrxName());
+				MAccount acctInvClr = pc.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as);
+				Query query = MFactAcct.createRecordIdQuery(MMatchInv.Table_ID, mi.get_ID(), as.getC_AcctSchema_ID(), getTrxName());
+				List<MFactAcct> factAccts = query.list();
+				List<FactAcct> expected = new ArrayList<FactAcct>();
+				expected.add(new FactAcct(acctNIR, mrQty1.multiply(poPrice), 2, true));
+				expected.add(new FactAcct(acctInvClr, mrQty1.multiply(invPrice), 2, false));
+				assertFactAcctEntries(factAccts, expected);
+			}
+			
+			product.set_TrxName(getTrxName());			
+			for (MAcctSchema as0 : ass) {
+				cost = product.getCostingRecord(as0, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+				assertNotNull(cost, "No MCost record found");
+				assertEquals(new BigDecimal("10.00"), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+				if (as0.getC_Currency_ID() == DictionaryIDs.C_Currency.USD.id)
+					assertEquals(new BigDecimal("10.00"), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+				else if (as0.getC_Currency_ID() == DictionaryIDs.C_Currency.EUR.id)
+					assertEquals(new BigDecimal("313.46"), cost.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			}
+			
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
+		}
+	}
+	
+	/**
+	 * PO Line1, Product1, Qty=100, Price=30; Line2, Product2, Qty=100, Price=50;
+	 * MR1 Line1, Product1, Qty=25; Line2, Product2, Qty=100;
+	 * MR2 Line1, Product1, Qty=75
+	 * PI Line1, Product1, Qty=100, Price=30; Line2, Product2, Qty=100, Price=50; (from PO)
+	 * Inventory Use Line1, Product1 (MR2 Line1), Qty=25; Line2, Product2 (MR1 Line2), Qty=100;
+	 * Landed Cost Price=1000 (MR1 Line1, MR1 Line2, MR2 Line1)
+	 * Landed Cost (Reverse-Correct)
+	 */
+	@Test	
+	public void testUnplannedLandedCostReversalAfterInventoryUseASI() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		MCurrency usd = MCurrency.get(DictionaryIDs.C_Currency.USD.id); 
+		MCurrency euro = MCurrency.get(DictionaryIDs.C_Currency.EUR.id); 
+		Timestamp today = TimeUtil.getDay(null);		
+		Timestamp tomorrow = TimeUtil.addDays(today, 1);
+		BigDecimal crate1 = new BigDecimal("1.05");
+		BigDecimal crate2 = new BigDecimal("1.12");
+		
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
+			 MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic()) {
+			validateAcctSchema(ass);
+			mockGetRate(conversionRateMock, euro, usd, 0, today, crate1);
+			mockGetRate(conversionRateMock, euro, usd, 0, tomorrow, crate2);
+			
+			MProduct p1 = new MProduct(Env.getCtx(), 0, getTrxName());
+			p1.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			p1.setName("testUnplannedLandedCostReversalAfterInventoryUseASI.1");
+			p1.setProductType(MProduct.PRODUCTTYPE_Item);
+			p1.setIsStocked(true);
+			p1.setIsSold(true);
+			p1.setIsPurchased(true);
+			p1.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			p1.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			p1.setM_AttributeSet_ID(DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id);
+			p1.saveEx();
+			
+			mockProductGet(productMock, p1);
+			
+			MPriceListVersion plv = MPriceList.get(DictionaryIDs.M_PriceList.IMPORT.id).getPriceListVersion(null);
+			MProductPrice pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(p1.get_ID());
+			BigDecimal p1price = new BigDecimal("30.00");
+			pp.setPriceStd(p1price);
+			pp.setPriceList(p1price);
+			pp.saveEx();
+			
+			MProduct p2 = new MProduct(Env.getCtx(), 0, getTrxName());
+			p2.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			p2.setName("testUnplannedLandedCostReversalAfterInventoryUseASI.2");
+			p2.setProductType(MProduct.PRODUCTTYPE_Item);
+			p2.setIsStocked(true);
+			p2.setIsSold(true);
+			p2.setIsPurchased(true);
+			p2.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			p2.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			p2.setM_AttributeSet_ID(DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id);
+			p2.saveEx();
+			
+			mockProductGet(productMock, p2);
+			
+			pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(p2.get_ID());
+			BigDecimal p2price = new BigDecimal("50.00");
+			pp.setPriceStd(p2price);
+			pp.setPriceList(p2price);
+			pp.saveEx();
+			
+			//create purchase order
+			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
+			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			purchaseOrder.setIsSOTrx(false);
+			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			purchaseOrder.setDocStatus(DocAction.STATUS_Drafted);
+			purchaseOrder.setDocAction(DocAction.ACTION_Complete);
+			purchaseOrder.setDateOrdered(today);
+			purchaseOrder.setDatePromised(today);
+			purchaseOrder.setM_PriceList_ID(plv.getM_PriceList_ID());
+			purchaseOrder.saveEx();
+
+			MOrderLine poLine1 = new MOrderLine(purchaseOrder);
+			poLine1.setLine(10);
+			poLine1.setProduct(new MProduct(Env.getCtx(), p1.get_ID(), getTrxName()));
+			BigDecimal orderQty = new BigDecimal("100");
+			poLine1.setQty(orderQty);
+			poLine1.setDatePromised(today);
+			poLine1.setPrice(p1price);
+			poLine1.saveEx();
+			
+			MOrderLine poLine2 = new MOrderLine(purchaseOrder);
+			poLine2.setLine(10);
+			poLine2.setProduct(new MProduct(Env.getCtx(), p2.get_ID(), getTrxName()));
+			poLine2.setQty(orderQty);
+			poLine2.setDatePromised(today);
+			poLine2.setPrice(p2price);
+			poLine2.saveEx();
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(purchaseOrder, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			purchaseOrder.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, purchaseOrder.getDocStatus());		
+			
+			//material receipt 1
+			MInOut receipt1 = new MInOut(purchaseOrder, DictionaryIDs.C_DocType.MM_RECEIPT.id, purchaseOrder.getDateOrdered());
+			receipt1.setDocStatus(DocAction.STATUS_Drafted);
+			receipt1.setDocAction(DocAction.ACTION_Complete);
+			receipt1.saveEx();
+
+			MInOutLine mr1Line1 = new MInOutLine(receipt1);
+			BigDecimal mr1l1Qty = new BigDecimal("25");
+			mr1Line1.setOrderLine(poLine1, 0, mr1l1Qty);
+			mr1Line1.setQty(mr1l1Qty);
+			MAttributeSetInstance mr1l1asi = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			mr1l1asi.setM_AttributeSet_ID(p1.getM_AttributeSet_ID());
+			mr1l1asi.setLot("mr1l1asi");
+			mr1l1asi.setDescription();
+			mr1l1asi.saveEx();
+			mr1Line1.setM_AttributeSetInstance_ID(mr1l1asi.get_ID());
+			mr1Line1.saveEx();
+			
+			MInOutLine mr1Line2 = new MInOutLine(receipt1);
+			BigDecimal mr1l2Qty = new BigDecimal("100");
+			mr1Line2.setOrderLine(poLine2, 0, mr1l2Qty);
+			mr1Line2.setQty(mr1l2Qty);
+			MAttributeSetInstance mr1l2asi = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			mr1l2asi.setM_AttributeSet_ID(p2.getM_AttributeSet_ID());
+			mr1l2asi.setLot("mr1l2asi");
+			mr1l2asi.setDescription();
+			mr1l2asi.saveEx();
+			mr1Line2.setM_AttributeSetInstance_ID(mr1l2asi.get_ID());
+			mr1Line2.saveEx();
+			
+			info = MWorkflow.runDocumentActionWorkflow(receipt1, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			receipt1.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, receipt1.getDocStatus());
+			if (!receipt1.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), receipt1.getAD_Client_ID(), receipt1.get_Table_ID(), receipt1.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			
+			//material receipt 2
+			MInOut receipt2 = new MInOut(purchaseOrder, DictionaryIDs.C_DocType.MM_RECEIPT.id, purchaseOrder.getDateOrdered());
+			receipt2.setDocStatus(DocAction.STATUS_Drafted);
+			receipt2.setDocAction(DocAction.ACTION_Complete);
+			receipt2.saveEx();
+
+			MInOutLine mr2Line1 = new MInOutLine(receipt2);
+			BigDecimal mr2l1Qty = new BigDecimal("75");
+			mr2Line1.setOrderLine(poLine1, 0, mr2l1Qty);
+			mr2Line1.setQty(mr2l1Qty);
+			MAttributeSetInstance mr2l1asi = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			mr2l1asi.setM_AttributeSet_ID(p1.getM_AttributeSet_ID());
+			mr2l1asi.setLot("mr2l1asi");
+			mr2l1asi.setDescription();
+			mr2l1asi.saveEx();
+			mr2Line1.setM_AttributeSetInstance_ID(mr2l1asi.get_ID());
+			mr2Line1.saveEx();
+			
+			info = MWorkflow.runDocumentActionWorkflow(receipt2, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			receipt2.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, receipt2.getDocStatus());
+			if (!receipt2.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), receipt2.getAD_Client_ID(), receipt2.get_Table_ID(), receipt2.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			
+			//assert p1 cost and posting
+			List<MCostDetail> cds = MCostDetail.list(Env.getCtx(), "C_OrderLine_ID=?", poLine1.getC_OrderLine_ID(), mr1l1asi.get_ID(), as.get_ID(), getTrxName());
+			assertEquals(1, cds.size(), "Unexpected number of MCostDetail records for order line1");
+			for(MCostDetail cd : cds) {
+				if (cd.getM_CostElement_ID() == 0) {
+					assertEquals(mr1Line1.getMovementQty().intValue(), cd.getQty().intValue(), "Unexpected MCostDetail Qty");
+					assertEquals(p1price.multiply(mr1Line1.getMovementQty()).multiply(crate1).setScale(2, RoundingMode.HALF_UP), cd.getAmt().setScale(2, RoundingMode.HALF_UP), "Unexpected MCostDetail Amt");
+				}
+			}
+						
+			ProductCost p1ProductCost = new ProductCost(Env.getCtx(), p1.get_ID(), 0, getTrxName());
+			MAccount assetAccount = p1ProductCost.getAccount(ProductCost.ACCTTYPE_P_Asset, as);
+			MAccount varianceAccount = p1ProductCost.getAccount(ProductCost.ACCTTYPE_P_AverageCostVariance, as);
+			Doc doc = DocManager.getDocument(as, MInOut.Table_ID, receipt1.get_ID(), getTrxName());
+			MAccount nivReceiptAccount = doc.getAccount(Doc.ACCTTYPE_NotInvoicedReceipts, as);
+			Query query = MFactAcct.createRecordIdQuery(MInOut.Table_ID, receipt1.get_ID(), as.get_ID(), getTrxName());
+			List<MFactAcct> factAccts = query.list();
+			List<FactAcct> expected = Arrays.asList(new FactAcct(assetAccount, p1price.multiply(mr1l1Qty).multiply(crate1).setScale(2, RoundingMode.HALF_UP), p1price.multiply(mr1l1Qty), 2, true),
+					new FactAcct(nivReceiptAccount, p1price.multiply(mr1l1Qty).multiply(crate1).setScale(2, RoundingMode.HALF_UP), p1price.multiply(mr1l1Qty), 2, false));
+			assertFactAcctEntries(factAccts, expected);
+			
+			p1.set_TrxName(getTrxName());
+			p2.set_TrxName(getTrxName());
+			MCost cost1 = p1.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			MCost cost2 = p2.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			assertNotNull(cost1, "No MCost record found");
+			assertNotNull(cost2, "No MCost record found");
+			assertEquals(p1price.multiply(crate1).setScale(2, RoundingMode.HALF_UP), cost1.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			assertEquals(p2price.multiply(crate1).setScale(2, RoundingMode.HALF_UP), cost2.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			assertEquals(new BigDecimal("100").setScale(2, RoundingMode.HALF_UP), cost1.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			assertEquals(new BigDecimal("100").setScale(2, RoundingMode.HALF_UP), cost2.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, p1);
+			validateProductCostQty(ass, p2);
+			
+			//PO invoice 
+			MInvoice purchaseInvoice = new MInvoice(purchaseOrder, DictionaryIDs.C_DocType.AP_INVOICE.id, purchaseOrder.getDateOrdered());
+			purchaseInvoice.setDocStatus(DocAction.STATUS_Drafted);
+			purchaseInvoice.setDocAction(DocAction.ACTION_Complete);
+			purchaseInvoice.saveEx();
+			
+			MInvoiceLine piLine1 = new MInvoiceLine(purchaseInvoice);
+			piLine1.setOrderLine(poLine1);
+			piLine1.setLine(10);
+			piLine1.setProduct(p1);
+			piLine1.setQty(poLine1.getQtyOrdered());
+			piLine1.saveEx();
+			
+			MInvoiceLine piLine2 = new MInvoiceLine(purchaseInvoice);
+			piLine2.setOrderLine(poLine2);
+			piLine2.setLine(20);
+			piLine2.setProduct(p2);
+			piLine2.setQty(poLine2.getQtyOrdered());
+			piLine2.saveEx();
+			
+			info = MWorkflow.runDocumentActionWorkflow(purchaseInvoice, DocAction.ACTION_Complete);
+			purchaseInvoice.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, purchaseInvoice.getDocStatus());
+			
+			if (!purchaseInvoice.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), purchaseInvoice.getAD_Client_ID(), MInvoice.Table_ID, purchaseInvoice.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			purchaseInvoice.load(getTrxName());
+			assertTrue(purchaseInvoice.isPosted());
+			
+			Doc invoiceDoc = DocManager.getDocument(as, MInvoice.Table_ID, purchaseInvoice.get_ID(), getTrxName());
+			MAccount liabilityAccount = invoiceDoc.getAccount(Doc.ACCTTYPE_V_Liability, as);
+			MAccount inventoryClearingAccount = p1ProductCost.getAccount(ProductCost.ACCTTYPE_P_InventoryClearing, as);
+			query = MFactAcct.createRecordIdQuery(MInvoice.Table_ID, purchaseInvoice.get_ID(), as.get_ID(), getTrxName());
+			factAccts = query.list();
+			expected = Arrays.asList(new FactAcct(inventoryClearingAccount, p1price.multiply(orderQty).multiply(crate1), p1price.multiply(orderQty), 2, true),
+					new FactAcct(inventoryClearingAccount, p2price.multiply(orderQty).multiply(crate1), p2price.multiply(orderQty), 2, true),
+					new FactAcct(liabilityAccount, p1price.multiply(orderQty).multiply(crate1).add(p2price.multiply(orderQty).multiply(crate1)), 
+							p1price.multiply(orderQty).add(p2price.multiply(orderQty)), 2, false));
+			assertFactAcctEntries(factAccts, expected);
+			
+			//inventory decrease
+			MInventory inventory = new MInventory(Env.getCtx(), 0, getTrxName());
+			inventory.setC_DocType_ID(DictionaryIDs.C_DocType.INTERNAL_USE_INVENTORY.id);
+			inventory.setM_Warehouse_ID(DictionaryIDs.M_Warehouse.HQ.id);
+			inventory.setMovementDate(today);
+			inventory.saveEx();
+			
+			MInventoryLine inventoryLine1 = new MInventoryLine(inventory, DictionaryIDs.M_Locator.HQ.id, p1.get_ID(), 0, null, null, new BigDecimal("25"));
+			inventoryLine1.setC_Charge_ID(DictionaryIDs.C_Charge.FREIGHT.id);
+			inventoryLine1.setM_AttributeSetInstance_ID(mr2l1asi.get_ID());
+			inventoryLine1.saveEx();
+			MInventoryLine inventoryLine2 = new MInventoryLine(inventory, DictionaryIDs.M_Locator.HQ.id, p2.get_ID(), 0, null, null, new BigDecimal("100"));
+			inventoryLine2.setC_Charge_ID(DictionaryIDs.C_Charge.FREIGHT.id);
+			inventoryLine2.setM_AttributeSetInstance_ID(mr1l2asi.get_ID());
+			inventoryLine2.saveEx();
+			
+			info = MWorkflow.runDocumentActionWorkflow(inventory, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			inventory.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, inventory.getDocStatus());
+			if (!inventory.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), inventory.getAD_Client_ID(), inventory.get_Table_ID(), inventory.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			
+			p1.set_TrxName(getTrxName());
+			p2.set_TrxName(getTrxName());
+			cost1 = p1.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			cost2 = p2.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			assertNotNull(cost1, "No MCost record found");
+			assertNotNull(cost2, "No MCost record found");
+			assertEquals(new BigDecimal("31.50").setScale(2, RoundingMode.HALF_UP), cost1.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			assertEquals(new BigDecimal("52.50").setScale(2, RoundingMode.HALF_UP), cost2.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			assertEquals(new BigDecimal("75").setScale(2, RoundingMode.HALF_UP), cost1.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			assertEquals(new BigDecimal("0").setScale(2, RoundingMode.HALF_UP), cost2.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, p1);
+			validateProductCostQty(ass, p2);
+			
+			//landed cost invoice
+			MBPartner freightBP = TestBPartners.getPatio();
+			MInvoice freightInvoice = new MInvoice(Env.getCtx(), 0, getTrxName());
+			freightInvoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+			freightInvoice.setBPartner(freightBP);
+			freightInvoice.setDocStatus(DocAction.STATUS_Drafted);
+			freightInvoice.setDocAction(DocAction.ACTION_Complete);
+			freightInvoice.setM_PriceList_ID(DictionaryIDs.M_PriceList.STANDARD.id);
+			freightInvoice.saveEx();
+			
+			MInvoiceLine fiLine = new MInvoiceLine(freightInvoice);
+			fiLine.setLine(10);
+			fiLine.setC_Charge_ID(DictionaryIDs.C_Charge.FREIGHT.id);
+			fiLine.setQty(BigDecimal.ONE);
+			BigDecimal freightPrice = new BigDecimal("1000.00");
+			fiLine.setPrice(freightPrice);
+			fiLine.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			fiLine.saveEx();
+			
+			MLandedCost landedCost = new MLandedCost(Env.getCtx(), 0, getTrxName());
+			landedCost.setC_InvoiceLine_ID(fiLine.get_ID());
+			landedCost.setM_CostElement_ID(DictionaryIDs.M_CostElement.FREIGHT.id);
+			landedCost.setM_InOut_ID(receipt1.get_ID());
+			landedCost.setM_InOutLine_ID(mr1Line1.get_ID());
+			landedCost.setLandedCostDistribution(MLandedCost.LANDEDCOSTDISTRIBUTION_Costs);		
+			landedCost.saveEx();
+			
+			landedCost = new MLandedCost(Env.getCtx(), 0, getTrxName());
+			landedCost.setC_InvoiceLine_ID(fiLine.get_ID());
+			landedCost.setM_CostElement_ID(DictionaryIDs.M_CostElement.FREIGHT.id);
+			landedCost.setM_InOut_ID(receipt1.get_ID());
+			landedCost.setM_InOutLine_ID(mr1Line2.get_ID());
+			landedCost.setLandedCostDistribution(MLandedCost.LANDEDCOSTDISTRIBUTION_Costs);		
+			landedCost.saveEx();
+			
+			landedCost = new MLandedCost(Env.getCtx(), 0, getTrxName());
+			landedCost.setC_InvoiceLine_ID(fiLine.get_ID());
+			landedCost.setM_CostElement_ID(DictionaryIDs.M_CostElement.FREIGHT.id);
+			landedCost.setM_InOut_ID(receipt1.get_ID());
+			landedCost.setM_InOutLine_ID(mr2Line1.get_ID());
+			landedCost.setLandedCostDistribution(MLandedCost.LANDEDCOSTDISTRIBUTION_Costs);		
+			landedCost.saveEx();
+			
+			String error = landedCost.allocateCosts();
+			assertTrue(Util.isEmpty(error, true), error);
+
+			BigDecimal totalBase = purchaseOrder.getGrandTotal();			
+			BigDecimal p1a1 = p1price.multiply(mr1l1Qty).multiply(fiLine.getLineNetAmt()).divide(totalBase, 6, RoundingMode.HALF_UP);
+			BigDecimal p1a2 = p1price.multiply(mr2l1Qty).multiply(fiLine.getLineNetAmt()).divide(totalBase, 6, RoundingMode.HALF_UP);
+			BigDecimal p2a1 = p2price.multiply(mr1l2Qty).multiply(fiLine.getLineNetAmt()).divide(totalBase, 6, RoundingMode.HALF_UP);
+			
+			MLandedCostAllocation[] allocations = MLandedCostAllocation.getOfInvoiceLine(Env.getCtx(), fiLine.get_ID(), getTrxName());
+			assertEquals(3, allocations.length, "Unexpected number of landed cost allocation line");
+			for (MLandedCostAllocation allocation : allocations) {
+				if (allocation.getM_Product_ID() == p1.get_ID() && allocation.getQty().intValue() == mr1l1Qty.intValue()) {
+					assertEquals(p1a1.setScale(2, RoundingMode.HALF_UP), allocation.getAmt().setScale(2, RoundingMode.HALF_UP), "Unexpected landed cost allocation amount");
+				} else if (allocation.getM_Product_ID() == p1.get_ID() && allocation.getQty().intValue() == mr2l1Qty.intValue()) {
+					assertEquals(p1a2.setScale(2, RoundingMode.HALF_UP), allocation.getAmt().setScale(2, RoundingMode.HALF_UP), "Unexpected landed cost allocation amount");
+				} else if (allocation.getM_Product_ID() == p2.get_ID() && allocation.getQty().intValue() == mr1l2Qty.intValue()) {
+					assertEquals(p2a1.setScale(2, RoundingMode.HALF_UP), allocation.getAmt().setScale(2, RoundingMode.HALF_UP), "Unexpected landed cost allocation amount");
+				} else {
+					fail("Unknown landed cost allocation line: " + allocation);
+				}
+			}
+			
+			info = MWorkflow.runDocumentActionWorkflow(freightInvoice, DocAction.ACTION_Complete);
+			freightInvoice.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, freightInvoice.getDocStatus());
+			
+			if (!freightInvoice.isPosted()) {
+				error = DocumentEngine.postImmediate(Env.getCtx(), freightInvoice.getAD_Client_ID(), MInvoice.Table_ID, freightInvoice.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			freightInvoice.load(getTrxName());
+			assertTrue(freightInvoice.isPosted());
+			
+			//assert freight invoice posting
+			doc = DocManager.getDocument(as, MInvoice.Table_ID, freightInvoice.get_ID(), getTrxName());
+			MAccount apAccount = doc.getAccount(Doc.ACCTTYPE_V_Liability, as);
+			query = MFactAcct.createRecordIdQuery(MInvoice.Table_ID, freightInvoice.get_ID(), as.get_ID(), getTrxName());
+			factAccts = query.list();
+			BigDecimal p1OnHand = orderQty.add(inventoryLine1.getMovementQty());
+			BigDecimal p1a1assetAmt = p1a1;
+			BigDecimal p1a2assetAmt = p1a2.divide(mr2l1Qty, RoundingMode.HALF_UP).multiply(p1OnHand.subtract(mr1l1Qty));
+			BigDecimal p1a2varianceAmt = p1a2.subtract(p1a2assetAmt);
+			BigDecimal p2varianceAmt = p2a1;
+			expected = Arrays.asList(new FactAcct(varianceAccount, p1a2varianceAmt, p1a2varianceAmt, 2, true),
+					new FactAcct(assetAccount, p1a1assetAmt, p1a1assetAmt, 2, true),
+					new FactAcct(assetAccount, p1a2assetAmt, p1a2assetAmt, 2, true),
+					new FactAcct(varianceAccount, p2varianceAmt, p2varianceAmt, 2, true),
+					new FactAcct(apAccount, freightInvoice.getGrandTotal(), freightInvoice.getGrandTotal(), 2, false));
+			assertFactAcctEntries(factAccts, expected);
+			
+			BigDecimal p1assetAmt = p1a1assetAmt.add(p1a2assetAmt);			
+			p1.set_TrxName(getTrxName());
+			p2.set_TrxName(getTrxName());
+			cost1 = p1.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			cost2 = p2.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			assertNotNull(cost1, "No MCost record found");
+			assertNotNull(cost2, "No MCost record found");
+			assertEquals(p1price.multiply(crate1).add(p1assetAmt.divide(p1OnHand, RoundingMode.HALF_UP)).setScale(2, RoundingMode.HALF_UP), cost1.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			assertEquals(new BigDecimal("52.50").setScale(2, RoundingMode.HALF_UP), cost2.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			assertEquals(new BigDecimal("75").setScale(2, RoundingMode.HALF_UP), cost1.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			assertEquals(new BigDecimal("0").setScale(2, RoundingMode.HALF_UP), cost2.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, p1);
+			validateProductCostQty(ass, p2);
+			
+			//reverse freight invoice
+			Env.setContext(Env.getCtx(), Env.DATE, tomorrow);
+			info = MWorkflow.runDocumentActionWorkflow(freightInvoice, DocAction.ACTION_Reverse_Correct);
+			freightInvoice.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Reversed, freightInvoice.getDocStatus());
+			assertTrue(freightInvoice.getReversal_ID() > 0, "Unexpected reversal id");
+			MInvoice reversal = new MInvoice(Env.getCtx(), freightInvoice.getReversal_ID(), getTrxName());
+			assertEquals(freightInvoice.getReversal_ID(), reversal.get_ID());
+			if (!reversal.isPosted()) {
+				String msg = DocumentEngine.postImmediate(Env.getCtx(), getAD_Client_ID(), MInvoice.Table_ID, reversal.get_ID(), false, getTrxName());
+				assertNull(msg, msg);
+			}
+			
+			query = MFactAcct.createRecordIdQuery(MInvoice.Table_ID, freightInvoice.get_ID(), as.get_ID(), getTrxName());
+			factAccts = query.list();
+			query = MFactAcct.createRecordIdQuery(MInvoice.Table_ID, reversal.get_ID(), as.get_ID(), getTrxName());
+			List<MFactAcct> rFactAccts = query.list();
+			expected = new ArrayList<FactAcct>();
+			for(MFactAcct factAcct : factAccts) {
+				MAccount acct = MAccount.get(factAcct, getTrxName());
+				if (factAcct.getAmtAcctDr().signum() != 0) {
+					FactAcct fa = null;
+					for (FactAcct t : expected) {
+						if (t.account().getAccount_ID() == acct.getAccount_ID() &&
+							t.account().getM_Product_ID() == acct.getM_Product_ID() &&
+							t.debit() == false) {
+							fa = t;
+							break;
+						}
+					}
+					if (fa == null) { 
+						expected.add(new FactAcct(acct, factAcct.getAmtAcctDr(), 1, false));
+					} else {
+						expected.add(new FactAcct(acct, factAcct.getAmtAcctDr().add(fa.accountedAmount()), 1, false));
+						expected.remove(fa);
+					}
+				} else if (factAcct.getAmtAcctCr().signum() != 0) {
+					FactAcct fa = null;
+					for (FactAcct t : expected) {
+						if (t.account().getAccount_ID() == acct.getAccount_ID() &&
+							t.account().getM_Product_ID() == acct.getM_Product_ID() &&
+							t.debit() == true) {
+							fa = t;
+							break;
+						}
+					}
+					if (fa == null) {
+						expected.add(new FactAcct(acct, factAcct.getAmtAcctCr(), 1, true));
+					} else {
+						expected.add(new FactAcct(acct, factAcct.getAmtAcctCr().add(fa.accountedAmount()), 1, true));
+						expected.remove(fa);
+					}
+				}
+				
+				//assert reversal allocation generate no entries
+				MAllocationHdr[] allocationHdrs = MAllocationHdr.getOfInvoice(Env.getCtx(), freightInvoice.getC_Invoice_ID(), getTrxName());
+				assertEquals(1, allocationHdrs.length, "Unexpected number of allocations for freight invoice");
+				if (!allocationHdrs[0].isPosted()) {
+					String msg = DocumentEngine.postImmediate(Env.getCtx(), getAD_Client_ID(), MAllocationHdr.Table_ID, allocationHdrs[0].get_ID(), false, getTrxName());
+					assertNull(msg, msg);
+				}
+				assertTrue(allocationHdrs[0].isPosted(), "Allocation of freight invoice not posted");
+				query = MFactAcct.createRecordIdQuery(MAllocationHdr.Table_ID, allocationHdrs[0].get_ID(), as.get_ID(), getTrxName());
+				factAccts = query.list();
+				assertEquals(0, factAccts.size(), "Unexpected number of fact entries generated by invoice reversal allocation");
+			}
+			assertFactAcctEntries(rFactAccts, expected);
+
+			Optional<MAcctSchema> optional = Arrays.stream(ass).filter(e -> e.getC_AcctSchema_ID() != as.get_ID()).findFirst();
+			if (optional.isPresent()) {
+				MAcctSchema as2 = optional.get();
+				query = MFactAcct.createRecordIdQuery(MInvoice.Table_ID, freightInvoice.get_ID(), as2.get_ID(), getTrxName());
+				factAccts = query.list();
+				query = MFactAcct.createRecordIdQuery(MInvoice.Table_ID, freightInvoice.getReversal_ID(), as2.get_ID(), getTrxName());
+				rFactAccts = query.list();
+				expected = new ArrayList<FactAcct>();
+				for(MFactAcct factAcct : factAccts) {
+					MAccount acct = MAccount.get(factAcct, getTrxName());
+					if (factAcct.getAmtAcctDr().signum() != 0) {
+						FactAcct fa = null;
+						for (FactAcct t : expected) {
+							if (t.account().getAccount_ID() == acct.getAccount_ID() &&
+								t.account().getM_Product_ID() == acct.getM_Product_ID() &&
+								t.debit() == false) {
+								fa = t;
+								break;
+							}
+						}
+						if (fa == null) { 
+							expected.add(new FactAcct(acct, factAcct.getAmtAcctDr(), 1, false));
+						} else {
+							expected.add(new FactAcct(acct, factAcct.getAmtAcctDr().add(fa.accountedAmount()), 1, false));
+							expected.remove(fa);
+						}
+					} else if (factAcct.getAmtAcctCr().signum() != 0) {
+						FactAcct fa = null;
+						for (FactAcct t : expected) {
+							if (t.account().getAccount_ID() == acct.getAccount_ID() &&
+								t.account().getM_Product_ID() == acct.getM_Product_ID() &&
+								t.debit() == true) {
+								fa = t;
+								break;
+							}
+						}
+						if (fa == null) {
+							expected.add(new FactAcct(acct, factAcct.getAmtAcctCr(), 1, true));
+						} else {
+							expected.add(new FactAcct(acct, factAcct.getAmtAcctCr().add(fa.accountedAmount()), 1, true));
+							expected.remove(fa);
+						}
+					}				
+				}
+				assertFactAcctEntries(rFactAccts, expected);
+			}
+			
+			p1.set_TrxName(getTrxName());
+			p2.set_TrxName(getTrxName());
+			cost1 = p1.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			cost2 = p2.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
+			assertNotNull(cost1, "No MCost record found");
+			assertNotNull(cost2, "No MCost record found");
+			assertEquals(new BigDecimal("31.50").setScale(2, RoundingMode.HALF_UP), cost1.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			assertEquals(new BigDecimal("52.50").setScale(2, RoundingMode.HALF_UP), cost2.getCurrentCostPrice().setScale(2, RoundingMode.HALF_UP), "Unexpected current cost price");
+			assertEquals(new BigDecimal("75").setScale(2, RoundingMode.HALF_UP), cost1.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			assertEquals(new BigDecimal("0").setScale(2, RoundingMode.HALF_UP), cost2.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, p1);
+			validateProductCostQty(ass, p2);
+		} finally {
+			rollback();
+		}		
+	}
+	
+	/**
+	 * IDEMPIERE-6960
+	 * MR1 Product1, ASI1, Qty=7500, Price=0.814 (Date2)
+	 * MR2 Product1, ASI2, Qty=18000, Price=0.814 (Date3)
+	 * MR3 Product1, ASI3, Qty=1, Price=1 (Date1) - Back Date
+	 */
+	@Test
+	@ResourceLock(TestResourceLocks.ATTRIBUTE_SET_FERTILIZER_LOT)
+	public void testBatchLotCostingLevel() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		MAttributeSet mas = new MAttributeSet(Env.getCtx(), DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id, getTrxName());
+		mas.setMandatoryType(MAttributeSet.MANDATORYTYPE_NotMandatory);
+		mas.saveEx();
+
+		try (MockedStatic<MProduct> mockedProduct = mockStatic(MProduct.class);
+				MockedStatic<MProductCategory> mockedCategory = mockStatic(MProductCategory.class)) {	
+			validateAcctSchema(ass);
+			
+			Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+			Calendar cal = Calendar.getInstance();
+			cal.setTimeInMillis(today.getTime());
+			cal.add(Calendar.DAY_OF_MONTH, -3);
+			Timestamp backDate1 = new Timestamp(cal.getTimeInMillis());
+			cal.setTimeInMillis(today.getTime());
+			cal.add(Calendar.DAY_OF_MONTH, -2);
+			Timestamp backDate2  = new Timestamp(cal.getTimeInMillis());
+			cal.setTimeInMillis(today.getTime());
+			cal.add(Calendar.DAY_OF_MONTH, -1);
+			Timestamp backDate3  = new Timestamp(cal.getTimeInMillis());
+			
+			MProductCategory lotLevel = new MProductCategory(Env.getCtx(), 0, getTrxName());
+			lotLevel.setName("testBatchLotCostingLevel");
+			lotLevel.saveEx();
+			
+			mockedCategory.when(() -> MProductCategory.get(any(Properties.class), anyInt())).thenCallRealMethod();
+			mockedCategory.when(() -> MProductCategory.get(any(Properties.class), eq(lotLevel.get_ID()))).thenReturn(lotLevel);
+			
+			for (MAcctSchema as0 : ass) {						
+				MProductCategoryAcct lotLevelAcct = MProductCategoryAcct.get(lotLevel.get_ID(), as0.get_ID(), getTrxName());
+				lotLevelAcct = new MProductCategoryAcct(Env.getCtx(), lotLevelAcct, getTrxName());
+				lotLevelAcct.setCostingLevel(MAcctSchema.COSTINGLEVEL_BatchLot);
+				lotLevelAcct.saveEx();
+			}
+			CacheMgt.get().reset(MProductCategoryAcct.Table_Name);
+			for (MAcctSchema as0 : ass) {
+				MProductCategoryAcct lotLevelAcct = MProductCategoryAcct.get(lotLevel.get_ID(), as0.get_ID(), getTrxName());
+				assertEquals(MAcctSchema.COSTINGLEVEL_BatchLot, lotLevelAcct.getCostingLevel());
+			}
+			
+			MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
+			product.setM_Product_Category_ID(lotLevel.get_ID());
+			product.setName("testBatchLotCostingLevel");
+			product.setProductType(MProduct.PRODUCTTYPE_Item);
+			product.setIsStocked(true);
+			product.setIsSold(true);
+			product.setIsPurchased(true);
+			product.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			product.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			product.setM_AttributeSet_ID(DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id);
+			product.saveEx();
+			
+			mockedProduct.when(() -> MProduct.getCopy(any(Properties.class), anyInt(), any())).thenCallRealMethod();
+			mockedProduct.when(() -> MProduct.get(anyInt())).thenCallRealMethod();
+			mockedProduct.when(() -> MProduct.get(any(Properties.class), anyInt(), any())).thenCallRealMethod();
+			mockedProduct.when(() -> MProduct.get(any(Properties.class), anyInt())).thenCallRealMethod();
+			mockProductGet(mockedProduct, product);
+			
+			MPriceListVersion plv = MPriceList.get(DictionaryIDs.M_PriceList.PURCHASE.id).getPriceListVersion(null);
+			MProductPrice pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(product.get_ID());
+			pp.setPriceStd(new BigDecimal("0.814"));
+			pp.setPriceList(new BigDecimal("0.814"));
+			pp.saveEx();
+			
+			// MR1
+			MAttributeSetInstance asi1 = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			asi1.setM_AttributeSet_ID(DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id);
+			asi1.setLot("Lot1");
+			asi1.saveEx();
+			createPOAndMRForProduct(backDate2, product.get_ID(), asi1.get_ID(), new BigDecimal("7500"), new BigDecimal("0.814"));
+			MCost cost1 = product.getCostingRecord(as, getAD_Org_ID(), asi1.get_ID(), as.getCostingMethod());
+			assertNotNull(cost1, "No MCost record found");
+ 			assertEquals(new BigDecimal("7500").setScale(2, RoundingMode.HALF_UP), cost1.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			
+			// MR2
+			MAttributeSetInstance asi2 = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			asi2.setM_AttributeSet_ID(DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id);
+			asi2.setLot("Lot2");
+			asi2.saveEx();
+			createPOAndMRForProduct(backDate3, product.get_ID(), asi2.get_ID(), new BigDecimal("18000"), new BigDecimal("0.814"));
+			MCost cost2 = product.getCostingRecord(as, getAD_Org_ID(), asi2.get_ID(), as.getCostingMethod());
+			assertNotNull(cost2, "No MCost record found");
+ 			assertEquals(new BigDecimal("18000").setScale(2, RoundingMode.HALF_UP), cost2.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+
+			// MR3
+			MAttributeSetInstance asi3 = new MAttributeSetInstance(Env.getCtx(), 0, getTrxName());
+			asi3.setM_AttributeSet_ID(DictionaryIDs.M_AttributeSet.FERTILIZER_LOT.id);
+			asi3.setLot("Lot3");
+			asi3.saveEx();
+			createPOAndMRForProduct(backDate1, product.get_ID(), asi3.get_ID(), new BigDecimal("1"), new BigDecimal("1"));
+			MCost cost3 = product.getCostingRecord(as, getAD_Org_ID(), asi3.get_ID(), as.getCostingMethod());
+			assertNotNull(cost3, "No MCost record found");
+ 			assertEquals(new BigDecimal("1").setScale(2, RoundingMode.HALF_UP), cost3.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+ 			
+ 			cost1.load(getTrxName());
+ 			assertEquals(new BigDecimal("7500").setScale(2, RoundingMode.HALF_UP), cost1.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity"); 			
+ 			cost2.load(getTrxName());
+ 			assertEquals(new BigDecimal("18000").setScale(2, RoundingMode.HALF_UP), cost2.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+ 			
+ 			BigDecimal currentQty1 = null;
+ 			BigDecimal currentQty2 = null;
+ 			BigDecimal currentQty3 = null;
+ 			for (MAcctSchema as0 : ass) {
+ 				MCost cost1a = product.getCostingRecord(as0, getAD_Org_ID(), asi1.get_ID(), MCostElement.COSTINGMETHOD_AveragePO);
+ 				MCost cost2a = product.getCostingRecord(as0, getAD_Org_ID(), asi2.get_ID(), MCostElement.COSTINGMETHOD_AveragePO);
+ 				MCost cost3a = product.getCostingRecord(as0, getAD_Org_ID(), asi3.get_ID(), MCostElement.COSTINGMETHOD_AveragePO);
+ 				MCost cost1b = product.getCostingRecord(as0, getAD_Org_ID(), asi1.get_ID(), MCostElement.COSTINGMETHOD_StandardCosting);
+ 				MCost cost2b = product.getCostingRecord(as0, getAD_Org_ID(), asi2.get_ID(), MCostElement.COSTINGMETHOD_StandardCosting);
+ 				MCost cost3b = product.getCostingRecord(as0, getAD_Org_ID(), asi3.get_ID(), MCostElement.COSTINGMETHOD_StandardCosting);
+ 				assertNotNull(cost1a, "No MCost record found");
+ 				assertNotNull(cost2a, "No MCost record found");
+ 				assertNotNull(cost3a, "No MCost record found");
+ 				assertNotNull(cost1b, "No MCost record found");
+ 				assertNotNull(cost2b, "No MCost record found");
+ 				assertNotNull(cost3b, "No MCost record found");
+ 				assertEquals(cost1a.getCurrentQty().setScale(2, RoundingMode.HALF_UP), cost1b.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+ 				assertEquals(cost2a.getCurrentQty().setScale(2, RoundingMode.HALF_UP), cost2b.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+ 				assertEquals(cost3a.getCurrentQty().setScale(2, RoundingMode.HALF_UP), cost3b.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+ 				
+ 				if (currentQty1 == null)
+ 					currentQty1 = cost1a.getCurrentQty();
+ 				else
+ 					assertEquals(currentQty1.setScale(2, RoundingMode.HALF_UP), cost1a.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity across accounting schemas");
+ 				if (currentQty2 == null)
+ 					currentQty2 = cost2a.getCurrentQty();
+ 				else
+ 					assertEquals(currentQty2.setScale(2, RoundingMode.HALF_UP), cost2a.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity across accounting schemas");
+ 				if (currentQty3 == null)
+ 					currentQty3 = cost3a.getCurrentQty();
+ 				else
+ 					assertEquals(currentQty3.setScale(2, RoundingMode.HALF_UP), cost3a.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity across accounting schemas");
+ 				
+ 				for (int asiId : new int[] {asi1.get_ID(), asi2.get_ID(), asi3.get_ID()}) {
+ 					List<MCostDetail> cds = MCostDetail.list(Env.getCtx(), "M_Product_ID=? AND Processed='N'", product.get_ID(), asiId, as0.getC_AcctSchema_ID(), getTrxName());
+ 					assertTrue(cds.isEmpty(), "Found unprocessed MCostDetail rows for product=" + product.get_ID()
+ 						+ ", M_AttributeSetInstance_ID=" + asiId + ", acctSchema=" + as0.getC_AcctSchema_ID());
+ 					}
+ 			}
+		} finally {
+			rollback();
+		}
+	}
+	
+	/**
+	 * Performance and correctness regression test for posting a large multi-line
+	 * Purchase Order, AP Invoice, Material Receipt, Match Invoice
+	 * flow (120 product lines).
+	 * <p>
+	 * This test exists because posting documents with many lines can trigger
+	 * O(N^2) behavior in the accounting engine when a single invoice or receipt
+	 * header has many sibling {@link MMatchInv} records attached to it -- each
+	 * sibling was historically re-queried and re-summed on every post, so total
+	 * cost grew quadratically with the number of lines instead of linearly.
+	 * Running with a realistically large line count (120) is what originally
+	 * surfaced this regression; smaller line counts (e.g. 5-20) don't generate
+	 * enough siblings for the quadratic cost to be visible.
+	 * <p>
+	 * The test asserts two things:
+	 * <ol>
+	 *   <li>Every document in the chain (PO, Invoice, Receipt, and each
+	 *       {@code M_MatchInv}) posts successfully with no accounting error.</li>
+	 *   <li>The resulting {@link MCost} current quantity for each product matches
+	 *       the quantity actually ordered/received, confirming the cost engine's
+	 *       output is correct -- not just fast.</li>
+	 * </ol>
+	 * It does not assert on wall-clock elapsed time by default (timing is only
+	 * logged/printed for manual comparison across code changes); a hard timing
+	 * assertion was deliberately avoided here to keep the test deterministic
+	 * across slower or loaded CI machines.
+	 * <p>
+	 * See also {@code testLargeMRWithMultiProductLine(int)} for running this
+	 * scenario with a different line count, and the invoice/receipt-ordering and
+	 * multi-currency variants used to isolate specific performance and rounding
+	 * behaviors in {@code Doc_MatchInv}.
+	 */
+	@Test
+	public void testLargeMRWithMultiProductLine() {
+		testLargeMRWithMultiProductLine(120);
+	}
+	public void testLargeMRWithMultiProductLine(int noOfProducts) {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		Calendar cal = Calendar.getInstance();
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -2);
+		Timestamp backDate1 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -1);
+		Timestamp backDate2  = new Timestamp(cal.getTimeInMillis());
+		
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class)) {
+			validateAcctSchema(ass);
+			
+			long start = System.nanoTime();
+			
+			ArrayList<MProduct> productList = new ArrayList<MProduct>();
+			for (int i=0; i < noOfProducts; i++) {
+				MProduct product = createProduct("testLargeMRWithMultiProductLine." + (i+1), new BigDecimal(10));
+				mockProductGet(productMock, product);
+				productList.add(product);
+			}
+			
+			// Purchase Order
+			MOrder purchaseOrder = new MOrder(Env.getCtx(), 0, getTrxName());
+			purchaseOrder.setBPartner(TestBPartners.getPatio());
+			purchaseOrder.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			purchaseOrder.setIsSOTrx(false);
+			purchaseOrder.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			purchaseOrder.setDocStatus(DocAction.STATUS_Drafted);
+			purchaseOrder.setDocAction(DocAction.ACTION_Complete);
+			purchaseOrder.setDateOrdered(backDate1);
+			purchaseOrder.setDatePromised(backDate1 );
+			purchaseOrder.saveEx();
+			
+			ArrayList<MOrderLine> poLineList = new ArrayList<MOrderLine>();
+			for (int i=0; i < noOfProducts; i++) {
+				MOrderLine poLine = new MOrderLine(purchaseOrder);
+				poLine.setLine(10);
+				poLine.setProduct(productList.get(i));
+				BigDecimal orderQty = new BigDecimal("10");
+				BigDecimal orderPrice = new BigDecimal("10");
+				poLine.setQty(orderQty);
+				poLine.setDatePromised(backDate1);
+				poLine.setPrice(orderPrice);
+				poLine.saveEx();
+				poLineList.add(poLine);
+			}
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(purchaseOrder, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			purchaseOrder.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, purchaseOrder.getDocStatus());		
+			
+			// Purchase invoice
+			MInvoice invoice = new MInvoice(purchaseOrder, DictionaryIDs.C_DocType.AP_INVOICE.id, purchaseOrder.getDateOrdered());
+			invoice.setDocStatus(DocAction.STATUS_Drafted);
+			invoice.setDocAction(DocAction.ACTION_Complete);
+			invoice.saveEx();
+			
+			for (int i=0; i < noOfProducts; i++) {
+				MInvoiceLine piLine = new MInvoiceLine(invoice);
+				piLine.setOrderLine(poLineList.get(i));
+				piLine.setLine(10);
+				piLine.setProduct(productList.get(i));
+				piLine.setQty(poLineList.get(i).getQtyOrdered());
+				piLine.saveEx();
+			}
+			
+			info = MWorkflow.runDocumentActionWorkflow(invoice, DocAction.ACTION_Complete);
+			invoice.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, invoice.getDocStatus());
+			
+			if (!invoice.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), invoice.getAD_Client_ID(), MInvoice.Table_ID, invoice.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			}
+			invoice.load(getTrxName());
+			assertTrue(invoice.isPosted());
+			
+			// Material Receipt
+			MInOut receipt = new MInOut(purchaseOrder, DictionaryIDs.C_DocType.MM_RECEIPT.id, backDate2);
+			receipt.setDocStatus(DocAction.STATUS_Drafted);
+			receipt.setDocAction(DocAction.ACTION_Complete);
+			receipt.saveEx();
+			
+			for (int i=0; i < noOfProducts; i++) {
+				MInOutLine mrLine = new MInOutLine(receipt);
+				BigDecimal invoiceQty = poLineList.get(i).getQtyOrdered();
+				mrLine.setOrderLine(poLineList.get(i), 0, invoiceQty);
+				mrLine.setQty(invoiceQty);
+				mrLine.saveEx();
+			}
+			
+			info = MWorkflow.runDocumentActionWorkflow(receipt, DocAction.ACTION_Complete);
+			assertFalse(info.isError(), info.getSummary());
+			receipt.load(getTrxName());
+			assertEquals(DocAction.STATUS_Completed, receipt.getDocStatus());
+			if (!receipt.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), receipt.getAD_Client_ID(), receipt.get_Table_ID(), receipt.get_ID(), false, getTrxName());
+				assertNull(error, error);
+			} 
+			
+			MMatchInv[] miList = MMatchInv.getInvoice(Env.getCtx(), invoice.get_ID(), getTrxName());
+			assertEquals(noOfProducts, miList.length);
+			for (MMatchInv mi : miList) {
+				if (!mi.isPosted()) {
+					String error = DocumentEngine.postImmediate(Env.getCtx(), mi.getAD_Client_ID(), MMatchInv.Table_ID, mi.get_ID(), false, getTrxName());
+					assertTrue(error == null);
+				}
+				mi.load(getTrxName());
+				assertTrue(mi.isPosted());
+			}
+			
+			for (int i=0; i < noOfProducts; i++) {
+				MProduct product = productList.get(i);
+				product.set_TrxName(getTrxName());
+				MCost cost1 = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+				assertNotNull(cost1, "No MCost record found");			
+	 			assertEquals(poLineList.get(i).getQtyOrdered().setScale(2, RoundingMode.HALF_UP), cost1.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+				validateProductCostQty(ass, product);
+			}
+			
+			long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+			System.out.println("testLargeMRWithMultiProductLine(" + noOfProducts + ") took " + elapsedMs + "ms");
+			if (Boolean.getBoolean("idempiere.test.assertTiming"))
+				assertTrue(elapsedMs < 150000, "Expected under 150000ms, took " + elapsedMs + "ms");
+		} finally {
+			rollback();
+		}	
+	}
+	
+	/**
+	 * IDEMPIERE-7099 
+	 * Multiple invoice in same account date but different exchange rates of MR and invoice
+	 * PO Qty=2000, Price=100,000, Date1, Period1 (JPY)
+	 * MR Qty=2000, Price=100,000, Date1, Period1 - Stock/Cost Qty=2000
+	 * SH Qty=300, Date2, Period2 - Stock/Cost Qty=1700
+	 * PI1 Qty=200, Price=100,000, Date3, Period2 - Stock/Cost Qty=1700
+	 * PI2 Qty=1800, Price=100,000, Date3, Period2 - Stock/Cost Qty=1700
+	 */
+	@Test
+	public void testMultiInvoiceMRInDiffCurrency5() {
+		MAcctSchema[] ass = MAcctSchema.getClientAcctSchema(Env.getCtx(), getAD_Client_ID());
+		MClientInfo ci = MClientInfo.get(Env.getCtx(), getAD_Client_ID(), null); 
+		MAcctSchema as = ci.getMAcctSchema1();
+		
+		MCurrency usd = MCurrency.get(DictionaryIDs.C_Currency.USD.id);
+		MCurrency euro = MCurrency.get(DictionaryIDs.C_Currency.EUR.id);
+		MCurrency yen = MCurrency.get(DictionaryIDs.C_Currency.JPY.id);
+		int C_ConversionType_ID = DictionaryIDs.C_ConversionType.COMPANY.id;
+
+		Timestamp today = TimeUtil.getDay(System.currentTimeMillis());
+		Calendar cal = Calendar.getInstance();
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -3);
+		Timestamp backDate1 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -2);
+		Timestamp backDate2 = new Timestamp(cal.getTimeInMillis());
+		cal.setTimeInMillis(today.getTime());
+		cal.add(Calendar.DAY_OF_MONTH, -1);
+		Timestamp backDate3 = new Timestamp(cal.getTimeInMillis());
+		
+		BigDecimal crate1 = new BigDecimal("0.000041344079"); // divide rate=24187.26
+		BigDecimal crate2 = new BigDecimal("0.000041487957"); // divide rate=24103.38
+
+		BigDecimal crate3 = new BigDecimal("0.000048283567"); // divide rate=20710.98
+		BigDecimal crate4 = new BigDecimal("0.000048455575"); // divide rate=20637.46
+ 
+		BigDecimal crate5 = new BigDecimal("0.85");
+		BigDecimal crate6 = new BigDecimal("0.85");
+
+		try (MockedStatic<MProduct> productMock = mockStatic(MProduct.class);
+				MockedStatic<MConversionRate> conversionRateMock = ConversionRateHelper.mockStatic();
+				MockedStatic<MPriceList> priceListMock = mockStatic(MPriceList.class)) {
+			validateAcctSchema(ass);
+			
+			mockGetRate(conversionRateMock, yen, usd, C_ConversionType_ID, backDate1, crate1);
+			mockGetRate(conversionRateMock, yen, usd, C_ConversionType_ID, backDate2, crate1);
+			mockGetRate(conversionRateMock, yen, usd, C_ConversionType_ID, backDate3, crate2);
+			mockGetRate(conversionRateMock, yen, euro, C_ConversionType_ID, backDate1, crate3);
+			mockGetRate(conversionRateMock, yen, euro, C_ConversionType_ID, backDate2, crate3);
+			mockGetRate(conversionRateMock, yen, euro, C_ConversionType_ID, backDate3, crate4);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate1, crate5);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate2, crate5);
+			mockGetRate(conversionRateMock, euro, usd, 0, backDate3, crate6);
+			
+			MProduct product = new MProduct(Env.getCtx(), 0, getTrxName());
+			product.setM_Product_Category_ID(DictionaryIDs.M_Product_Category.STANDARD.id);
+			product.setName("testMultiInvoiceMRInDiffCurrency5");
+			product.setProductType(MProduct.PRODUCTTYPE_Item);
+			product.setIsStocked(true);
+			product.setIsSold(true);
+			product.setIsPurchased(true);
+			product.setC_UOM_ID(DictionaryIDs.C_UOM.EACH.id);
+			product.setC_TaxCategory_ID(DictionaryIDs.C_TaxCategory.STANDARD.id);
+			product.saveEx();
+			product.set_TrxName(getTrxName());
+			mockProductGet(productMock, product);
+			
+			MPriceList priceList = new MPriceList(Env.getCtx(), 0, getTrxName());
+			priceList.setName("Purchase JPY " + System.currentTimeMillis());
+			priceList.setC_Currency_ID(yen.getC_Currency_ID());
+			priceList.setPricePrecision(yen.getStdPrecision());
+			priceList.saveEx();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), anyInt(), any())).thenCallRealMethod();
+			priceListMock.when(() -> MPriceList.get(any(Properties.class), eq(priceList.get_ID()), any())).thenReturn(priceList);
+			
+			MPriceListVersion plv = new MPriceListVersion(priceList);
+			plv.setM_DiscountSchema_ID(DictionaryIDs.M_DiscountSchema.PURCHASE_2001.id); // Purchase 2001
+			plv.setValidFrom(backDate1);
+			plv.saveEx();
+			
+			MProductPrice pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(plv.getM_PriceList_Version_ID());
+			pp.setM_Product_ID(product.get_ID());
+			BigDecimal purchasePrice = new BigDecimal("100000");
+			pp.setPriceStd(purchasePrice);
+			pp.setPriceList(purchasePrice);
+			pp.saveEx();
+						
+			pp = new MProductPrice(Env.getCtx(), 0, getTrxName());
+			pp.setM_PriceList_Version_ID(DictionaryIDs.M_PriceList_Version.STANDARD_2003.id);
+			pp.setM_Product_ID(product.get_ID());
+			BigDecimal salesPrice = new BigDecimal("20");
+			pp.setPriceStd(salesPrice);
+			pp.setPriceList(salesPrice);
+			pp.saveEx();
+			
+			// Purchase Order
+			MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
+			order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.SEED_FARM.id));
+			order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
+			order.setM_PriceList_ID(priceList.getM_PriceList_ID());
+			order.setC_Currency_ID(priceList.getC_Currency_ID());
+			order.setC_ConversionType_ID(C_ConversionType_ID);
+			order.setIsSOTrx(false);
+			order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
+			order.setDocStatus(DocAction.STATUS_Drafted);
+			order.setDocAction(DocAction.ACTION_Complete);
+			order.setDateAcct(backDate1);
+			order.setDateOrdered(backDate1);
+			order.setDatePromised(backDate1);		
+			order.saveEx();
+
+			MOrderLine orderLine = new MOrderLine(order);
+			orderLine.setLine(10);
+			orderLine.setProduct(product);
+			BigDecimal purchaseQty = new BigDecimal(2000);
+			orderLine.setQty(purchaseQty);
+			orderLine.setDatePromised(backDate1);
+			orderLine.setPrice(purchasePrice);
+			orderLine.saveEx();
+			
+			ProcessInfo info = MWorkflow.runDocumentActionWorkflow(order, DocAction.ACTION_Complete);
+			order.load(getTrxName());
+			assertFalse(info.isError(), info.getSummary());
+			assertEquals(DocAction.STATUS_Completed, order.getDocStatus());
+			
+			// MR
+			createMRForPO(orderLine, backDate1, purchaseQty);
+			product.set_TrxName(getTrxName());
+			MCost cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");
+ 			assertEquals(purchaseQty.setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+			
+			// SH
+			BigDecimal salesQty = new BigDecimal(300);
+			createSOAndSHForProduct(backDate2, product.get_ID(), salesQty, salesPrice);
+			product.set_TrxName(getTrxName());
+			cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");
+ 			assertEquals(purchaseQty.subtract(salesQty).setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+			
+			// PI1
+			BigDecimal invoiceQty1 = new BigDecimal(200);
+			createInvoiceForPO(orderLine, backDate3, invoiceQty1);
+			product.set_TrxName(getTrxName());
+			cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");
+ 			assertEquals(purchaseQty.subtract(salesQty).setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+
+			// PI2
+			BigDecimal invoiceQty2 = new BigDecimal(1800);
+			createInvoiceForPO(orderLine, backDate3, invoiceQty2);
+			product.set_TrxName(getTrxName());
+			cost = product.getCostingRecord(as, getAD_Org_ID(), 0, as.getCostingMethod());
+			assertNotNull(cost, "No MCost record found");
+ 			assertEquals(purchaseQty.subtract(salesQty).setScale(2, RoundingMode.HALF_UP), cost.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			validateProductCostQty(ass, product);
+		} finally {
+			rollback();
 		}
 	}
 	
@@ -9776,10 +13698,14 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		
 		return product;		
 	}
-		
+	
 	private MInOutLine createPOAndMRForProduct(Timestamp acctDate, int productId, BigDecimal qty, BigDecimal price) {
+		return createPOAndMRForProduct(acctDate, productId, 0, qty, price);
+	}
+		
+	private MInOutLine createPOAndMRForProduct(Timestamp acctDate, int productId, int asiId, BigDecimal qty, BigDecimal price) {
 		MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-		order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+		order.setBPartner(TestBPartners.getPatio());
 		order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.PURCHASE_ORDER.id);
 		order.setIsSOTrx(false);
 		order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9793,6 +13719,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		MOrderLine orderLine = new MOrderLine(order);
 		orderLine.setLine(10);
 		orderLine.setProduct(new MProduct(Env.getCtx(), productId, getTrxName()));
+		if (asiId > 0)
+			orderLine.setM_AttributeSetInstance_ID(asiId);
 		orderLine.setQty(qty);
 		orderLine.setDatePromised(acctDate);
 		if (price != null)
@@ -9811,6 +13739,8 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 
 		MInOutLine receiptLine = new MInOutLine(receipt);
 		receiptLine.setOrderLine(orderLine, 0, qty);
+		if (asiId > 0)
+			receiptLine.setM_AttributeSetInstance_ID(asiId);
 		receiptLine.setQty(qty);
 		receiptLine.saveEx();
 
@@ -9830,7 +13760,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 	
 	private MInOutLine createSOAndSHForProduct(Timestamp acctDate, int productId, BigDecimal qty, BigDecimal price) {
 		MOrder order = new MOrder(Env.getCtx(), 0, getTrxName());
-		order.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id));
+		order.setBPartner(TestBPartners.getJoeBlock());
 		order.setC_DocTypeTarget_ID(DictionaryIDs.C_DocType.STANDARD_ORDER.id);
 		order.setIsSOTrx(true);
 		order.setSalesRep_ID(DictionaryIDs.AD_User.GARDEN_ADMIN.id);
@@ -9881,7 +13811,7 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 	
 	private MInvoiceLine createLandedCost(MInOutLine receiptLine, Timestamp acctDate, BigDecimal price, boolean forProduct) {
 		MInvoice invoice = new MInvoice(Env.getCtx(), 0, getTrxName());
-		invoice.setBPartner(MBPartner.get(Env.getCtx(), DictionaryIDs.C_BPartner.PATIO.id));
+		invoice.setBPartner(TestBPartners.getPatio());
 		invoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
 		invoice.setDocStatus(DocAction.STATUS_Drafted);
 		invoice.setDocAction(DocAction.ACTION_Complete);
@@ -10086,6 +14016,59 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 		return invoiceLine;
 	}
 	
+	/**
+	 * Create AP invoice with a line for the receipt line and a second line for a product that is not received
+	 * @return invoice line of the receipt line
+	 */
+	private MInvoiceLine createInvoiceForMRAndProduct(MInOutLine receiptLine, BigDecimal price, int unreceivedProductId, BigDecimal unreceivedPrice) {
+		MInOut receipt = receiptLine.getParent();
+		MInvoice invoice = new MInvoice(receipt, receipt.getMovementDate());
+		invoice.setC_DocTypeTarget_ID(MDocType.DOCBASETYPE_APInvoice);
+		invoice.setDocStatus(DocAction.STATUS_Drafted);
+		invoice.setDocAction(DocAction.ACTION_Complete);
+		invoice.saveEx();
+
+		MInvoiceLine invoiceLine = new MInvoiceLine(invoice);
+		invoiceLine.setM_InOutLine_ID(receiptLine.get_ID());
+		invoiceLine.setLine(10);
+		invoiceLine.setProduct(receiptLine.getProduct());
+		invoiceLine.setQty(receiptLine.getMovementQty());
+		invoiceLine.setPrice(price);
+		invoiceLine.saveEx();
+
+		MInvoiceLine unreceivedLine = new MInvoiceLine(invoice);
+		unreceivedLine.setLine(20);
+		unreceivedLine.setProduct(new MProduct(Env.getCtx(), unreceivedProductId, getTrxName()));
+		unreceivedLine.setQty(BigDecimal.ONE);
+		unreceivedLine.setPrice(unreceivedPrice);
+		unreceivedLine.saveEx();
+
+		ProcessInfo info = MWorkflow.runDocumentActionWorkflow(invoice, DocAction.ACTION_Complete);
+		invoice.load(getTrxName());
+		assertFalse(info.isError(), info.getSummary());
+		assertEquals(DocAction.STATUS_Completed, invoice.getDocStatus());
+		if (!invoice.isPosted()) {
+			String error = DocumentEngine.postImmediate(Env.getCtx(), invoice.getAD_Client_ID(), MInvoice.Table_ID, invoice.get_ID(), false, getTrxName());
+			assertTrue(error == null, error);
+		}
+		invoice.load(getTrxName());
+		assertTrue(invoice.isPosted());
+
+		MMatchInv[] miList = MMatchInv.getInvoiceLine(Env.getCtx(), invoiceLine.get_ID(), getTrxName());
+		assertEquals(1, miList.length, "Unexpected number of MMatchInv for invoice line");
+		for (MMatchInv mi : miList) {
+			if (!mi.isPosted()) {
+				String error = DocumentEngine.postImmediate(Env.getCtx(), mi.getAD_Client_ID(), MMatchInv.Table_ID, mi.get_ID(), false, getTrxName());
+				assertTrue(error == null, error);
+			}
+			mi.load(getTrxName());
+			assertTrue(mi.isPosted());
+		}
+		assertEquals(0, MMatchInv.getInvoiceLine(Env.getCtx(), unreceivedLine.get_ID(), getTrxName()).length, "Unexpected MMatchInv for invoice line without receipt");
+
+		return invoiceLine;
+	}
+
 	private MInvoiceLine createInvoiceForPO(MOrderLine orderLine, Timestamp invoiceDate, BigDecimal qty) {
 		MOrder order = orderLine.getParent();
 		MInvoice invoice = new MInvoice(order, DictionaryIDs.C_DocType.AP_INVOICE.id, invoiceDate);
@@ -10202,33 +14185,31 @@ public class BackDateAveragePOCostingTest extends AbstractTestCase {
 			assertNotNull(cd.getBackDateProcessedOn(), "Unexpected MCostDetail DateBackDateProcess");
 	}
 	
-	private int[] configureAcctSchema(MAcctSchema[] ass) {
+	private void validateAcctSchema(MAcctSchema[] ass) {
 		final int MIN_BACK_DATE_DAY = 7;
-		int[] backDateDays = new int[ass.length];
 		for (int i = 0; i < ass.length; i++) {
 			MAcctSchema as = ass[i];
-			assertEquals(as.getCostingMethod(), MCostElement.COSTINGMETHOD_AveragePO, "Default costing method not Average PO");
-			
-			int backDateDay = as.getBackDateDay();
-			if (backDateDay < MIN_BACK_DATE_DAY) {
-				String sql = "UPDATE C_AcctSchema SET BackDateDay=? WHERE C_AcctSchema_ID=?";
-				DB.executeUpdate(sql, new Object[] {MIN_BACK_DATE_DAY, as.getC_AcctSchema_ID()}, false, null);
-				as.load(null);
-			}
-			
+			assertEquals(MCostElement.COSTINGMETHOD_AveragePO, as.getCostingMethod(), "Default costing method not Average PO");
 			assertTrue(as.getBackDateDay() >= MIN_BACK_DATE_DAY, "Unexpected MAcctSchema BackDateDay");
-			backDateDays[i] = backDateDay < MIN_BACK_DATE_DAY ? backDateDay : -1;
 		}
-		return backDateDays;
 	}
 	
 	private void validateProductCostQty(MAcctSchema[] ass, MProduct product) {
+		BigDecimal currentQty = null;
 		for (MAcctSchema as : ass) {
 			MCost cost1 = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_AveragePO);
 			MCost cost2 = product.getCostingRecord(as, getAD_Org_ID(), 0, MCostElement.COSTINGMETHOD_StandardCosting);
 			assertNotNull(cost1, "No MCost record found");
 			assertNotNull(cost2, "No MCost record found");			
 			assertEquals(cost1.getCurrentQty().setScale(2, RoundingMode.HALF_UP), cost2.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity");
+			
+			if (currentQty == null)
+				currentQty = cost1.getCurrentQty();
+			else
+				assertEquals(currentQty.setScale(2, RoundingMode.HALF_UP), cost1.getCurrentQty().setScale(2, RoundingMode.HALF_UP), "Unexpected current quantity across accounting schemas");
+			
+			List<MCostDetail> cds = MCostDetail.list(Env.getCtx(), "M_Product_ID=? AND Processed='N'", product.get_ID(), 0, as.getC_AcctSchema_ID(), getTrxName());
+			assertTrue(cds.isEmpty(), "Found unprocessed MCostDetail rows for product=" + product.get_ID() + ", acctSchema=" + as.getC_AcctSchema_ID());
 		}
 	}
 	

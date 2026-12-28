@@ -374,6 +374,8 @@ public class DB_Oracle implements AdempiereDatabase
      */
     public String convertStatement (String oraStatement)
     {
+    	// IDEMPIERE-7023 hook: apply ISQLStatementRewriter providers (if any)
+    	oraStatement = org.compiere.dbPort.SQLStatementRewriterProvider.rewriteStatements(oraStatement);
     	Convert.logMigrationScript(oraStatement, null);
 		if (SystemProperties.isDBDebug()) {
 			String filterOrDebug = SystemProperties.getDBDebugFilter();
@@ -621,27 +623,44 @@ public class DB_Oracle implements AdempiereDatabase
 			boolean autoCommit, int transactionIsolation)
 					throws Exception
 	{
-		Connection conn = null;
+		Connection conn = getCachedConnection(connection);
+		try
+		{
+			if (conn.getTransactionIsolation() != transactionIsolation)
+				conn.setTransactionIsolation(transactionIsolation);
+			if (conn.getAutoCommit() != autoCommit)
+				conn.setAutoCommit(autoCommit);
+			return conn;
+		}
+		catch (Exception e)
+		{
+			try
+			{
+				conn.close();
+			}
+			catch (Exception ignored)
+			{
+			}
+			throw e;
+		}
+	}	//	getCachedConnection
 
+	/**
+	 * 	Get Cached Connection without applying auto commit or transaction isolation.
+	 *	@param connection connection
+	 *	@return Connection
+	 *	@throws Exception
+	 */
+	@Override
+	public Connection getCachedConnection (CConnection connection) throws Exception
+	{
 		if (m_ds == null)
 			getDataSource(connection);
-
 
 		// If HikariCP has no available free connection this call will block until either
 		// a connection becomes available or the configured 'connectionTimeout' value is
 		// reached (after which a SQLException is thrown).
-		conn = m_ds.getConnection();
-
-		if (conn.getTransactionIsolation() != transactionIsolation)
-		{
-			conn.setTransactionIsolation(transactionIsolation);
-		}
-		if (conn.getAutoCommit() != autoCommit) 
-		{
-			conn.setAutoCommit(autoCommit);
-		}
-
-		return conn;
+		return m_ds.getConnection();
 	}	//	getCachedConnection
 
     /**
@@ -907,6 +926,11 @@ public class DB_Oracle implements AdempiereDatabase
 	}							
 
 	@Override
+	public boolean isInsertReturningSupported() {
+		return false;
+	}
+
+	@Override
 	public boolean forUpdate(PO po, int timeout) {
     	//only can lock for update if using trx
     	if (po.get_TrxName() == null)
@@ -1013,20 +1037,32 @@ public class DB_Oracle implements AdempiereDatabase
 	
 	@Override
 	public String intersectClauseForCSV(String columnName, String csv, boolean isNotClause) {
-		StringBuilder builder = new StringBuilder();
-		builder.append("toTableOfVarchar2(")
-			.append(columnName)
-			.append(")");
-		builder.append(" MULTISET INTERSECT ")
-			.append("toTableOfVarchar2(")
-			.append(DB.TO_STRING(csv)).append(") IS ");
-		
-		if(!isNotClause)
-			builder.append("NOT "); 
-			
-		builder.append("EMPTY");
-		
-		return builder.toString();
+	    StringBuilder builder = new StringBuilder();
+
+	    if (isNotClause) {
+	        builder.append("(");
+	    }
+
+	    builder.append("toTableOfVarchar2(")
+	        .append(columnName)
+	        .append(")");
+	    builder.append(" MULTISET INTERSECT ")
+	        .append("toTableOfVarchar2(")
+	        .append(DB.TO_STRING(csv))
+	        .append(") IS ");
+
+	    if (!isNotClause)
+	        builder.append("NOT ");
+
+	    builder.append("EMPTY");
+
+	    if (isNotClause) {
+	        builder.append(" OR ")
+	            .append(columnName)
+	            .append(" IS NULL)");
+	    }
+
+	    return builder.toString();
 	}
 
 	@Override
@@ -1036,19 +1072,30 @@ public class DB_Oracle implements AdempiereDatabase
 	
 	@Override
 	public SQLFragment intersectFilterForCSV(String columnName, String csv, boolean isNotClause) {
-		StringBuilder builder = new StringBuilder();
-		builder.append("toTableOfVarchar2(")
-			.append(columnName)
-			.append(")");
-		builder.append(" MULTISET INTERSECT ")
-			.append("toTableOfVarchar2(?) IS ");
-		
-		if(!isNotClause)
-			builder.append("NOT "); 
-			
-		builder.append("EMPTY");
+	    StringBuilder builder = new StringBuilder();
 
-		return new SQLFragment(builder.toString(), List.of(csv));
+	    if (isNotClause) {
+	        builder.append("(");
+	    }
+
+	    builder.append("toTableOfVarchar2(")
+	        .append(columnName)
+	        .append(")");
+	    builder.append(" MULTISET INTERSECT ")
+	        .append("toTableOfVarchar2(?) IS ");
+
+	    if (!isNotClause)
+	        builder.append("NOT ");
+
+	    builder.append("EMPTY");
+
+	    if (isNotClause) {
+	        builder.append(" OR ")
+	            .append(columnName)
+	            .append(" IS NULL)");
+	    }
+
+	    return new SQLFragment(builder.toString(), List.of(csv));
 	}
 	
 	@Override
@@ -1268,6 +1315,6 @@ public class DB_Oracle implements AdempiereDatabase
 
 	@Override
 	public String TO_Blob(byte[] blob) {
-		return "HEXTORAW('"+HexFormat.of().formatHex(blob)+"')";
+		return "HEXTORAW("+(blob.length == 0 ? "''" : DB.TO_STRING(HexFormat.of().formatHex(blob)))+")";
 	}
 }   //  DB_Oracle

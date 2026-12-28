@@ -62,8 +62,6 @@ import org.adempiere.model.IShipmentProcessor;
 import org.adempiere.model.ITaxProvider;
 import org.adempiere.model.MShipperFacade;
 import org.adempiere.model.ProductPriceValidator;
-import org.compiere.acct.Doc;
-import org.compiere.acct.DocManager;
 import org.compiere.db.AdempiereDatabase;
 import org.compiere.db.Database;
 import org.compiere.impexp.BankStatementLoaderInterface;
@@ -123,7 +121,8 @@ import org.compiere.util.ReplenishInterface;
 import org.compiere.util.TimeUtil;
 import org.compiere.wf.MWorkflow;
 import org.eevolution.model.CalloutBOM;
-import org.idempiere.cache.ImmutableIntPOCache;
+import org.idempiere.acct.doc.Doc;
+import org.idempiere.acct.doc.DocManager;
 import org.idempiere.fa.service.api.DepreciationFactoryLookupDTO;
 import org.idempiere.fa.service.api.IDepreciationMethod;
 import org.idempiere.fa.service.api.IDepreciationMethodFactory;
@@ -198,8 +197,8 @@ public class CacheTest extends AbstractTestCase {
 	@SuppressWarnings({"unchecked"})
 	@Test
 	public void testPOCacheAfterUpdate() throws InterruptedException {
-		int mulch = 137;
-		int oak = 123;
+		int mulch = DictionaryIDs.M_Product.MULCH.id;
+		int oak = DictionaryIDs.M_Product.OAK.id;
 		//init cache
 		MProduct p1 = MProduct.get(Env.getCtx(), mulch);
 		CCache<Integer, MProduct> pc = (CCache<Integer, MProduct>) findByTableNameAndKey(MProduct.Table_Name, mulch);
@@ -253,10 +252,24 @@ public class CacheTest extends AbstractTestCase {
 		p3.setC_UOM_ID(p1.getC_UOM_ID());
 		p3.setC_TaxCategory_ID(p1.getC_TaxCategory_ID());
 		p3.saveEx();
+		commit();
+		int testProductId = p3.getM_Product_ID();
+
+		// get after p3 insert, miss should increase
+		miss = pc.getMiss();
+		MProduct p3a = MProduct.get(Env.getCtx(), testProductId, getTrxName());
+		assertEquals(p3a.getM_Product_ID(), testProductId);
+		assertTrue(pc.getMiss() > miss, "First get of just saved test product, cache miss should increase");
 		
 		p3.deleteEx(true);
 		commit();
-		
+
+		Thread.sleep(500);
+		miss = pc.getMiss();
+		p3a = MProduct.get(Env.getCtx(), testProductId);
+		assertNull(p3a);
+		assertTrue(pc.getMiss() > miss, "Get of just deleted test product, cache miss should increase");
+
 		//cache for p2 not effected by p3 delete, hit should increase
 		hit = pc.getHit();
 		p2 = MProduct.get(Env.getCtx(), oak);
@@ -936,25 +949,6 @@ public class CacheTest extends AbstractTestCase {
 		}
 	}
 	
-	@Test
-	public void testExpire() {
-		ImmutableIntPOCache<Integer,MProduct> cache	= new ImmutableIntPOCache<Integer,MProduct>(MProduct.Table_Name, 40, 1);	//1 minutes
-		cache.put(DictionaryIDs.M_Product.AZALEA_BUSH.id, new MProduct(Env.getCtx(), DictionaryIDs.M_Product.AZALEA_BUSH.id, null));
-		cache.put(DictionaryIDs.M_Product.P_CHAIR.id, new MProduct(Env.getCtx(), DictionaryIDs.M_Product.P_CHAIR.id, null));
-		
-		for(int i = 0; i < 2; i++) {
-			assertNotNull(cache.get(DictionaryIDs.M_Product.P_CHAIR.id), "Unexpected expire of cache item after " + i + " access");
-			try {
-				Thread.sleep(35*1000); //35 seconds
-			} catch (InterruptedException e) {}
-		}
-		
-		assertNotNull(cache.get(DictionaryIDs.M_Product.P_CHAIR.id), "Cache item expire despite being access recently");
-		assertNull(cache.get(DictionaryIDs.M_Product.AZALEA_BUSH.id), "Cache item not expire despite not being access for more than 1 minutes");
-		
-		CacheMgt.get().unregister(cache);
-	}
-
 	@Test
 	public void testNullKey() {
 		CCache<String, String> testCache = new CCache<String, String>(null, "Test_Cache", 10, 60, false);

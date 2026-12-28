@@ -119,6 +119,18 @@ implements Evaluatee
 	}
 
 	/**
+	 * Get the typed value of a column in the row of this context
+	 * @param columnName column name
+	 * @return value of the column in the row of this context, null if the tab has no field for the column
+	 */
+	public Object getValue(String columnName)
+	{
+		if (gridTab.getField(columnName) == null)
+			return null;
+		return gridTab.getValue(getRow(), columnName);
+	}
+
+	/**
 	 * @return current row
 	 */
 	private int getRow() {
@@ -279,7 +291,8 @@ implements Evaluatee
 	@Override
 	public String get_ValueAsString(String variableName)
 	{
-		DefaultEvaluatee evaluatee = new DefaultEvaluatee(gridTab, windowNo, -1);
+		// Do not use gridTab as data provider since it does not has the row context
+		DefaultEvaluatee evaluatee = new DefaultEvaluatee((GridTab)null, windowNo, gridTab.getTabNo());
 		return evaluatee.get_ValueAsString(this, variableName);
 	}
 }

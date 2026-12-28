@@ -24,7 +24,6 @@ import java.util.Date;
 import java.util.Properties;
 import java.util.logging.Level;
 
-import org.compiere.Adempiere;
 import org.compiere.util.CCache;
 import org.compiere.util.CLogger;
 import org.compiere.util.CacheMgt;
@@ -47,7 +46,7 @@ public class MSysConfig extends X_AD_SysConfig
 	/**
 	 * 
 	 */
-	private static final long serialVersionUID = -2345815648281241687L;
+	private static final long serialVersionUID = -7248672831062232473L;
 
 	/** Constant for Predefine System Configuration Names (in alphabetical order) */
 	
@@ -75,6 +74,7 @@ public class MSysConfig extends X_AD_SysConfig
     public static final String ATTACHMENT_SAVE_LIST_IN_AD_ATTACHMENTFILE = "ATTACHMENT_SAVE_LIST_IN_AD_ATTACHMENTFILE";
     public static final String ATTACH_NOTIFY_2PACK = "ATTACH_NOTIFY_2PACK";
     public static final String AUTO_ASSIGN_ROLE_TO_CREATOR_USER = "AUTO_ASSIGN_ROLE_TO_CREATOR_USER";
+    public static final String AUTO_PRODUCE_NESTED_BOM = "AUTO_PRODUCE_NESTED_BOM";
     public static final String AUTOMATIC_PACKIN_FOLDERS = "AUTOMATIC_PACKIN_FOLDERS";
     public static final String AUTOMATIC_PACKIN_INITIAL_DELAY = "AUTOMATIC_PACKIN_INITIAL_DELAY";
     public static final String AUTOMATIC_PACKIN_PROCESSING = "AUTOMATIC_PACKIN_PROCESSING";
@@ -94,6 +94,11 @@ public class MSysConfig extends X_AD_SysConfig
     public static final String CHART_MIN_WIDTH_6_PERIOD = "CHART_MIN_WIDTH_6_PERIOD";
     public static final String CHECK_CREDIT_ON_CASH_POS_ORDER = "CHECK_CREDIT_ON_CASH_POS_ORDER";
     public static final String CHECK_CREDIT_ON_PREPAY_ORDER = "CHECK_CREDIT_ON_PREPAY_ORDER";
+    public static final String CHECK_PURCHASE_PRICE_LIST_FOR_ZERO_COST_POSTING = "CHECK_PURCHASE_PRICE_LIST_FOR_ZERO_COST_POSTING";
+    public static final String CHECK_ZERO_COST_PO_FOR_ZERO_COST_POSTING = "CHECK_ZERO_COST_PO_FOR_ZERO_COST_POSTING";
+    public static final String CHECK_ZERO_COST_PRODUCTION_FOR_ZERO_COST_POSTING = "CHECK_ZERO_COST_PRODUCTION_FOR_ZERO_COST_POSTING";
+    public static final String CKEDITOR_FILE_CONFIG = "CKEDITOR_FILE_CONFIG";
+    public static final String CKEDITOR_FILE_CONFIG_MIN = "CKEDITOR_FILE_CONFIG_MIN";
     public static final String CLIENT_ACCOUNTING = "CLIENT_ACCOUNTING";
 	public static final String COPY_TENANT_BATCH_FLUSH_SIZE = "COPY_TENANT_BATCH_FLUSH_SIZE";
     public static final String CSV_EXPORT_SANITIZATION = "CSV_EXPORT_SANITIZATION";
@@ -112,6 +117,8 @@ public class MSysConfig extends X_AD_SysConfig
     public static final String DPViews_ShowInfoSchedule = "DPViews_ShowInfoSchedule";
     public static final String EMAIL_NOTIFY_2PACK = "EMAIL_NOTIFY_2PACK";
     public static final String EMAIL_SERVER_START_ENABLED = "EMAIL_SERVER_START_ENABLED";
+    public static final String EMAIL_SERVER_START_MAILTEXT_ID = "EMAIL_SERVER_START_MAILTEXT_ID";
+    public static final String EMAIL_SERVER_START_RECIPIENT = "EMAIL_SERVER_START_RECIPIENT";
     public static final String EMAIL_TEST_MAILTEXT_ID = "EMAIL_TEST_MAILTEXT_ID";
     public static final String ENABLE_PAYMENTBOX_BUTTON = "ENABLE_PAYMENTBOX_BUTTON";
     public static final String ENABLE_SSO = "ENABLE_SSO";
@@ -119,6 +126,7 @@ public class MSysConfig extends X_AD_SysConfig
     public static final String ENABLE_SSO_IDEMPIERE_MONITOR = "ENABLE_SSO_IDEMPIERE_MONITOR";
 	public static final String SSO_SHOW_LOGINPAGE = "SSO_SHOW_LOGINPAGE";
     public static final String EXPORT_BLOB_COLUMN_FOR_INSERT = "EXPORT_BLOB_COLUMN_FOR_INSERT";
+    public static final String EXPORT_EXCEL_FUNCTION = "EXPORT_EXCEL_FUNCTION";
     public static final String FEEDBACK_EMAIL_CC = "FEEDBACK_EMAIL_CC";
     public static final String FEEDBACK_EMAIL_TO = "FEEDBACK_EMAIL_TO";
     public static final String FORCE_POSTING_PRIOR_TO_PERIOD_CLOSE = "FORCE_POSTING_PRIOR_TO_PERIOD_CLOSE";
@@ -141,6 +149,7 @@ public class MSysConfig extends X_AD_SysConfig
     public static final String JASPER_SWAP_MAX_PAGES = "JASPER_SWAP_MAX_PAGES";
     public static final String LABEL_AUTOMATIC_COLOR = "LABEL_AUTOMATIC_COLOR";
     public static final String LASTRUN_RECORD_COUNT = "LASTRUN_RECORD_COUNT";
+    public static final String LAZY_GENERATE_DOCUMENTNO_FROM_SEQUENCE = "LAZY_GENERATE_DOCUMENTNO_FROM_SEQUENCE";
     public static final String LDAP_TYPE = "LDAP_TYPE";
     public static final String LOCATION_MAPS_DESTINATION_ADDRESS = "LOCATION_MAPS_DESTINATION_ADDRESS";
     public static final String LOCATION_MAPS_ROUTE_PREFIX = "LOCATION_MAPS_ROUTE_PREFIX";
@@ -173,9 +182,18 @@ public class MSysConfig extends X_AD_SysConfig
     public static final String MONITOR_MAX_WAIT_FOR_CLUSTER_IN_SECONDS = "MONITOR_MAX_WAIT_FOR_CLUSTER_IN_SECONDS";
 	public static final String MROLE_GETDEFAULT_RETURNS_NULL_WHEN_NO_CONTEXT = "MROLE_GETDEFAULT_RETURNS_NULL_WHEN_NO_CONTEXT";
     public static final String MSEQUENCE_GETNEXT_TIMEOUT = "MSEQUENCE_GETNEXT_TIMEOUT";
+    public static final String MSTORAGEONHAND_LOCK_TIMEOUT = "MSTORAGEONHAND_LOCK_TIMEOUT";
     public static final String OAUTH2_USE_ACCESS_TOKEN_UPN_ON_MICROSOFT_PROVIDER = "OAUTH2_USE_ACCESS_TOKEN_UPN_ON_MICROSOFT_PROVIDER";
     public static final String OAUTH2_USE_ID_TOKEN_PREF_USERNAME_ON_MS_PROVIDER = "OAUTH2_USE_ID_TOKEN_PREF_USERNAME_ON_MS_PROVIDER";
+    public static final String ORACLE_SET_STRING_MAX_LENGTH = "ORACLE_SET_STRING_MAX_LENGTH";
 	public static final String ORDER_COLUMNS_TO_COPY_TO_NOT_COMPLETED_INVOICES = "ORDER_COLUMNS_TO_COPY_TO_NOT_COMPLETED_INVOICES";
+    public static final String PASSWORD_RESET_CODE_EXPIRY_MINUTES = "PASSWORD_RESET_CODE_EXPIRY_MINUTES";
+    public static final String PASSWORD_RESET_CODE_LENGTH = "PASSWORD_RESET_CODE_LENGTH";
+    public static final String PASSWORD_RESET_MAX_ATTEMPTS = "PASSWORD_RESET_MAX_ATTEMPTS";
+    public static final String PASSWORD_RESET_MAX_REQUESTS_PER_HOUR = "PASSWORD_RESET_MAX_REQUESTS_PER_HOUR";
+    public static final String PASSWORD_RESET_REQUEST_COOLDOWN_SECONDS = "PASSWORD_RESET_REQUEST_COOLDOWN_SECONDS";
+    public static final String PASSWORD_RESET_SERVICE_CLASS = "PASSWORD_RESET_SERVICE_CLASS";
+    public static final String PASSWORD_RESET_VERIFIED_TOKEN_EXPIRY_MINUTES = "PASSWORD_RESET_VERIFIED_TOKEN_EXPIRY_MINUTES";
     public static final String PAYMENT_OVERWRITE_DOCUMENTNO_WITH_CHECK_ON_PAYMENT = "PAYMENT_OVERWRITE_DOCUMENTNO_WITH_CHECK_ON_PAYMENT";
     public static final String PAYMENT_OVERWRITE_DOCUMENTNO_WITH_CHECK_ON_RECEIPT = "PAYMENT_OVERWRITE_DOCUMENTNO_WITH_CHECK_ON_RECEIPT";
     public static final String PAYMENT_OVERWRITE_DOCUMENTNO_WITH_CREDIT_CARD = "PAYMENT_OVERWRITE_DOCUMENTNO_WITH_CREDIT_CARD";
@@ -197,6 +215,7 @@ public class MSysConfig extends X_AD_SysConfig
     public static final String REPORT_SWAP_MAX_ROWS = "REPORT_SWAP_MAX_ROWS";
     public static final String SECURITY_DASHBOARD_LEGACY_KEY_WARNING = "SECURITY_DASHBOARD_LEGACY_KEY_WARNING";
     public static final String SHIPPING_DEFAULT_WEIGHT_PER_PACKAGE = "SHIPPING_DEFAULT_WEIGHT_PER_PACKAGE";
+    public static final String SHOW_REPORT_PARAMETER_IN_XLS_REPORT = "SHOW_REPORT_PARAMETER_IN_XLS_REPORT";
     public static final String STANDARD_REPORT_FOOTER_TRADEMARK_TEXT = "STANDARD_REPORT_FOOTER_TRADEMARK_TEXT";
     public static final String START_VALUE_BPLOCATION_NAME = "START_VALUE_BPLOCATION_NAME";
     public static final String SWING_LOGIN_ALLOW_REMEMBER_ME = "SWING_LOGIN_ALLOW_REMEMBER_ME";
@@ -224,6 +243,9 @@ public class MSysConfig extends X_AD_SysConfig
     public static final String VALIDATE_MATCHING_PRODUCT_ON_SHIPMENT = "VALIDATE_MATCHING_PRODUCT_ON_SHIPMENT";
     public static final String VALIDATE_MATCHING_TO_ORDERED_QTY = "VALIDATE_MATCHING_TO_ORDERED_QTY";
     public static final String WEBUI_LOGOURL = "WEBUI_LOGOURL";
+    public static final String XLS_VIEWER_READONLY_ATTACHMENT = "XLS_VIEWER_READONLY_ATTACHMENT";
+    public static final String XLS_VIEWER_READONLY_INFOWINDOW = "XLS_VIEWER_READONLY_INFOWINDOW";
+    public static final String XLS_VIEWER_READONLY_REPORT = "XLS_VIEWER_READONLY_REPORT";
     public static final String XLSX_EXPORT_USE_FAST_METHOD = "XLSX_EXPORT_USE_FAST_METHOD";
     public static final String ZK_ADVANCE_FIND_FILTER_COLUMN_LIST = "ZK_ADVANCE_FIND_FILTER_COLUMN_LIST";
     public static final String ZK_AUTO_SAVE_CHANGES = "ZK_AUTO_SAVE_CHANGES";
@@ -281,6 +303,7 @@ public class MSysConfig extends X_AD_SysConfig
     public static final String ZK_REPORT_TABLE_OUTPUT_TYPE = "ZK_REPORT_TABLE_OUTPUT_TYPE";
     public static final String ZK_ROOT_FOLDER_BROWSER = "ZK_ROOT_FOLDER_BROWSER";
     public static final String ZK_SEARCH_AUTO_COMPLETE_MAX_ROWS = "ZK_SEARCH_AUTO_COMPLETE_MAX_ROWS";
+	public static final String ZK_SEARCH_AUTO_COMPLETE_TIMEOUT = "ZK_SEARCH_AUTO_COMPLETE_TIMEOUT";
     public static final String ZK_SEQ_DEFAULT_VALUE_PANEL = "ZK_SEQ_DEFAULT_VALUE_PANEL";
 	public static final String ZK_SESSION_FINGERPRINT_CHECK_ACCEPT_LANGUAGE = "ZK_SESSION_FINGERPRINT_CHECK_ACCEPT_LANGUAGE";
 	public static final String ZK_SESSION_FINGERPRINT_CHECK_IP = "ZK_SESSION_FINGERPRINT_CHECK_IP";
@@ -295,6 +318,7 @@ public class MSysConfig extends X_AD_SysConfig
     public static final String ZK_THUMBNAIL_IMAGE_WIDTH = "ZK_THUMBNAIL_IMAGE_WIDTH";
     public static final String ZK_TOOLBAR_SHOW_MORE_VERTICAL = "ZK_TOOLBAR_SHOW_MORE_VERTICAL";
     public static final String ZK_USE_PDF_JS_VIEWER = "ZK_USE_PDF_JS_VIEWER";
+    public static final String ZK_USER_INITIALS_LENGTH = "ZK_USER_INITIALS_LENGTH";
     public static final String ZOOM_ACROSS_QUERY_TIMEOUT = "ZOOM_ACROSS_QUERY_TIMEOUT";
 
     /**
@@ -934,10 +958,9 @@ public class MSysConfig extends X_AD_SysConfig
 		if (success && newRecord && ! getName().endsWith("_NOCACHE")) {
 			// Clear cache of AD_SysConfig
 			// This is to clear the cache of AD_SysConfig when creating a new record
-			// the reset cache is being called on PO when a record is changed or deleted, but not on new
-			// NOTE also that reset the specific ID doesn't work because the MSysConfig cache holds a
-			//   String type, and CCache.reset(int) just call reset when the key is not an Integer
-			Adempiere.getThreadPoolExecutor().submit(() -> CacheMgt.get().reset(Table_Name));
+			// NOTE also that reset the specific ID doesn't work because the MSysConfig cache is
+			//   based on a key containing the client and org, so we need to reset the whole cache
+			CacheMgt.scheduleCacheReset(Table_Name, -1, false, get_TrxName());
 		}
 		return success;
 	}
@@ -945,7 +968,7 @@ public class MSysConfig extends X_AD_SysConfig
 	@Override
 	protected boolean afterDelete(boolean success) {
 		if (success && ! getName().endsWith("_NOCACHE")) {
-			Adempiere.getThreadPoolExecutor().submit(() -> CacheMgt.get().reset(Table_Name));
+			CacheMgt.scheduleCacheReset(Table_Name, -1, false, get_TrxName());
 		}
 		return success;
 	}

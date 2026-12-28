@@ -64,7 +64,7 @@ public class MUser extends X_AD_User implements ImmutablePOSupport
 	/**
 	 * 
 	 */
-	private static final long serialVersionUID = 9139076628293770170L;
+	private static final long serialVersionUID = -6859245449962102174L;
 
 	public static final String SAVING_MIGRATE_USER_PASSWORD_IF_NEEDED = "SavingMigrateUserPasswordIfNeeded";
 
@@ -500,8 +500,11 @@ public class MUser extends X_AD_User implements ImmutablePOSupport
 	 *	@param value
 	 *	@return lower case cleaned value
 	 */
-	private String cleanValue (String value)
+	public static String cleanValue (String value)
 	{
+		if (value == null)
+			return "";
+
 		char[] chars = value.toCharArray();
 		StringBuilder sb = new StringBuilder();
 		for (int i = 0; i < chars.length; i++)
@@ -1059,7 +1062,7 @@ public class MUser extends X_AD_User implements ImmutablePOSupport
 	/**
 	 * 	Get User that has roles (already authenticated)
 	 *	@param ctx context
-	 *	@param name name
+	 *	@param name name or email if USE_EMAIL_FOR_LOGIN=Y
 	 *	@return user or null
 	 */
 	public static MUser get(Properties ctx, String name) {
@@ -1185,6 +1188,22 @@ public class MUser extends X_AD_User implements ImmutablePOSupport
 			Arrays.stream(m_bpAccess).forEach(e -> e.markImmutable());
 		
 		return this;
+	}
+
+	/**
+	 * Get user initials from full name (e.g. "John Doe" -&gt; "JD")
+	 * @return up to 2 character initials, uppercase
+	 */
+	public String getInitials() {
+		if (Util.isEmpty(getName()))
+			return "?";
+		String[] parts = getName().trim().split("\\s+");
+		if (parts.length >= 2) {
+			int initialsLength = MSysConfig.getIntValue(MSysConfig.ZK_USER_INITIALS_LENGTH, 2, getAD_Client_ID());
+			if (initialsLength > 1)
+				return ("" + parts[0].charAt(0) + parts[parts.length - 1].charAt(0)).toUpperCase();
+		}
+		return ("" + parts[0].charAt(0)).toUpperCase();
 	}
 
 }	//	MUser

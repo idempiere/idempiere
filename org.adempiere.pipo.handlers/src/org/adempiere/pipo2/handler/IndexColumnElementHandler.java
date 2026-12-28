@@ -17,6 +17,7 @@ package org.adempiere.pipo2.handler;
 import java.util.List;
 
 import javax.xml.transform.sax.TransformerHandler;
+import org.adempiere.pipo2.IPackSerializer;
 
 import org.adempiere.pipo2.AbstractElementHandler;
 import org.adempiere.pipo2.Element;
@@ -27,6 +28,7 @@ import org.adempiere.pipo2.PoFiller;
 import org.adempiere.pipo2.ReferenceUtils;
 import org.adempiere.pipo2.exception.POSaveFailedException;
 import org.compiere.model.MIndexColumn;
+import org.compiere.model.MPackageImpDetail;
 import org.compiere.model.MTableIndex;
 import org.compiere.model.X_AD_Package_Imp_Detail;
 import org.compiere.util.Env;
@@ -50,6 +52,7 @@ public class IndexColumnElementHandler extends AbstractElementHandler {
 			}
 
 			List<String> excludes = defaultExcludeList(MIndexColumn.Table_Name);
+			excludes.add(MIndexColumn.COLUMNNAME_AD_TableIndex_ID);
 
 			MIndexColumn mIndexColumn = findPO(ctx, element);
 			if (mIndexColumn == null) {
@@ -68,7 +71,6 @@ public class IndexColumnElementHandler extends AbstractElementHandler {
 				
 				mIndexColumn = new MIndexColumn(ctx.ctx, 0, getTrxName(ctx));
 				mIndexColumn.setAD_TableIndex_ID(parentId);
-				excludes.add(MIndexColumn.COLUMNNAME_AD_TableIndex_ID);
 			}
 
 			PoFiller filler = new PoFiller(ctx, mIndexColumn, element, this);
@@ -79,7 +81,7 @@ public class IndexColumnElementHandler extends AbstractElementHandler {
 			excludes.add("AD_Column_ID");
 			int columnId = 0;
 			Element columnElement = element.properties.get("AD_Column_ID");
-			if (ReferenceUtils.isIDLookup(columnElement) || ReferenceUtils.isUUIDLookup(columnElement)) {
+			if (columnElement != null && (ReferenceUtils.isIDLookup(columnElement) || ReferenceUtils.isUUIDLookup(columnElement))) {
 				columnId = ReferenceUtils.resolveReferenceAsInt(ctx.ctx, columnElement, getTrxName(ctx));
 			}
 			if (columnId > 0)
@@ -97,9 +99,9 @@ public class IndexColumnElementHandler extends AbstractElementHandler {
 				String action = null;
 				if (!mIndexColumn.is_new()) {
 					backupRecord(ctx, impDetail.getAD_Package_Imp_Detail_ID(), MIndexColumn.Table_Name, mIndexColumn);
-					action = "Update";
+					action = MPackageImpDetail.ACTION_UPDATE;
 				} else {
-					action = "New";
+					action = MPackageImpDetail.ACTION_INSERT;
 				}
 				if (mIndexColumn.save(getTrxName(ctx)) == true) {
 					logImportDetail(ctx, impDetail, 1, mIndexColumn.toString(), mIndexColumn.get_ID(), action);
@@ -118,7 +120,7 @@ public class IndexColumnElementHandler extends AbstractElementHandler {
 	public void endElement(PIPOContext ctx, Element element) throws SAXException {		
 	}
 	
-	public void create(PIPOContext ctx, TransformerHandler document) throws SAXException {
+	public void create(PIPOContext ctx, IPackSerializer document) throws Exception {
 		int AD_IndexColumn_ID = Env.getContextAsInt(ctx.ctx, MIndexColumn.COLUMNNAME_AD_IndexColumn_ID);
 		MIndexColumn m_IndexColumn = new MIndexColumn(ctx.ctx, AD_IndexColumn_ID, getTrxName(ctx));
 
@@ -127,12 +129,12 @@ public class IndexColumnElementHandler extends AbstractElementHandler {
 
 		AttributesImpl atts = new AttributesImpl();
 		addTypeName(atts, "table");
-		document.startElement("", "", MIndexColumn.Table_Name, atts);
+		document.startElement(MIndexColumn.Table_Name, atts);
 		createIndexColumnBinding(ctx, document, m_IndexColumn);
-		document.endElement("", "", MIndexColumn.Table_Name);
+		document.endElement(MIndexColumn.Table_Name);
 	}
 
-	private void createIndexColumnBinding(PIPOContext ctx, TransformerHandler document, MIndexColumn m_IndexColumn) {
+	private void createIndexColumnBinding(PIPOContext ctx, IPackSerializer document, MIndexColumn m_IndexColumn) {
 		PoExporter filler = new PoExporter(ctx, document, m_IndexColumn);
 		List<String>excludes = defaultExcludeList(MIndexColumn.Table_Name);
 
@@ -143,9 +145,9 @@ public class IndexColumnElementHandler extends AbstractElementHandler {
 	}
 
 	@Override
-	public void packOut(PackOut packout, TransformerHandler packoutHandler, TransformerHandler docHandler, int recordId) throws Exception {
+	public void packOut(PackOut packout, IPackSerializer packoutSerializer, TransformerHandler docHandler, int recordId) throws Exception {
 		Env.setContext(packout.getCtx().ctx, MIndexColumn.COLUMNNAME_AD_IndexColumn_ID, recordId);
-		create(packout.getCtx(), packoutHandler);
+		create(packout.getCtx(), packoutSerializer);
 		packout.getCtx().ctx.remove(MIndexColumn.COLUMNNAME_AD_IndexColumn_ID);
 	}
 

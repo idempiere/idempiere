@@ -35,6 +35,7 @@ import java.util.logging.Level;
 import java.util.stream.Collectors;
 
 import org.adempiere.base.annotation.Parameter;
+import org.adempiere.base.annotation.ParameterEditable;
 import org.adempiere.base.event.EventManager;
 import org.adempiere.base.event.EventProperty;
 import org.adempiere.base.event.IEventManager;
@@ -44,6 +45,7 @@ import org.compiere.model.MPInstance;
 import org.compiere.model.PO;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
+import org.compiere.util.EditableMultiSelection;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
 import org.compiere.util.Trx;
@@ -815,8 +817,8 @@ public abstract class SvrProcess implements ProcessCall
 	}
 
 	/**
-	 * Attempts to initialize class fields having the {@link Parameter} annotation
-	 * with the values received by this process instance.
+	 * Attempts to initialize class fields having the {@link Parameter} or {@link ParameterEditable}
+	 * annotation with the values received by this process instance.
 	 */
 	private void autoFillParameters(){
 	    Map<String,Field> map = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
@@ -826,10 +828,9 @@ public abstract class SvrProcess implements ProcessCall
 	    while(target != null && !target.equals(SvrProcess.class)) {
 		    for (Field field: getFieldsWithParameters(target)) {
 		        field.setAccessible(true);
-		        Parameter pa = field.getAnnotation(Parameter.class);
 		        if(map.containsValue(field))
 		        	continue;
-		        String name = pa.name().isEmpty() ? field.getName() : pa.name();
+		        String name = getParameterName(field);
 		        map.put(name.toLowerCase(), field);
 		    }
 	    	target = target.getSuperclass();
@@ -865,7 +866,11 @@ public abstract class SvrProcess implements ProcessCall
 
             Type type = field.getType();
             try{
-                if (type.equals(Integer.TYPE) || type.equals(Integer.class)) {
+                if (field.getAnnotation(ParameterEditable.class) != null) {
+                	// ID[ColumnName:Value,...];ID is parsed before being set to the field
+                	Object value = parameter.getParameter();
+                	field.set(this, EditableMultiSelection.parse(value == null ? null : value.toString()).toParameterMap());
+                } else if (type.equals(Integer.TYPE) || type.equals(Integer.class)) {
                     field.set(this, parameter.getParameterAsInt());
                     if(parameter.getParameter_To()!=null && toField != null)
                     	toField.set(this, parameter.getParameter_ToAsInt());
@@ -895,17 +900,28 @@ public abstract class SvrProcess implements ProcessCall
 	}
 
 	/**
-	 * Tries to find all class fields having the {@link Parameter} annotation.
+	 * Tries to find all class fields having the {@link Parameter} or {@link ParameterEditable} annotation.
 	 * @param clazz
 	 * @return a list of annotated fields
 	 */
 	private List<Field> getFieldsWithParameters(Class<?> clazz) {
 		if (clazz != null)
 			return Arrays.stream(clazz.getDeclaredFields())
-				.filter(f -> f.getAnnotation(Parameter.class) != null)
+				.filter(f -> f.getAnnotation(Parameter.class) != null || f.getAnnotation(ParameterEditable.class) != null)
 				.collect(Collectors.toList());
 
 		return Collections.emptyList();
+	}
+
+	/**
+	 * Get the process parameter name of a class field
+	 * @param field field annotated with {@link Parameter} or {@link ParameterEditable}
+	 * @return parameter name from the annotation, or the field name when the annotation has no name
+	 */
+	private String getParameterName(Field field) {
+		ParameterEditable parameterEditable = field.getAnnotation(ParameterEditable.class);
+		String name = parameterEditable != null ? parameterEditable.name() : field.getAnnotation(Parameter.class).name();
+		return name.isEmpty() ? field.getName() : name;
 	}
 
 }   //  SvrProcess

@@ -93,6 +93,7 @@ public class SystemIDs
 	public final static int PROCESS_AD_CHANGELOG_REDO = 307;
 	public final static int PROCESS_AD_NATIVE_SEQUENCE_ENABLE = 53156;
 	public final static int PROCESS_AD_TAB_CREATEFIELDS = 174;
+	public final static int PROCESS_AD_TABLE_CREATECOLUMNS = 173;
 	public final static int PROCESS_C_BPARTNER_VALIDATE = 314;
 	public final static int PROCESS_C_INVOICE_GENERATE = 119;
 	public final static int PROCESS_C_INVOICE_GENERATE_MANUAL = 134;
@@ -127,6 +128,7 @@ public class SystemIDs
 	public final static int REFERENCE_DATATYPE_CHART = 53370;
 	public final static int REFERENCE_DATATYPE_CHOSEN_MULTIPLE_SELECTION_LIST = 200161;
 	public final static int REFERENCE_DATATYPE_CHOSEN_MULTIPLE_SELECTION_SEARCH = 200163;
+	public final static int REFERENCE_DATATYPE_CHOSEN_MULTIPLE_SELECTION_SEARCH_EDITABLE = 200290;
 	public final static int REFERENCE_DATATYPE_CHOSEN_MULTIPLE_SELECTION_TABLE = 200162;
 	public final static int REFERENCE_DATATYPE_COLOR = 27;
 	public final static int REFERENCE_DATATYPE_COSTPRICE = 37;
@@ -243,9 +245,13 @@ public class SystemIDs
 
 	public final static int TAB_TAB = 106;
 
-	public final static int SYSCONFIG_USER_HASH_PASSWORD = 200013;
-	public final static int SYSCONFIG_USER_HASH_PASSWORD_ALGORITHM = 200285;
-	public final static int SYSCONFIG_SYSTEM_NATIVE_SEQUENCE = 50016;	
+	public final static int SYSCONFIG_USER_PASSWORD_HASH = 200013;
+	public final static int SYSCONFIG_USER_PASSWORD_HASH_ALGORITHM = 200285;
+	@Deprecated(since="13.0.0", forRemoval=true) // for backward compatibility, to be removed in future versions
+	public final static int SYSCONFIG_USER_HASH_PASSWORD = SYSCONFIG_USER_PASSWORD_HASH;
+	@Deprecated(since="13.0.0", forRemoval=true) // for backward compatibility, to be removed in future versions
+	public final static int SYSCONFIG_USER_HASH_PASSWORD_ALGORITHM = SYSCONFIG_USER_PASSWORD_HASH_ALGORITHM;
+	public final static int SYSCONFIG_SYSTEM_NATIVE_SEQUENCE = 50016;
 	public final static int SYSCONFIG_SECURITY_DASHBOARD_LEGACY_KEY_WARNING = 200296;
 	
 	public final static int SCHEDULE_10_MINUTES = 200002;

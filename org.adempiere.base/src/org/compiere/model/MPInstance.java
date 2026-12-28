@@ -40,6 +40,7 @@ import org.compiere.util.Msg;
 import org.compiere.util.Util;
 import org.idempiere.distributed.IMessageService;
 import org.idempiere.distributed.ITopic;
+import org.idempiere.tracking.AuditTraceContext;
 import org.osgi.service.event.Event;
 
 /**
@@ -639,7 +640,7 @@ public class MPInstance extends X_AD_PInstance
 				+ "FROM AD_Process p"
 				+ " INNER JOIN AD_PInstance i ON (p.AD_Process_ID=i.AD_Process_ID) "
 				+ " INNER JOIN AD_Process_Trl t ON (p.AD_Process_ID=t.AD_Process_ID"
-					+ " AND t.AD_Language='" + Env.getAD_Language(Env.getCtx()) + "') "
+					+ " AND t.AD_Language=" + DB.TO_STRING(Env.getAD_Language(Env.getCtx())) + ") "
 				+ "WHERE p.IsActive='Y'"
 				+ " AND i.AD_PInstance_ID=?";
 		//
@@ -710,6 +711,10 @@ public class MPInstance extends X_AD_PInstance
 			int sessionId = Env.getContextAsInt(Env.getCtx(), Env.AD_SESSION_ID);
 			if (sessionId > 0)
 				setAD_Session_ID(sessionId);
+			
+			String externalTraceId = AuditTraceContext.getExternalTraceId();
+	        if (externalTraceId != null)
+	            setExternalTraceId(externalTraceId);
 		}
 		
 		return true;

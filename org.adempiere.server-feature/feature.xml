@@ -2,7 +2,7 @@
 <feature
       id="org.adempiere.server.feature"
       label="iDempiere Server"
-      version="13.0.0.qualifier"
+      version="14.0.0.qualifier"
       provider-name="iDempiere Community">
 
    <description url="http://www.example.com/description">
@@ -51,7 +51,7 @@
          version="0.0.0"/>
 
    <includes
-         id="org.idempiere.webservices.feature"
+         id="org.idempiere.redis.service.feature"
          version="0.0.0"/>
 
    <plugin
@@ -144,6 +144,58 @@
 
    <plugin
          id="org.glassfish.hk2.external.aopalliance-repackaged"
+         version="0.0.0"/>
+
+   <plugin
+         id="org.glassfish.hk2.external.jakarta.inject"
+         version="0.0.0"/>
+
+   <plugin
+         id="org.glassfish.hk2.api"
+         version="0.0.0"/>
+
+   <plugin
+         id="org.glassfish.hk2.locator"
+         version="0.0.0"/>
+
+   <plugin
+         id="org.glassfish.hk2.utils"
+         version="0.0.0"/>
+
+   <plugin
+         id="org.glassfish.hk2.osgi-resource-locator"
+         version="0.0.0"/>
+
+   <plugin
+         id="org.glassfish.jersey.core.jersey-common"
+         version="0.0.0"/>
+
+   <plugin
+         id="org.glassfish.jersey.core.jersey-server"
+         version="0.0.0"/>
+
+   <plugin
+         id="org.glassfish.jersey.core.jersey-client"
+         version="0.0.0"/>
+
+   <plugin
+         id="org.glassfish.jersey.inject.jersey-hk2"
+         version="0.0.0"/>
+
+   <plugin
+         id="javassist"
+         version="0.0.0"/>
+
+   <plugin
+         id="org.glassfish.jersey.ext.jersey-entity-filtering"
+         version="0.0.0"/>
+
+   <plugin
+         id="org.glassfish.jersey.media.jersey-media-json-jackson"
+         version="0.0.0"/>
+
+   <plugin
+         id="org.glassfish.jersey.containers.jersey-container-servlet-core"
          version="0.0.0"/>
 
    <plugin
@@ -364,6 +416,34 @@
 
    <plugin
          id="javax.security.auth.message-api"
+         version="0.0.0"/>
+
+   <plugin
+         id="wrapped.org.springframework.spring-core"
+         version="0.0.0"/>
+
+   <plugin
+         id="wrapped.org.springframework.spring-beans"
+         version="0.0.0"/>
+
+   <plugin
+         id="wrapped.org.springframework.spring-context"
+         version="0.0.0"/>
+
+   <plugin
+         id="wrapped.org.springframework.spring-context-support"
+         version="0.0.0"/>
+
+   <plugin
+         id="wrapped.org.springframework.spring-expression"
+         version="0.0.0"/>
+
+   <plugin
+         id="wrapped.org.springframework.spring-aop"
+         version="0.0.0"/>
+
+   <plugin
+         id="wrapped.org.springframework.spring-web"
          version="0.0.0"/>
 
 </feature>

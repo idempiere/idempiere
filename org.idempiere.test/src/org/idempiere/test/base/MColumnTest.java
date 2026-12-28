@@ -69,6 +69,7 @@ import org.compiere.util.Util;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
 import org.idempiere.test.LoginDetails;
+import org.idempiere.test.TestCleanup;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInfo;
@@ -1463,6 +1464,8 @@ public class MColumnTest extends AbstractTestCase {
 			} catch (Exception e) {
 				e.printStackTrace();
 			}
+			// the table sequences and the elements were committed with the tables
+			TestCleanup.deleteTableLeftovers(tableName, tableName + "0");
 		}
 	}
 	
@@ -1647,6 +1650,8 @@ public class MColumnTest extends AbstractTestCase {
 			} catch (Exception e) {
 				e.printStackTrace();
 			}
+			// the table sequences and the elements were committed with the tables
+			TestCleanup.deleteTableLeftovers(tableName, tableName + "_Trl");
 		}
 	}
 }

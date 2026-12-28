@@ -36,6 +36,7 @@ import org.adempiere.base.upload.IUploadHandler;
 import org.adempiere.base.upload.IUploadService;
 import org.adempiere.base.upload.UploadMedia;
 import org.adempiere.base.upload.UploadResponse;
+import org.adempiere.exceptions.AdempiereException;
 import org.compiere.model.MAttachment;
 import org.compiere.model.MAuthorizationAccount;
 import org.compiere.model.MClient;
@@ -55,12 +56,14 @@ import org.compiere.model.MSchedulerRecipient;
 import org.compiere.model.MSession;
 import org.compiere.model.MUser;
 import org.compiere.model.PO;
+import org.compiere.model.Query;
 import org.compiere.model.SystemIDs;
 import org.compiere.print.MPrintFormat;
 import org.compiere.process.ProcessInfo;
 import org.compiere.process.ProcessInfoUtil;
 import org.compiere.process.ServerProcessCtl;
 import org.compiere.util.DB;
+import org.compiere.util.DefaultEvaluatee;
 import org.compiere.util.DisplayType;
 import org.compiere.util.EMail;
 import org.compiere.util.Env;
@@ -70,6 +73,7 @@ import org.compiere.util.Msg;
 import org.compiere.util.TimeUtil;
 import org.compiere.util.Trx;
 import org.compiere.util.Util;
+import org.compiere.util.WebUtil;
 import org.idempiere.cache.ImmutableIntPOCache;
 
 /**
@@ -140,11 +144,47 @@ public class Scheduler extends AdempiereServer
 		String errorMessage = new Login(Env.getCtx()).validateLogin(new KeyNamePair(scheduler.getAD_Org_ID(), ""));
 		if (Util.isEmpty(errorMessage)) {
 			//Create new Session and set #AD_Session_ID to context
+
+			Env.setContext(getCtx(), Env.AD_SCHEDULER_ID, AD_Scheduler_ID);
+			String webSession = Env.parseVariable(scheduler.getWebSessionLogic(), new DefaultEvaluatee(), true, false);
+
+			if (!Util.isEmpty(webSession)) {
+
+				StringBuilder whereClause = new StringBuilder("AD_Client_ID = ? AND AD_Org_ID = ? AND AD_Role_ID = ? AND CreatedBy = ? AND ServerName = ? AND WebSession = ?");
+				ArrayList<Object> params = new ArrayList<Object>();
+				params.add(Env.getAD_Client_ID(getCtx()));
+				params.add(Env.getAD_Org_ID(getCtx()));
+				params.add(Env.getAD_Role_ID(getCtx()));
+				params.add(getAD_User_ID());
+				params.add(WebUtil.getServerName());
+				params.add(webSession);
+
+				Query query = new Query(Env.getCtx(), MSession.Table_Name, whereClause.toString(), null)
+						.setParameters(params)
+						.setClient_ID()
+						.setOrderBy("Updated DESC");
+
+				int oldSessionID = query.firstId();
+				if (oldSessionID > 0)
+					Env.setContext(getCtx(), Env.AD_SESSION_ID, oldSessionID);
+				else
+					getCtx().remove(Env.AD_SESSION_ID);
+			}
+
 			MSession session = MSession.get(Env.getCtx());
 			if(session == null) {
 				session = MSession.create(Env.getCtx());
+				session.setWebSession(webSession);
+				session.saveEx();
 			} else {
 				session = new MSession(Env.getCtx(), session.getAD_Session_ID(), null);
+				
+				if (!Util.isEmpty(webSession)) {
+					session.set_ValueNoCheck("Updated", new Timestamp(System.currentTimeMillis()));
+					if (session.isProcessed())
+						session.setProcessed(false); // in case session was processed because of a reboot
+					session.saveEx();
+				}
 			}
 			MProcess process = new MProcess(getCtx(), scheduler.getAD_Process_ID(), null);
 			try
@@ -166,8 +206,15 @@ public class Scheduler extends AdempiereServer
 				if (m_trx != null)
 					m_trx.close();
 				m_trx = null;
-				session.logout();
-				getCtx().remove(Env.AD_SESSION_ID);
+
+				try {
+					if (Util.isEmpty(webSession)) {
+						session.logout();
+					}
+				} finally {
+					getCtx().remove(Env.AD_SESSION_ID);
+					getCtx().remove(Env.AD_SCHEDULER_ID);
+				}
 			}
 		} else {
 			log.log(Level.WARNING, errorMessage);
@@ -533,15 +580,11 @@ public class Scheduler extends AdempiereServer
 		{
 			MPInstancePara iPara = new MPInstancePara (pInstance, processParams[pi].getSeqNo());
 			iPara.setParameterName(processParams[pi].getColumnName());
-			iPara.setInfo(processParams[pi].getName());
 			for (int np = 0; np < sParams.length; np++)
 			{
 				MSchedulerPara sPara = sParams[np];
 				if (iPara.getParameterName().equals(sPara.getColumnName()))
 				{
-					String paraDesc = sPara.getDescription();
-					if (paraDesc != null && paraDesc.trim().length() > 0)
-						iPara.setInfo(sPara.getDescription());
 					String variable = sPara.getParameterDefault();
 					String toVariable = sPara.getParameterToDefault();
 					if (log.isLoggable(Level.FINE)) log.fine(sPara.getColumnName() + " = " + variable);
@@ -555,9 +598,10 @@ public class Scheduler extends AdempiereServer
 						if (log.isLoggable(Level.FINE)) log.fine(sPara.getColumnName() + " - empty");
 						break;
 					}
-					if( DisplayType.isText(sPara.getDisplayType())
-							&& Util.isEmpty(String.valueOf(value)) 
-							&& Util.isEmpty(String.valueOf(toValue))) {
+					if ( DisplayType.isText(sPara.getDisplayType())
+					    && (value == null || value.toString().length() == 0)
+					    && (toValue == null || toValue.toString().length() == 0))
+					{
 						if (log.isLoggable(Level.FINE)) log.fine(sPara.getColumnName() + " - empty string");
 							break;
 					}
@@ -565,77 +609,83 @@ public class Scheduler extends AdempiereServer
 					//	Convert to Type
 					try
 					{
-						if (DisplayType.isNumeric(sPara.getDisplayType())
+						if (sPara.getDisplayType() == DisplayType.Search || sPara.getDisplayType() == DisplayType.Table || sPara.getDisplayType() == DisplayType.TableDir)
+						{
+							if (value != null)
+							{
+								BigDecimal bd = toBigDecimal(value);
+								iPara.setP_Number(bd);
+								iPara.setInfo(iPara.getDisplay(bd.intValue()));
+							}
+							if (toValue != null)
+							{
+								BigDecimal bd = toBigDecimal(toValue);
+								iPara.setP_Number_To(bd);
+								iPara.setInfo_To(iPara.getDisplay(bd.intValue()));
+							}
+						}
+						else if (DisplayType.isNumeric(sPara.getDisplayType())
 							|| DisplayType.isID(sPara.getDisplayType()))
 						{
 							DecimalFormat decimalFormat = DisplayType.getNumberFormat(sPara.getDisplayType());
-							BigDecimal bd = toBigDecimal(value);
-							iPara.setP_Number(bd);							
+							if (value != null)
+							{
+								iPara.setP_Number(toBigDecimal(value));							
+								iPara.setInfo(decimalFormat.format(iPara.getP_Number()));
+							}
 							if (toValue != null)
 							{
-								bd = toBigDecimal(toValue);
-								iPara.setP_Number_To(bd);
+								iPara.setP_Number_To(toBigDecimal(toValue));
+								iPara.setInfo_To(decimalFormat.format(iPara.getP_Number_To()));
 							}
-							if (Util.isEmpty(paraDesc)) 
-							{
-								String info = decimalFormat.format(iPara.getP_Number());
-								if (iPara.getP_Number_To() != null)
-									info = info + " - " + decimalFormat.format(iPara.getP_Number_To());
-								iPara.setInfo(info);
-							}
-							if (log.isLoggable(Level.FINE)) log.fine(sPara.getColumnName()
-								+ " = " + variable + " (=" + bd + "=)");
 						}
 						else if (DisplayType.isDate(sPara.getDisplayType()))
 						{
 							SimpleDateFormat dateFormat = DisplayType.getDateFormat(sPara.getDisplayType());
-							Timestamp ts = toTimestamp(value);
-							iPara.setP_Date(ts);
-							if (toValue != null) {
-								ts = toTimestamp(toValue);
-								iPara.setP_Date_To(ts);
-							}
-							if (Util.isEmpty(paraDesc)) 
+							if (value != null)
 							{
-								String info = dateFormat.format(iPara.getP_Date());
-								if (iPara.getP_Date_To() != null)
-								{
-									info = info + " - " + dateFormat.format(iPara.getP_Date_To());
-								}
-								iPara.setInfo(info);
+								iPara.setP_Date(toTimestamp(value));
+								iPara.setInfo(dateFormat.format(iPara.getP_Date()));
 							}
-							if (log.isLoggable(Level.FINE)) log.fine(sPara.getColumnName()
-								+ " = " + variable + " (=" + ts + "=)");
+							if (toValue != null)
+							{
+								iPara.setP_Date_To(toTimestamp(toValue));
+								iPara.setInfo_To(dateFormat.format(iPara.getP_Date_To()));
+							}
+						}
+						else if (DisplayType.isChosenMultipleSelection(sPara.getDisplayType()))
+						{
+							if (value != null)
+							{
+								iPara.setP_String(value.toString());
+								iPara.setInfo(iPara.getMultiSelectionDisplay(value.toString()));
+							}
+							if (toValue != null)
+							{
+								iPara.setP_String_To(toValue.toString());
+								iPara.setInfo_To(iPara.getMultiSelectionDisplay(toValue.toString()));
+							}
 						}
 						else
 						{
-							iPara.setP_String(value.toString());
+							if (value != null)
+							{
+								iPara.setP_String(value.toString());
+								iPara.setInfo(iPara.getP_String());
+							}
 							if (toValue != null) 
 							{
 								iPara.setP_String_To(toValue.toString());
+								iPara.setInfo_To(iPara.getP_String_To());
 							}
-							if (Util.isEmpty(paraDesc))
-							{
-								String info = iPara.getP_String();
-								if (iPara.getP_String_To() != null)
-								{
-									info = info + " - " + iPara.getP_String_To();
-								}
-								iPara.setInfo(info);
-							}
-							if (log.isLoggable(Level.FINE)) log.fine(sPara.getColumnName()
-								+ " = " + variable
-								+ " (=" + value + "=) " + value.getClass().getName());
 						}
-						if (!iPara.save())
-							log.warning("Not Saved - " + sPara.getColumnName());
+						if (log.isLoggable(Level.FINE)) log.fine(sPara.getColumnName()
+								+ " = " + variable + " (=" + iPara.getInfo() + " - " + iPara.getInfo_To() + "=)");
+						iPara.saveEx();
 					}
 					catch (Exception e)
 					{
-						log.warning(sPara.getColumnName()
-							+ " = " + variable + " (" + value
-							+ ") " + value.getClass().getName()
-							+ " - " + e.getLocalizedMessage());
+						throw new AdempiereException(e);
 					}
 					break;
 				}	//	parameter match

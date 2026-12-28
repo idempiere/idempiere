@@ -54,7 +54,7 @@ import org.zkoss.zk.ui.event.Events;
 import org.zkoss.zul.Borderlayout;
 import org.zkoss.zul.Center;
 import org.zkoss.zul.Div;
-import org.zkoss.zul.Hbox;
+import org.adempiere.webui.component.FlexHlayout;
 import org.zkoss.zul.Label;
 import org.zkoss.zul.Menupopup;
 import org.zkoss.zul.North;
@@ -62,7 +62,7 @@ import org.zkoss.zul.Separator;
 import org.zkoss.zul.South;
 import org.zkoss.zul.Space;
 import org.zkoss.zul.Toolbarbutton;
-import org.zkoss.zul.Vbox;
+import org.adempiere.webui.component.FlexVlayout;
 
 /**
  * Workflow editor form
@@ -226,10 +226,10 @@ public class WFEditor extends ADForm {
 		String title = Msg.getMsg(Env.getCtx(), "CreateNewNode");
 		final Window w = new Window();
 		w.setTitle(title);
-		Vbox vbox = new Vbox();
+		FlexVlayout vbox = new FlexVlayout();
 		w.appendChild(vbox);
 		vbox.appendChild(new Separator());
-		Hbox hbox = new Hbox();
+		FlexHlayout hbox = new FlexHlayout();
 		hbox.appendChild(new Label(nameLabel));
 		hbox.appendChild(new Space());
 		final Textbox text = new Textbox();
@@ -300,6 +300,7 @@ public class WFEditor extends ADForm {
 
 		//	Add Nodes for Paint
 		MWFNode[] nodes = m_wf.getNodes(true, Env.getAD_Client_ID(Env.getCtx()));
+		nodeContainer.setColumnCount(nodes, true);
 		List<Integer> added = new ArrayList<Integer>();
 		for (int i = 0; i < nodes.length; i++)
 		{
@@ -325,10 +326,11 @@ public class WFEditor extends ADForm {
 
 		try {
 			int row = nodeContainer.getRowCount();
-			for(int i = 0; i < row+1; i++) {
+			int rowsToRender = row + (nodeContainer.canAddRow() ? 1 : 0);
+			for(int i = 0; i < rowsToRender; i++) {
 				Tr tr = new Tr();
 				table.appendChild(tr);
-				for(int c = 0; c < 4; c++) {
+				for(int c = 0; c < nodeContainer.getColumnCount(); c++) {
 					BufferedImage t = new BufferedImage(WFGraphLayout.COLUMN_WIDTH, WFGraphLayout.ROW_HEIGHT, BufferedImage.TYPE_INT_ARGB);
 					Graphics2D tg = t.createGraphics();
 					Td td = new Td();
@@ -339,8 +341,10 @@ public class WFEditor extends ADForm {
 					{
 						int x = c * WFGraphLayout.COLUMN_WIDTH;
 						int y = i * WFGraphLayout.ROW_HEIGHT;
-
-						tg.drawImage(bi.getSubimage(x, y, WFGraphLayout.COLUMN_WIDTH, WFGraphLayout.ROW_HEIGHT), 0, 0, null);
+						int w = Math.min(WFGraphLayout.COLUMN_WIDTH, bi.getWidth() - x);
+						int h = Math.min(WFGraphLayout.ROW_HEIGHT, bi.getHeight() - y);
+						if (w > 0 && h > 0)
+							tg.drawImage(bi.getSubimage(x, y, w, h), 0, 0, null);
 						org.zkoss.zul.Image image = new org.zkoss.zul.Image();
 						image.setContent(t);
 						td.appendChild(image);

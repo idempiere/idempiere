@@ -48,6 +48,7 @@ import org.junit.jupiter.api.MethodOrderer.OrderAnnotation;
 import org.junit.jupiter.api.Order;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestMethodOrder;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.osgi.framework.BundleContext;
 import org.osgi.framework.ServiceRegistration;
 
@@ -55,6 +56,7 @@ import org.osgi.framework.ServiceRegistration;
  * @author hengsin
  *
  */
+@Isolated
 @TestMethodOrder(OrderAnnotation.class)
 public class MappedModelFactoryTest extends AbstractTestCase {
 

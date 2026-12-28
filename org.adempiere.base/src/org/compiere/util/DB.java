@@ -16,10 +16,14 @@
  *****************************************************************************/
 package org.compiere.util;
 
+import static org.compiere.model.MSysConfig.ORACLE_SET_STRING_MAX_LENGTH;
+
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.StringReader;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.sql.CallableStatement;
 import java.sql.Clob;
 import java.sql.Connection;
@@ -36,6 +40,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.logging.Level;
 
 import javax.sql.RowSet;
@@ -99,6 +104,8 @@ public final class DB
 
 	/** SQL Statement Separator "; "	*/
 	public static final String SQLSTATEMENT_SEPARATOR = "; ";
+
+	private static final int DEFAULT_ORACLE_SET_STRING_MAX_LENGTH = 32766;
 
 	/**
 	 * 	Update Mail Settings for System Client and System User (idempiereEnv.properties)
@@ -368,6 +375,16 @@ public final class DB
 	}	//	isPostgreSQL
 
 	/**
+	 * 	Check if connected database supports INSERT INTO ... RETURNING *
+	 *	@return true if supported
+	 */
+	public static boolean isInsertReturningSupported()
+	{
+		AdempiereDatabase db = getDatabase();
+		return db != null && db.isInsertReturningSupported();
+	}	//	isInsertReturningSupported
+
+	/**
 	 * 	Get Database Info
 	 *	@return info
 	 */
@@ -630,8 +647,14 @@ public final class DB
 	{
 		if (param == null)
 			pstmt.setObject(index, null);
-		else if (param instanceof String)
-			pstmt.setString(index, (String)param);
+		else if (param instanceof String) {
+
+			String s = (String) param;
+			if (isOracle() && s.getBytes(StandardCharsets.UTF_8).length > MSysConfig.getIntValue(ORACLE_SET_STRING_MAX_LENGTH, DEFAULT_ORACLE_SET_STRING_MAX_LENGTH))
+				pstmt.setClob(index, new StringReader(s), s.length());
+			else
+				pstmt.setString(index, s);
+		}
 		else if (param instanceof Integer)
 			pstmt.setInt(index, ((Integer)param).intValue());
 		else if (param instanceof BigDecimal)
@@ -963,6 +986,76 @@ public final class DB
 	{
 		return executeUpdateEx(sql, null, trxName, timeOut);
 	}	//	executeUpdateEx
+
+	/**
+	 * Execute an insert statement with RETURNING clause and load the returned row.
+	 * @param sql insert statement with RETURNING clause
+	 * @param params statement parameters (array or null)
+	 * @param trxName transaction name
+	 * @param loader loader function that processes the ResultSet, returns true on success
+	 * @return true if 1 row was inserted and loaded successfully
+	 */
+	public static boolean executeInsertReturning (String sql, Object[] params, String trxName, Function<ResultSet, Boolean> loader)
+	{
+		return executeInsertReturning(sql, params, trxName, loader, 0);
+	}
+
+	/**
+	 * Execute an insert statement with RETURNING clause and load the returned row.
+	 * @param sql insert statement with RETURNING clause
+	 * @param params statement parameters (array or null)
+	 * @param trxName transaction name
+	 * @param loader loader function that processes the ResultSet, returns true on success
+	 * @param timeOut optional statement timeout in seconds
+	 * @return true if 1 row was inserted and loaded successfully
+	 */
+	public static boolean executeInsertReturning (String sql, Object[] params, String trxName, Function<ResultSet, Boolean> loader, int timeOut)
+	{
+		if (sql == null || sql.length() == 0)
+			throw new IllegalArgumentException("Required parameter missing - " + sql);
+		verifyTrx(trxName);
+
+		CPreparedStatement cs = ProxyFactory.newCPreparedStatement(ResultSet.TYPE_FORWARD_ONLY,
+				ResultSet.CONCUR_READ_ONLY, sql, trxName);
+		ResultSet rs = null;
+		boolean ok = false;
+		try
+		{
+			setParameters(cs, params);
+			if (timeOut > 0)
+			{
+				cs.setQueryTimeout(timeOut);
+			}
+			rs = cs.executeQuery();
+			if (rs.next())
+			{
+				if (loader != null)
+				{
+					Boolean loaded = loader.apply(rs);
+					ok = loaded != null && loaded.booleanValue();
+				}
+				else
+				{
+					ok = true;
+				}
+			}
+		}
+		catch (Exception e)
+		{
+			e = getSQLException(e);
+			log.log(Level.SEVERE, (cs != null ? cs.getSql() : sql) + " [" + trxName + "]", e);
+			String msg = DBException.getDefaultDBExceptionMessage(e);
+			log.saveError (msg != null ? msg : "DBExecuteError", e);
+			ok = false;
+		}
+		finally
+		{
+			close(rs, cs);
+			rs = null;
+			cs = null;
+		}
+		return ok;
+	}
 
 	/**
 	 *	Commit transaction
@@ -1770,13 +1863,15 @@ public final class DB
         	} else {
         		// use IN instead of EXISTS as the subquery should be highly selective
         		String sql = "SELECT IsSOTrx FROM " + hdr
-        		+ " h WHERE h." + hdr + "_ID IN (SELECT l." + hdr + "_ID FROM " + TableName
-        		+ " l WHERE " + whereClause + ")";
+        		+ " h WHERE h." + hdr + "_ID IN (SELECT " + TableName + "." + hdr + "_ID FROM " + TableName
+        		+ " WHERE " + whereClause + ")";
         		PreparedStatement pstmt2 = null;
         		ResultSet rs2 = null;
         		try
         		{
         			pstmt2 = DB.prepareStatement (sql, null);
+        			if (params != null && !params.isEmpty())
+    					setParameters(pstmt2, params);
         			rs2 = pstmt2.executeQuery ();
         			if (rs2.next ())
         				isSOTrx = Boolean.valueOf("Y".equals(rs2.getString(1)));
@@ -1892,7 +1987,22 @@ public final class DB
 	 */
 	public static String getDocumentNo(int C_DocType_ID, String trxName, boolean definite, PO po)
 	{
-		return MSequence.getDocumentNo (C_DocType_ID, trxName, definite, po);
+		return getDocumentNo(C_DocType_ID, trxName, definite, po, false);
+	}
+	
+	/**
+	 * 	Get Document No based on Document Type
+	 *	@param C_DocType_ID document type
+	 * 	@param trxName optional Transaction Name
+	 *  @param definite asking for a definitive or temporary sequence
+	 *  @param po PO
+	 *  @param deferToPreCommit
+	 *	@return document no or null
+	 *  @see {@link MSequence#getDocumentNo(int, String, boolean, PO)}
+	 */
+	public static String getDocumentNo(int C_DocType_ID, String trxName, boolean definite, PO po, boolean deferToPreCommit)
+	{
+		return MSequence.getDocumentNo (C_DocType_ID, trxName, definite, po, deferToPreCommit);
 	}	//	getDocumentNo
 
 	/**
@@ -1918,7 +2028,22 @@ public final class DB
 	 */
 	public static String getDocumentNo (int AD_Client_ID, String TableName, String trxName, PO po)
 	{
-		String dn = MSequence.getDocumentNo (AD_Client_ID, TableName, trxName, po);
+		return getDocumentNo(AD_Client_ID, TableName, trxName, po, false);
+	}
+	
+	/**
+	 * 	Get Document No for table
+	 *	@param AD_Client_ID client
+	 *	@param TableName table name
+	 * 	@param trxName optional Transaction Name
+	 *  @param po
+	 *  @param deferToPreCommit
+	 *	@return document no or null
+	 *  @see {@link MSequence#getDocumentNo(int, String, String, PO)}
+	 */
+	public static String getDocumentNo (int AD_Client_ID, String TableName, String trxName, PO po, boolean deferToPreCommit)
+	{
+		String dn = MSequence.getDocumentNo (AD_Client_ID, TableName, trxName, po, deferToPreCommit);
 		if (dn == null)
 			throw new DBException ("No DocumentNo");
 		return dn;
@@ -2701,13 +2826,19 @@ public final class DB
 	@Deprecated(since="13", forRemoval=true)
 	public static String inClauseForCSV(String columnName, String csv, boolean isNotClause) 
 	{
+	    
 		StringBuilder builder = new StringBuilder();
-		builder.append(columnName);
 		
-		if(isNotClause)
-			builder.append(" NOT ");
-		
-		builder.append(" IN (");
+	    if (isNotClause) {
+	        // (columnName NOT IN (
+	        builder.append("(")
+	               .append(columnName)
+	               .append(" NOT");
+	    } else {
+	    	builder.append(columnName);
+	    }
+	    
+	    builder.append(" IN (");	    
 		String[] values = csv.split("[,]");
 		for(int i = 0; i < values.length; i++)
 		{
@@ -2728,6 +2859,13 @@ public final class DB
 			}
 		}
 		builder.append(")");
+		
+	    if (isNotClause) {
+	        builder.append(" OR ")
+	               .append(columnName)
+	               .append(" IS NULL)");
+	    }
+	    
 		return builder.toString();
 	}
 	
@@ -2740,46 +2878,61 @@ public final class DB
 	 */
 	public static SQLFragment inFilterForCSV(String columnName, String csv, boolean isNotClause) 
 	{
-		StringBuilder builder = new StringBuilder();
-		builder.append(columnName);
-		List<Object> params = new ArrayList<>();
-		
-		if(isNotClause)
-			builder.append(" NOT");
-		
-		builder.append(" IN (");
-		String[] values = csv.split("[,]");
-		for(int i = 0; i < values.length; i++)
-		{
-			String key = values[i];
-			if (i > 0)
-				builder.append(",");
-			if ("null".equalsIgnoreCase(key.trim())) {
-				builder.append("NULL");
-				continue;
-			}						
-			if (columnName.endsWith("_ID")) 
-			{
-				params.add(Integer.valueOf(key.trim()));
-			}
-			else
-			{
-				if (key.startsWith("\"") && key.endsWith("\"")) 
-				{
-					key = key.substring(1, key.length()-1);
-				}
-				//empty string means NULL in this context
-				if (Util.isEmpty(key)) {
-					builder.append("NULL");
-					continue;
-				} else {
-					params.add(key);
-				}
-			}
-			builder.append("?");
-		}
-		builder.append(")");
-		return new SQLFragment(builder.toString(), params);
+	    StringBuilder builder = new StringBuilder();
+	    List<Object> params = new ArrayList<>();
+	    
+	    if (isNotClause) {
+	        // (columnName NOT IN (
+	        builder.append("(")
+	               .append(columnName)
+	               .append(" NOT");
+	    } else {
+	    	builder.append(columnName);
+	    }
+	    
+	    builder.append(" IN (");
+
+	    String[] values = csv.split("[,]");
+	    for (int i = 0; i < values.length; i++)
+	    {
+	        String key = values[i];
+	        if (i > 0)
+	            builder.append(",");
+
+	        if ("null".equalsIgnoreCase(key.trim())) {
+	            builder.append("NULL");
+	            continue;
+	        }
+
+	        if (columnName.endsWith("_ID")) 
+	        {
+	            params.add(Integer.valueOf(key.trim()));
+	        }
+	        else
+	        {
+	            if (key.startsWith("\"") && key.endsWith("\"")) 
+	            {
+	                key = key.substring(1, key.length()-1);
+	            }
+	            // empty string means NULL in this context
+	            if (Util.isEmpty(key)) {
+	                builder.append("NULL");
+	                continue;
+	            } else {
+	                params.add(key);
+	            }
+	        }
+	        builder.append("?");
+	    }
+	    builder.append(")");
+
+	    if (isNotClause) {
+	        builder.append(" OR ")
+	               .append(columnName)
+	               .append(" IS NULL)");
+	    }
+
+	    return new SQLFragment(builder.toString(), params);
 	}
 	
 	

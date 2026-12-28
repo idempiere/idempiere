@@ -28,8 +28,6 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Properties;
 
-import org.compiere.acct.Doc;
-import org.compiere.acct.DocManager;
 import org.compiere.model.MAccount;
 import org.compiere.model.MAcctSchema;
 import org.compiere.model.MBPartner;
@@ -70,6 +68,8 @@ import org.compiere.util.Util;
 import org.compiere.wf.MWorkflow;
 import org.eevolution.model.MPPProductBOM;
 import org.eevolution.model.MPPProductBOMLine;
+import org.idempiere.acct.doc.Doc;
+import org.idempiere.acct.doc.DocManager;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
 import org.idempiere.test.FactAcct;
@@ -424,6 +424,16 @@ public class NonStockedExpTypeAvgPOCostingTest extends AbstractTestCase
 			bomLine.setQtyBOM(BD_2);
 			bomLine.saveEx();
 
+			// Verify BOM Product
+			MProcess process = MProcess.get(Env.getCtx(), DictionaryIDs.AD_Process.M_PRODUCT_BOM_VERIFY.id);
+			ProcessInfo pi = new ProcessInfo(process.getName(), process.get_ID());
+			pi.setAD_Client_ID(getAD_Client_ID());
+			pi.setAD_User_ID(getAD_User_ID());
+			pi.setRecord_ID(fgProdcut.get_ID());
+			pi.setTransactionName(getTrxName());
+			ServerProcessCtl.process(pi, getTrx(), false);
+			assertFalse(pi.isError(), pi.getSummary());
+
 			// Create production for the BOM product
 			MProduction production = new MProduction(Env.getCtx(), 0, getTrxName());
 			production.setM_Product_ID(fgProdcut.get_ID());
@@ -438,8 +448,8 @@ public class NonStockedExpTypeAvgPOCostingTest extends AbstractTestCase
 			production.saveEx();
 
 			// Create ProductionLine for the BOM Product
-			MProcess process = MProcess.get(Env.getCtx(), 53226); // CreateProductionAndCreateLines
-			ProcessInfo pi = new ProcessInfo(process.getName(), process.get_ID());
+			process = MProcess.get(Env.getCtx(), DictionaryIDs.AD_Process.CREATE_UPDATE_PRODUCTION_LINES.id);
+			pi = new ProcessInfo(process.getName(), process.get_ID());
 			pi.setAD_Client_ID(getAD_Client_ID());
 			pi.setAD_User_ID(getAD_User_ID());
 			pi.setRecord_ID(production.get_ID());

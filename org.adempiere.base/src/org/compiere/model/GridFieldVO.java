@@ -27,6 +27,7 @@ import java.util.Properties;
 import java.util.logging.Level;
 
 import org.compiere.util.CLogger;
+import org.compiere.util.DB;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 
@@ -61,7 +62,7 @@ public class GridFieldVO implements Serializable, Cloneable
 		StringBuilder sql;
 		if (!Env.isBaseLanguage(ctx, "AD_Tab")){
 			sql = new StringBuilder("SELECT * FROM AD_Field_vt WHERE AD_Tab_ID=?")
-				.append(" AND AD_Language='" + Env.getAD_Language(ctx) + "'");
+				.append(" AND AD_Language=" + DB.TO_STRING(Env.getAD_Language(ctx)));
 			if (!role.isAccessAdvanced()) {
 				sql.append(advancedFilter);
 			}
@@ -282,13 +283,7 @@ public class GridFieldVO implements Serializable, Cloneable
 			vo.ValidationCode = rs.getString("ValidationCode");
 			vo.ValidationCodeLookup = rs.getString("ValidationCodeLookup");
 			vo.IsQuickForm = "Y".equals(rs.getString ("IsQuickForm"));
-			{
-				vo.ColumnSQL = rs.getString("ColumnSQL");
-				if (vo.ColumnSQL != null && !vo.ColumnSQL.startsWith(MColumn.VIRTUAL_UI_COLUMN_PREFIX) && !vo.ColumnSQL.startsWith(MColumn.VIRTUAL_SEARCH_COLUMN_PREFIX) && vo.ColumnSQL.contains("@")) {
-					// NOTE: cannot use window context because this is set globally on the query, not per record
-					vo.ColumnSQL = Env.parseContext(ctx, -1, vo.ColumnSQL, false, true);
-				}			
-			} 
+			vo.ColumnSQL = rs.getString("ColumnSQL");
 			//Feature Request FR [ 1757088 ]
 			vo.Included_Tab_ID = rs.getInt("Included_Tab_ID");
 			// Collapse Default State
@@ -883,6 +878,8 @@ public class GridFieldVO implements Serializable, Cloneable
 				IsParent, ValidationCode);
 			if (lookupInfo == null)
 				displayType = DisplayType.ID;
+			else if (isProcess && AD_Process_ID_Of_Panel > 0)
+				lookupInfo.IsProcessParameter = true;	//	AD_Column_ID is AD_Process_Para_ID
 		}
 		catch (Exception e)     //  Cannot create Lookup
 		{

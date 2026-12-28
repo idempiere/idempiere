@@ -47,7 +47,6 @@ import org.adempiere.webui.LayoutUtils;
 import org.adempiere.webui.WArchive;
 import org.adempiere.webui.WRequest;
 import org.adempiere.webui.WZoomAcross;
-import org.adempiere.webui.acct.WAcctViewer;
 import org.adempiere.webui.adwindow.validator.WindowValidatorEvent;
 import org.adempiere.webui.adwindow.validator.WindowValidatorEventType;
 import org.adempiere.webui.adwindow.validator.WindowValidatorManager;
@@ -72,6 +71,7 @@ import org.adempiere.webui.event.ActionListener;
 import org.adempiere.webui.event.DialogEvents;
 import org.adempiere.webui.event.ToolbarListener;
 import org.adempiere.webui.exception.ApplicationException;
+import org.adempiere.webui.factory.IPostingService;
 import org.adempiere.webui.factory.InfoManager;
 import org.adempiere.webui.info.InfoWindow;
 import org.adempiere.webui.panel.ADForm;
@@ -106,7 +106,6 @@ import org.compiere.model.I_M_Product;
 import org.compiere.model.MImage;
 import org.compiere.model.MPInstance;
 import org.compiere.model.MProcess;
-import org.compiere.model.MProjectIssue;
 import org.compiere.model.MQuery;
 import org.compiere.model.MRecentItem;
 import org.compiere.model.MRole;
@@ -116,10 +115,8 @@ import org.compiere.model.MTableAttributeSet;
 import org.compiere.model.MWindow;
 import org.compiere.model.PO;
 import org.compiere.model.StateChangeEvent;
-import org.compiere.model.SystemIDs;
 import org.compiere.model.SystemProperties;
 import org.compiere.model.X_AD_CtxHelp;
-import org.compiere.process.DocAction;
 import org.compiere.process.ProcessInfo;
 import org.compiere.process.ProcessInfoLog;
 import org.compiere.process.ProcessInfoUtil;
@@ -1172,6 +1169,110 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
     	saveAndNavigate(callback);
     }
 
+    /**
+     * Save pending changes if needed and navigate to target row index.
+     * @param gt target GridTab
+     * @param rowIndex 0-based target row index
+     * @param afterNavigate optional callback invoked after saveAndNavigate completes
+     */
+    public void onRecordNavigate(final GridTab gt, final int rowIndex, final Callback<Boolean> afterNavigate)
+    {
+    	final int initialRowCount = gt.getRowCount();
+    	if (rowIndex < 0 || rowIndex >= initialRowCount) {
+    		if (afterNavigate != null) {
+    			afterNavigate.onCallback(Boolean.FALSE);
+    		}
+    		return;
+    	}
+    	final int oldCurrentRow = gt.getCurrentRow();
+    	if (rowIndex == oldCurrentRow) {
+    		if (afterNavigate != null) {
+    			afterNavigate.onCallback(Boolean.TRUE);
+    		}
+    		return;
+    	}
+    	final boolean wasNew = gt.isNew();
+    	final String keyCol = gt.getKeyColumnName();
+    	final boolean hasIdKey = !Util.isEmpty(keyCol, true) && keyCol.endsWith("_ID");
+    	final boolean allowZeroId = !Util.isEmpty(gt.getTableName(), true) && MTable.isZeroIDTable(gt.getTableName());
+    	final int selectedKeyId;
+    	final String selectedKeyUU;
+    	if (hasIdKey) {
+    		selectedKeyId = gt.getKeyID(rowIndex);
+    		selectedKeyUU = null;
+    		boolean hasValidKeyId = selectedKeyId > 0 || (selectedKeyId == 0 && allowZeroId);
+    		if (gt.getRowCount() < initialRowCount || !hasValidKeyId) {
+    			if (afterNavigate != null) {
+    				afterNavigate.onCallback(Boolean.FALSE);
+    			}
+    			return;
+    		}
+    	} else {
+    		selectedKeyId = -1;
+    		selectedKeyUU = gt.getTableModel() != null ? gt.getTableModel().getKeyUUID(rowIndex) : null;
+    		if (gt.getRowCount() < initialRowCount) {
+    			if (afterNavigate != null) {
+    				afterNavigate.onCallback(Boolean.FALSE);
+    			}
+    			return;
+    		}
+    	}
+    	final int oldRowCount = gt.getRowCount();
+
+    	saveAndNavigate(result -> {
+    		boolean navigated = false;
+    		if (result != null && result.booleanValue()) {
+    			int targetRow = resolveTargetRow(gt, rowIndex, selectedKeyId, allowZeroId, selectedKeyUU, wasNew, oldCurrentRow, oldRowCount);
+    			if (targetRow >= 0) {
+    				navigated = gt.navigate(targetRow) == targetRow;
+    			}
+    		}
+    		if (afterNavigate != null) {
+    			afterNavigate.onCallback(Boolean.valueOf(navigated));
+    		}
+    	});
+    }
+
+    private int resolveTargetRow(GridTab gt, int rowIndex, int selectedKeyId, boolean allowZeroId, String selectedKeyUU,
+    		boolean wasNew, int oldCurrentRow, int oldRowCount)
+    {
+    	int rowCount = gt.getRowCount();
+    	if (rowCount <= 0)
+    		return -1;
+
+    	if (selectedKeyId > 0 || (selectedKeyId == 0 && allowZeroId)) {
+    		if (rowIndex >= 0 && rowIndex < rowCount && gt.getKeyID(rowIndex) == selectedKeyId)
+    			return rowIndex;
+    		if (rowIndex - 1 >= 0 && rowIndex - 1 < rowCount && gt.getKeyID(rowIndex - 1) == selectedKeyId)
+    			return rowIndex - 1;
+    		for (int i = 0; i < rowCount; i++) {
+    			if (gt.getKeyID(i) == selectedKeyId)
+    				return i;
+    		}
+    		return -1;
+    	} else if (!Util.isEmpty(selectedKeyUU, true) && gt.getTableModel() != null) {
+    		if (rowIndex >= 0 && rowIndex < rowCount && selectedKeyUU.equals(gt.getTableModel().getKeyUUID(rowIndex)))
+    			return rowIndex;
+    		if (rowIndex - 1 >= 0 && rowIndex - 1 < rowCount && selectedKeyUU.equals(gt.getTableModel().getKeyUUID(rowIndex - 1)))
+    			return rowIndex - 1;
+    		for (int i = 0; i < rowCount; i++) {
+    			if (selectedKeyUU.equals(gt.getTableModel().getKeyUUID(i)))
+    				return i;
+    		}
+    		return -1;
+    	}
+
+    	int targetRow = rowIndex;
+    	if (wasNew && oldCurrentRow >= 0 && rowCount == oldRowCount - 1) {
+    		if (rowIndex > oldCurrentRow) {
+    			targetRow = rowIndex - 1;
+    		}
+    	} else if (rowCount != oldRowCount) {
+    		return -1;
+    	}
+    	return (targetRow >= 0 && targetRow < rowCount) ? targetRow : -1;
+    }
+
 	private Menupopup 	m_popup = null;
 	private Menuitem 	m_lock = null;
 	private Menuitem 	m_access = null;
@@ -1638,8 +1739,13 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
     	}
     	else if (event.getName().equals(ON_FOCUS_DEFER_EVENT) && !ClientInfo.isMobile()) {
     		HtmlBasedComponent comp = (HtmlBasedComponent) event.getData();
-    		if (comp instanceof ADTabpanel)
-    			((ADTabpanel)comp).focusToFirstEditor(false);
+    		if (comp instanceof ADTabpanel) {
+    			ADTabpanel tabPanel = (ADTabpanel) comp;
+    			if (tabPanel.isGridView())
+    				tabPanel.getGridView().focus();
+    			else
+    				tabPanel.focusToFirstEditor(false);
+    		}
     		else
     			comp.focus();
     		// 
@@ -2404,7 +2510,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 			return;
 		}
 		
-		adTabbox.getSelectedGridTab().refreshParentTabs();		
+		refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());		
 		headerTab.dynamicDisplay(0);
 		if (detailTab != null)
 		{
@@ -2808,7 +2914,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 						statusLine = statusBar.getStatusLine();
 					}
 					adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
-					adTabbox.getSelectedGridTab().refreshParentTabs();
+					refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());
 					if (getActiveGridTab().isQuickForm)
 					{
 						statusBarQF.setStatusLine(statusLine);
@@ -3014,13 +3120,28 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 		    }
 		}
 
-		if (dirtyTabpanel != null && dirtyTabpanel != adTabbox.getSelectedTabpanel()) {
-			Executions.getCurrent().setAttribute(DETAIL_TABPANEL_SAVED_ATTR, dirtyTabpanel);
-			dirtyTabpanel.getGridTab().refreshParentTabs();
+		if (dirtyTabpanel != null) {
+			if (dirtyTabpanel != adTabbox.getSelectedTabpanel()) {
+				Executions.getCurrent().setAttribute(DETAIL_TABPANEL_SAVED_ATTR, dirtyTabpanel);
+				refreshParentTabsAndBreadCrumb(dirtyTabpanel.getGridTab());
+			} else if (!onSaveEvent) {
+				refreshParentTabsAndBreadCrumb(dirtyTabpanel.getGridTab());
+			}
 		}
 		
 		if (callback != null)
 			callback.onCallback(true);
+	}
+
+	/**
+	 * Refresh parent tabs and update breadcrumb parent context summaries.
+	 * @param gridTab active tab whose parent tabs should be refreshed
+	 */
+	private void refreshParentTabsAndBreadCrumb(GridTab gridTab) {
+		gridTab.refreshParentTabs();
+		if (breadCrumb != null && breadCrumb.hasParentLink()) {
+			breadCrumb.refreshParentContext();
+		}
 	}
 
 	/**
@@ -3085,7 +3206,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 				if(result)
 		    	{
 		    		adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
-		    		adTabbox.getSelectedGridTab().refreshParentTabs();
+		    		refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());
 		    		IADTabpanel dirtyTabpanel = (IADTabpanel) Executions.getCurrent().removeAttribute(DETAIL_TABPANEL_SAVED_ATTR);
 		    		if (dirtyTabpanel != null && dirtyTabpanel.getGridTab().isDetail()) {
 		    			try {
@@ -3159,7 +3280,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 			        	//error will be catch in the dataStatusChanged event
 			            boolean success = adTabbox.getSelectedGridTab().dataDelete();
 			            adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
-			    		adTabbox.getSelectedGridTab().refreshParentTabs();
+			    		refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());
 			    		if (!success)
 			    			showLastWarning();
 	
@@ -3193,7 +3314,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 					if(result.getValue().equals(deleteConfirmationLogic)) {
 						boolean success = adTabbox.getSelectedGridTab().dataDelete();
 			            adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
-			    		adTabbox.getSelectedGridTab().refreshParentTabs();
+			    		refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());
 			    		if (!success)
 			    			showLastWarning();
 	
@@ -3246,7 +3367,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 								}
 							}
 				            adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
-				    		adTabbox.getSelectedGridTab().refreshParentTabs();
+				    		refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());
 							
 							adTabbox.getSelectedTabpanel().dynamicDisplay(0);
 							if (getActiveGridTab().isQuickForm)
@@ -3294,7 +3415,7 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 								}
 							}
 				            adTabbox.getSelectedGridTab().dataRefreshAll(true, true);
-				    		adTabbox.getSelectedGridTab().refreshParentTabs();
+				    		refreshParentTabsAndBreadCrumb(adTabbox.getSelectedGridTab());
 							
 							adTabbox.getSelectedTabpanel().dynamicDisplay(0);
 							if (getActiveGridTab().isQuickForm)
@@ -3465,10 +3586,10 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 			{
 				if (link.endsWith("_ID"))
 					query.addRestriction(link, MQuery.EQUAL,
-						Integer.valueOf(Env.getContextAsInt(ctx, curWindowNo, link)));
+						Integer.valueOf(Env.getContextAsInt(ctx, curWindowNo, adTabbox.getSelectedGridTab().getTabNo(), link)));
 				else
 					query.addRestriction(link, MQuery.EQUAL,
-						Env.getContext(ctx, curWindowNo, link));
+						Env.getContext(ctx, curWindowNo, adTabbox.getSelectedGridTab().getTabNo(), link));
 			}
 			new WZoomAcross(toolbar.getToolbarItem("ZoomAcross"), adTabbox.getSelectedGridTab()
 					.getTableName(), adTabbox.getSelectedGridTab().getAD_Window_ID(), query);
@@ -3853,81 +3974,22 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 		} // CreateFrom
 
 		// Posting -----
-		// Post record if not posted, show WAcctViewer if posted
+		// Post record if not posted, show acct viewer if posted - handled by optional IPostingService (org.idempiere.acct)
 		else if (col.equals("Posted") && MRole.getDefault().isShowAcct())
 		{
-			//  Check Doc Status
-
-			String processed = Env.getContext(ctx, curWindowNo, "Processed");
-
-			if (!processed.equals("Y"))
+			IPostingService postingService = Extensions.getPostingService();
+			if (postingService != null)
 			{
-				String docStatus = Env.getContext(ctx, curWindowNo, "DocStatus");
-
-				if (DocAction.STATUS_Completed.equals(docStatus)
-					|| DocAction.STATUS_Closed.equals(docStatus)
-					|| DocAction.STATUS_Reversed.equals(docStatus)
-					|| DocAction.STATUS_Voided.equals(docStatus)
-					|| table_ID == MProjectIssue.Table_ID) // document without status
-					;
-				else
+				// try to get table and record id from context data (eg for unposted view)
+				// otherwise use current table/record
+				int tableId = Env.getContextAsInt(ctx, curWindowNo, "AD_Table_ID", true);
+				int recordId = Env.getContextAsInt(ctx, curWindowNo, "Record_ID", true);
+				if (tableId == 0 || recordId == 0)
 				{
-					Dialog.error(curWindowNo, "PostDocNotComplete");
-					return;
+					tableId = adtabPanel.getGridTab().getAD_Table_ID();
+					recordId = adtabPanel.getGridTab().getRecord_ID();
 				}
-			}
-
-			// try to get table and record id from context data (eg for unposted view)
-			// otherwise use current table/record
-			int tableId = Env.getContextAsInt(ctx, curWindowNo, "AD_Table_ID", true);
-			int recordId = Env.getContextAsInt(ctx, curWindowNo, "Record_ID", true);
-			if ( tableId == 0 || recordId == 0 )
-			{
-				tableId = adtabPanel.getGridTab().getAD_Table_ID();
-				recordId = adtabPanel.getGridTab().getRecord_ID();
-			}
-
-			//  Check Post Status
-			final Object ps = adtabPanel.getGridTab().getValue("Posted");
-
-			if (ps != null && ps.equals("Y"))
-			{
-				ADForm form = ADForm.openForm(SystemIDs.FORM_ACCOUNT_INFO,
-						WAcctViewer.INITIAL_AD_TABLE_ID + "=" + tableId + "\n" + WAcctViewer.INITIAL_RECORD_ID + "=" + recordId);
-				AEnv.showWindow(form);
-			}
-			else
-			{
-				final int tableIdRef = tableId;
-				final int recordIdRef = recordId;
-				Dialog.ask(curWindowNo, "PostImmediate?", new Callback<Boolean>() {
-
-					@Override
-					public void onCallback(Boolean result)
-					{
-						if (result)
-						{
-							boolean force = ps != null && !ps.equals ("N");		//	force when problems
-
-							String error = AEnv.postImmediate (curWindowNo, Env.getAD_Client_ID(ctx),
-								tableIdRef, recordIdRef, force);
-
-							onRefresh(true, false);
-
-							if (error != null)
-							{
-								if (getActiveGridTab().isQuickForm)
-								{
-									statusBarQF.setStatusLine(error, true);
-								}
-								else
-								{
-									statusBar.setStatusLine(error, true);
-								}
-							}
-						}
-					}
-				});
+				postingService.handlePostedClick(this, curWindowNo, tableId, recordId);
 			}
 			return;
 		}   //  Posted
@@ -4550,6 +4612,13 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 			LayoutUtils.openEmbeddedWindow(getComponent().getParent(), getCurrentFindWindow(), "overlap");
 		} else {
 			focusToLastFocusEditor();
+		}
+	}
+
+	@Override
+	public void onDeselect() {
+		if (breadCrumb != null) {
+			breadCrumb.closeParentContextPopup();
 		}
 	}
 

@@ -27,6 +27,8 @@ import java.util.List;
 import java.util.Properties;
 import java.util.logging.Level;
 
+import org.adempiere.base.IStorageValidator;
+import org.adempiere.base.StorageValidatorProvider;
 import org.adempiere.exceptions.NegativeInventoryDisallowedException;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
@@ -377,7 +379,8 @@ public class MStorageOnHand extends X_M_StorageOnHand
 		int M_Product_ID, int M_AttributeSetInstance_ID, Timestamp minGuaranteeDate,
 		boolean FiFo, boolean positiveOnly, int M_Locator_ID, String trxName, boolean forUpdate)
 	{
-		return getWarehouse(ctx, M_Warehouse_ID, M_Product_ID, M_AttributeSetInstance_ID, minGuaranteeDate, FiFo, positiveOnly, M_Locator_ID, trxName, forUpdate, 0);
+		int timeout = MSysConfig.getIntValue(MSysConfig.MSTORAGEONHAND_LOCK_TIMEOUT, 120, Env.getAD_Client_ID(Env.getCtx()));
+		return getWarehouse(ctx, M_Warehouse_ID, M_Product_ID, M_AttributeSetInstance_ID, minGuaranteeDate, FiFo, positiveOnly, M_Locator_ID, trxName, forUpdate, timeout);
 	}
 	
 	/**
@@ -559,7 +562,8 @@ public class MStorageOnHand extends X_M_StorageOnHand
 		int M_Product_ID, int M_AttributeSetInstance_ID, Timestamp minGuaranteeDate,
 		boolean FiFo, int M_Locator_ID, String trxName, boolean forUpdate)
 	{
-		return getWarehouseNegative(ctx, M_Warehouse_ID, M_Product_ID, M_AttributeSetInstance_ID, minGuaranteeDate, FiFo, M_Locator_ID, trxName, forUpdate, 0);
+		int timeout = MSysConfig.getIntValue(MSysConfig.MSTORAGEONHAND_LOCK_TIMEOUT, 120, Env.getAD_Client_ID(Env.getCtx()));
+		return getWarehouseNegative(ctx, M_Warehouse_ID, M_Product_ID, M_AttributeSetInstance_ID, minGuaranteeDate, FiFo, M_Locator_ID, trxName, forUpdate, timeout);
 	}
 	
 	/**
@@ -703,7 +707,8 @@ public class MStorageOnHand extends X_M_StorageOnHand
 	public static MStorageOnHand getCreate (Properties ctx, int M_Locator_ID, 
 		int M_Product_ID, int M_AttributeSetInstance_ID,Timestamp dateMPolicy, String trxName, boolean forUpdate)
 	{
-		return getCreate(ctx, M_Locator_ID, M_Product_ID, M_AttributeSetInstance_ID, dateMPolicy, trxName, forUpdate, 0);
+		int timeout = MSysConfig.getIntValue(MSysConfig.MSTORAGEONHAND_LOCK_TIMEOUT, 120, Env.getAD_Client_ID(Env.getCtx()));
+		return getCreate(ctx, M_Locator_ID, M_Product_ID, M_AttributeSetInstance_ID, dateMPolicy, trxName, forUpdate, timeout);
 	}
 	
 	/**
@@ -821,11 +826,14 @@ public class MStorageOnHand extends X_M_StorageOnHand
 		if (diffQtyOnHand == null || diffQtyOnHand.signum() == 0)
 			return true;
 
+		dateMPolicy = getEffectiveDateMaterialPolicy(M_Product_ID, dateMPolicy, trxName);
+
 		if (dateMPolicy != null)
 			dateMPolicy = Util.removeTime(dateMPolicy);
 
 		//	Get Storage
-		MStorageOnHand storage = getCreate (ctx, M_Locator_ID, M_Product_ID, M_AttributeSetInstance_ID, dateMPolicy, trxName, true, 120);
+		int timeout = MSysConfig.getIntValue(MSysConfig.MSTORAGEONHAND_LOCK_TIMEOUT, 120, Env.getAD_Client_ID(Env.getCtx()));
+		MStorageOnHand storage = getCreate (ctx, M_Locator_ID, M_Product_ID, M_AttributeSetInstance_ID, dateMPolicy, trxName, true, timeout);
 		//	Verify
 		if (storage.getM_Locator_ID() != M_Locator_ID 
 			&& storage.getM_Product_ID() != M_Product_ID
@@ -857,6 +865,12 @@ public class MStorageOnHand extends X_M_StorageOnHand
 			new Object[] {addition, Env.getAD_User_ID(Env.getCtx()), getM_Product_ID(), getM_Locator_ID(), getM_AttributeSetInstance_ID(), getDateMaterialPolicy()}, 
 			get_TrxName());
 		load(get_TrxName());
+		
+		IStorageValidator[] validators = StorageValidatorProvider.getStorageValidators();
+		for (IStorageValidator validator : validators) {
+			validator.validate(this, addition, null, get_TrxName());
+		}
+		
 		if (getQtyOnHand().signum() == -1) {
 			MWarehouse wh = MWarehouse.get(Env.getCtx(), getM_Warehouse_ID());
 			if (wh.isDisallowNegativeInv()) {
@@ -1421,4 +1435,38 @@ public class MStorageOnHand extends X_M_StorageOnHand
 		
 		return null;
 	}  //getDateMaterialPolicy
+
+	/** Dummy date used to consolidate storage records when IsUseDateMaterialPolicy is false, nullifying the date material policy effect */
+	private static final Timestamp DUMMY_DATE_MATERIAL_POLICY = Timestamp.valueOf("1900-01-01 00:00:00");
+
+	/**
+	 * Returns effective DateMaterialPolicy based on product flag IsUseDateMaterialPolicy.
+	 * If false, returns the dummy date 1900-01-01 to consolidate storage records.
+	 */
+	public static Timestamp getEffectiveDateMaterialPolicy(int M_Product_ID, Timestamp date, String trxName) {
+		MProduct product = MProduct.get(Env.getCtx(), M_Product_ID, trxName);
+		if (product != null && !product.isUseDateMaterialPolicy())
+			return DUMMY_DATE_MATERIAL_POLICY;
+		return date;
+	}
+
+	/**
+	 * Resolves the effective DateMaterialPolicy for a LineMA record.
+	 * Handles: null check, ASI lookup, movement date fallback, and product flag.
+	 */
+	public static Timestamp resolveLineMADatePolicy(
+			int M_Product_ID,
+			int M_AttributeSetInstance_ID,
+			Timestamp providedDate,
+			Timestamp movementDate,
+			String trxName) {
+		Timestamp date = providedDate;
+		if (date == null) {
+			if (M_AttributeSetInstance_ID > 0)
+				date = MStorageOnHand.getDateMaterialPolicy(M_Product_ID, M_AttributeSetInstance_ID, trxName);
+			if (date == null)
+				date = movementDate;
+		}
+		return getEffectiveDateMaterialPolicy(M_Product_ID, date, trxName);
+	}
 }	//	MStorageOnHand

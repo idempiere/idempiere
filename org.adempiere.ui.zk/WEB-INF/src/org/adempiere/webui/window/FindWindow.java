@@ -38,6 +38,7 @@ import java.util.Vector;
 import java.util.logging.Level;
 import java.util.regex.Pattern;
 
+import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.exceptions.DBException;
 import org.adempiere.util.Callback;
 import org.adempiere.webui.AdempiereWebUI;
@@ -132,7 +133,7 @@ import org.zkoss.zul.Center;
 import org.zkoss.zul.Comboitem;
 import org.zkoss.zul.Datebox;
 import org.zkoss.zul.Div;
-import org.zkoss.zul.Hbox;
+import org.adempiere.webui.component.FlexHlayout;
 import org.zkoss.zul.ListModelList;
 import org.zkoss.zul.North;
 import org.zkoss.zul.Popup;
@@ -213,6 +214,8 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
     protected boolean         initialSlowQuery = false;
     /** target tab ({@link #m_AD_Tab_ID}) and its child tabs */
     protected MTab[] m_tabs;
+    /** Tabs left out of {@link #m_tabs} because the window does not show them **/
+    private List<MTab> m_hiddenTabs;
     
     /** List of WEditors for simple search tab */
     protected ArrayList<WEditor>          m_sEditors = new ArrayList<WEditor>();
@@ -573,7 +576,7 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
         pnlButtonLeft.appendChild(btnClear);
         ZKUpdateUtil.setHflex(pnlButtonLeft, "1");
 
-        Hbox hboxButton = new Hbox();
+        FlexHlayout hboxButton = new FlexHlayout();
         hboxButton.appendChild(pnlButtonLeft);
         hboxButton.appendChild(pnlButtonRight);
 
@@ -672,9 +675,9 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 
         fQueryName.addEventListener(Events.ON_SELECT, this);
 
-        Hbox confirmPanel = new Hbox();
+        FlexHlayout confirmPanel = new FlexHlayout();
         confirmPanel.appendChild(pnlButtonRight);
-        confirmPanel.setPack("end");
+        confirmPanel.setPack(FlexHlayout.PackType.END);
 
         advancedPanel = new Listbox();
         ListHead listhead = new ListHead();
@@ -2304,6 +2307,14 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
     		fQueryName.setReadonly(false); 
     	}
 
+    	MTab hiddenTab = index > 0 ? getHiddenTab(userQueries[index-1]) : null;
+    	if (hiddenTab != null)
+    	{ // do not apply the query without the criteria of the hidden tab
+    		Dialog.error(m_targetWindowNo, "AccessTableNoView", hiddenTab.get_Translation("Name", Env.getAD_Language(Env.getCtx())));
+    		fQueryName.setSelectedIndex(0);
+    		index = 0;
+    	}
+
     	if(index == 0) 
     	{ // no query - wipe and start over.
     		List<?> rowList = advancedPanel.getChildren();
@@ -2397,6 +2408,34 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 		winAdvanced.invalidate();
 	}
     
+    /**
+     * Get the first tab used by a saved query that the window does not show
+     * @param userQuery saved query
+     * @return hidden tab or null
+     */
+    private MTab getHiddenTab(MUserQuery userQuery)
+    {
+    	String code = userQuery.getCode();
+    	if (code == null || code.startsWith(MColumn.VIRTUAL_UI_COLUMN_PREFIX))
+    		return null;
+    	if (m_hiddenTabs == null)
+    		initTabs();
+    	if (m_hiddenTabs == null) // initTabs overridden
+    		return null;
+    	for (String segment : code.split(Pattern.quote(SEGMENT_SEPARATOR)))
+    	{
+    		String[] fields = segment.split(Pattern.quote(FIELD_SEPARATOR));
+    		if (fields.length <= INDEX_TABLE)
+    			continue;
+    		for (MTab hiddenTab : m_hiddenTabs)
+    		{
+    			if (fields[INDEX_TABLE].equals(hiddenTab.getAD_Tab_UU()))
+    				return hiddenTab;
+    		}
+    	}
+    	return null;
+    }
+
     protected int getHistoryIndex(String value)
     {
     	int myIndex = 0;
@@ -2506,8 +2545,8 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 	 */
     protected void cmd_saveAdvanced(boolean saveQuery)
 	{
-		//
-		m_query = new MQuery(m_tableName);
+		// Publish the query only after every criterion has been validated.
+		MQuery query = new MQuery(m_tableName);
 		List<Object> params = new ArrayList<Object>();
 		if (m_filterExtended != null && !Util.isEmpty(m_filterExtended.sqlClause(), true)) {
 			String whereExtended = Env.parseContextForSql(Env.getCtx(), m_targetWindowNo, m_filterExtended.sqlClause(), false, params);
@@ -2517,7 +2556,7 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 				else
 					params.addAll(m_filterExtended.parameters());
 			}
-			m_query.addRestriction(new SQLFragment(whereExtended, params));
+            query.addRestriction(new SQLFragment(whereExtended, params));
 		}
 		
 		if (m_whereUserQuery == null) {
@@ -2575,11 +2614,14 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 		            isProductCategoryField = isProductCategoryField(field.getColumnName());
 		            ColumnSQL = field.getSearchColumnSQL() != null ? field.getSearchColumnSQL() : field.getColumnSQL(false);
 		            if (table.getSelectedItem() != null && !table.getSelectedItem().getValue().equals(m_AD_Tab_UU))
-					{       
+					{
+						// Each EXISTS has its own scope; reuse a stable alias on every rebuild.
+						String relatedAlias = getRelatedSearchAlias(m_tableName, m_gridTab.getTableName());
+						ColumnSQL = getRelatedSearchColumnSQL(field, m_gridTab, relatedAlias);
 						if (!isCompositeExists) {
 							MTable refTable = MTable.get(Env.getCtx(), m_tableName);
-							exists.append("SELECT 1 FROM ").append(m_gridTab.getTableName())
-							.append(" WHERE ").append(m_gridTab.getTableName()).append(".").append(m_gridTab.getLinkColumnName())
+							exists.append("SELECT 1 FROM ").append(m_gridTab.getTableName()).append(" ").append(relatedAlias)
+							.append(" WHERE ").append(relatedAlias).append(".").append(m_gridTab.getLinkColumnName())
 							.append(" = ").append(m_tableName).append(".");
 							if (refTable.isUUIDKeyTable())
 								exists.append(PO.getUUIDColumnName(m_tableName));
@@ -2674,9 +2716,9 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 	    					if(!isCompositeExists)
 	    						where += ")";
 
-	    					m_query.addRestriction(new SQLFragment(where), and, not, isExistCondition, openBrackets);
+                            query.addRestriction(new SQLFragment(where), and, not, isExistCondition, openBrackets);
 	            		} else {
-		            		m_query.addRestriction(ColumnSQL, Operator, null,
+                            query.addRestriction(ColumnSQL, Operator, null,
 		            				infoName, null, andOr, openBrackets);
 	            		}
 	            		appendCode(code, ColumnName, Operator, "", "", andOr, lBrackets, rBrackets, tableUID);
@@ -2760,9 +2802,9 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 	                	if(!isCompositeExists)
 							where += ")";
 
-	               	 	m_query.addRestriction(new SQLFragment(where, existsFilter.parameters()), and, not, isExistCondition, openBrackets);
+                        query.addRestriction(new SQLFragment(where, existsFilter.parameters()), and, not, isExistCondition, openBrackets);
 	                } else {
-		                m_query.addRangeRestriction(ColumnSQL, parsedValue, parsedValue2,
+                        query.addRangeRestriction(ColumnSQL, parsedValue, parsedValue2,
 		                    infoName, infoDisplay, infoDisplay_to, andOr, openBrackets);
 	                }
 	            } else if (isProductCategoryField && MQuery.OPERATORS[MQuery.EQUAL_INDEX].getValue().equals(Operator)) {
@@ -2772,14 +2814,14 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 	                String where_rest= getSubCategoryWhereClause(field, ((Integer) parsedValue).intValue());
 	                if (isExists && !isCompositeExists)
 	                	where_rest="EXISTS("+where_rest+")";
-	                m_query.addRestriction(new SQLFragment(where_rest), and, not, isExistCondition, openBrackets);
+                    query.addRestriction(new SQLFragment(where_rest), and, not, isExistCondition, openBrackets);
 	            }
 	            else if (field != null && (field.getDisplayType()==DisplayType.ChosenMultipleSelectionList||field.getDisplayType()==DisplayType.ChosenMultipleSelectionSearch||field.getDisplayType()==DisplayType.ChosenMultipleSelectionTable) &&
 	            		(MQuery.OPERATORS[MQuery.EQUAL_INDEX].getValue().equals(Operator) || MQuery.OPERATORS[MQuery.NOT_EQUAL_INDEX].getValue().equals(Operator)))
 	            {
 	            	boolean notIntersect = !(MQuery.OPERATORS[MQuery.EQUAL_INDEX].getValue().equals(Operator));
 	            	SQLFragment clause = DB.intersectFilterForCSV(ColumnSQL, parsedValue.toString(), notIntersect);
-	            	m_query.addRestriction(clause, openBrackets, andOr);
+                    query.addRestriction(clause, openBrackets, andOr);
 	            } else {
 	            	if (table.getSelectedItem() != null && table.getSelectedItem().getValue().toString().equals(MAttribute.COLUMNNAME_M_Attribute_ID)
 	               			|| isExists) {
@@ -2798,9 +2840,9 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 	                	
 	                	where += getRightBracketValue(row);
 
-						m_query.addRestriction(new SQLFragment(where, filter.parameters()), and, not, isExistCondition, openBrackets);
+                        query.addRestriction(new SQLFragment(where, filter.parameters()), and, not, isExistCondition, openBrackets);
 					} else {
-						m_query.addRestriction  (ColumnSQL, Operator, parsedValue,
+                        query.addRestriction  (ColumnSQL, Operator, parsedValue,
 								infoName, infoDisplay, and, not, openBrackets);
 					}
 	            }
@@ -2812,11 +2854,13 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 	            appendCode(code, ColumnName, Operator, value.toString(), value2 != null ? value2.toString() : "", andOr, lBrackets, rBrackets, tableUID);
 	        }
 	        
+	        m_query = query;
 	        saveQuery(saveQuery, code);			
 		} else {
 			List<Object> paramsUserQuery = new ArrayList<Object>();
 			String where = Env.parseContextForSql(Env.getCtx(), m_targetWindowNo, m_whereUserQuery, false, paramsUserQuery);
-			m_query.addRestriction(new SQLFragment(where, paramsUserQuery));
+            query.addRestriction(new SQLFragment(where, paramsUserQuery));
+			m_query = query;
 		}
 
 	}	//	cmd_saveAdvanced
@@ -3323,6 +3367,42 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 		return editor != null ? editor.getComponent() : new Label("");
     }
 
+    /** Return a stable alias distinct from both table names. */
+    private static String getRelatedSearchAlias(String sourceTable, String relatedTable)
+    {
+        String alias = "find_related";
+        for (int suffix = 0; alias.equalsIgnoreCase(sourceTable) || alias.equalsIgnoreCase(relatedTable); suffix++)
+            alias = "find_related_" + suffix;
+        return alias;
+    }
+
+    /**
+     * Qualify a related-tab criterion without changing the field's SQL metadata.
+     * Virtual expressions retain their original table scope, including correlated
+     * subqueries and literals, by evaluating them against the related record's key.
+     *
+     * @param field search field
+     * @param tab related tab
+     * @param alias alias of the related table in the EXISTS query
+     * @return SQL expression for the criterion
+     * @throws AdempiereException if a virtual criterion has no record key or UUID
+     */
+    private static String getRelatedSearchColumnSQL(GridField field, GridTab tab, String alias)
+    {
+        if (!field.isVirtualColumn())
+            return alias + "." + field.getColumnName();
+
+        String keyColumn = tab.getKeyColumnName();
+        if (Util.isEmpty(keyColumn))
+            keyColumn = tab.getUUIDColumnName();
+        if (Util.isEmpty(keyColumn))
+            throw new AdempiereException(Msg.getMsg(Env.getCtx(), "TableHasNoKeyColumn") + " " + tab.getTableName()
+                + ": " + field.getColumnName());
+        String tableName = tab.getTableName();
+        return "(SELECT " + field.getSearchColumnSQL() + " FROM " + tableName
+            + " WHERE " + tableName + "." + keyColumn + " = " + alias + "." + keyColumn + ")";
+    }
+
     /**
      *  Find grid field from column name
      *  @param columnName column name
@@ -3423,9 +3503,9 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
      */
     protected void cmd_ok_Advanced()
     {
-        m_isCancel = false; // teo_sarca [ 1708717 ]
-        //  save pending
+        // Validate every criterion before accepting or counting the query.
         cmd_saveAdvanced(false);
+        m_isCancel = false; // teo_sarca [ 1708717 ]
         
         if(historyCombo.getSelectedItem()!=null)
         {
@@ -3441,7 +3521,14 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
      * Simulate the user query selection and click ok
      */
     public void advancedOkClick() {
+    	int index = fQueryName.getSelectedIndex();
     	onSelectedQueryChanged();
+    	if (index > 0 && fQueryName.getSelectedIndex() == 0)
+    	{ // query rejected, see onSelectedQueryChanged
+    		m_query = null;
+    		m_isCancel = true;
+    		return;
+    	}
     	cmd_ok_Advanced();
     }
     
@@ -4350,7 +4437,8 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
     }   //  parseAttributeValue
 
 	/**
-     * Get target tab ({@link #m_AD_Tab_ID}) and its child tabs into {@link #m_tabs}
+     * Get target tab ({@link #m_AD_Tab_ID}) and its child tabs into {@link #m_tabs}.<br/>
+     * Tabs that the window does not show (no access, or translation, accounting or advanced tabs not enabled) are left out.
      */
 	protected void initTabs ()
 	{
@@ -4374,6 +4462,15 @@ public class FindWindow extends Window implements EventListener<Event>, ValueCha
 		.setOnlyActiveRecords(true)
 		.setOrderBy(I_AD_Tab.COLUMNNAME_SeqNo + " ASC")
 		.list();
+
+		m_hiddenTabs = new ArrayList<MTab>();
+		if (m_windowPanel != null) {
+			for (MTab childTab : list) {
+				if (m_windowPanel.getGridWindow().getGridTab(childTab.getAD_Tab_UU()) == null)
+					m_hiddenTabs.add(childTab);
+			}
+			list.removeAll(m_hiddenTabs);
+		}
 
 		m_tabs = new MTab[list.size ()];
 		list.toArray (m_tabs);

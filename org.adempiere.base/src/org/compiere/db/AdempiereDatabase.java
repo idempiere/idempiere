@@ -270,6 +270,18 @@ public interface AdempiereDatabase
 		boolean autoCommit, int transactionIsolation) throws Exception;
 
 	/**
+	 * 	Get Cached Connection on Server without applying autoCommit or transactionIsolation.
+	 *  Callers are responsible for configuring the connection settings as needed.
+	 *	@param connection info
+	 *	@return connection or null
+	 *  @throws Exception
+	 */
+	public default Connection getCachedConnection (CConnection connection) throws Exception
+	{
+		return getCachedConnection(connection, true, Connection.TRANSACTION_READ_COMMITTED);
+	}
+
+	/**
 	 * 	Get Connection from Driver
 	 *	@param connection info
 	 *	@return connection or null
@@ -335,7 +347,7 @@ public interface AdempiereDatabase
 	/**
 	 * Lock PO for update
 	 * @param po
-	 * @param timeout
+	 * @param timeout timeout in seconds, 0 for no timeout
 	 * @return true if lock is granted
 	 */
 	public boolean forUpdate(PO po, int timeout);
@@ -564,6 +576,14 @@ public interface AdempiereDatabase
 	 */
 	public default ITablePartitionService getTablePartitionService() {
 		return null;
+	}
+
+	/**
+	 * Check if database supports INSERT INTO ... RETURNING *
+	 * @return true if supported
+	 */
+	public default boolean isInsertReturningSupported() {
+		return false;
 	}
 }   //  AdempiereDatabase
 

@@ -30,13 +30,13 @@ import java.util.logging.Level;
 
 import org.adempiere.exceptions.DBException;
 import org.adempiere.exceptions.PeriodClosedException;
-import org.compiere.acct.Doc;
 import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
 import org.compiere.util.TimeUtil;
 import org.compiere.util.Util;
+import org.idempiere.acct.IDoc;
 
 /**
  * 	Cost Detail Model
@@ -154,6 +154,9 @@ public class MCostDetail extends X_M_CostDetail
 				cd.setProcessed(false);
 				cd.setAmt(Amt);
 				cd.setQty(Qty);
+				// Treat delta adjustments as backdated transactions to trigger back-date processing (e.g. current-date deltas)
+				if (!cd.isBackDate())
+					cd.setIsBackDate(true);
 			}
 			else if (cd.isProcessed())
 				return true;	//	nothing to do
@@ -255,6 +258,9 @@ public class MCostDetail extends X_M_CostDetail
 				cd.setProcessed(false);
 				cd.setAmt(Amt);
 				cd.setQty(Qty);
+				// Treat delta adjustments as backdated transactions to trigger back-date processing (e.g. current-date deltas)
+				if (!cd.isBackDate())
+					cd.setIsBackDate(true);
 			}
 			else if (cd.isProcessed())
 				return true;	//	nothing to do
@@ -1248,7 +1254,7 @@ public class MCostDetail extends X_M_CostDetail
 		{
 			String docBaseType = DB.getSQLValueString((String)null, 
 					INOUTLINE_DOCBASETYPE_SQL, getM_InOutLine_ID());
-			return Doc.DOCTYPE_MatShipment.equals(docBaseType);
+			return IDoc.DOCTYPE_MatShipment.equals(docBaseType);
 		}
 		return false;
 	}
@@ -1365,15 +1371,9 @@ public class MCostDetail extends X_M_CostDetail
 		//	Org Element
 		int Org_ID = getAD_Org_ID();
 		int M_ASI_ID = getM_AttributeSetInstance_ID();
-		if (MAcctSchema.COSTINGLEVEL_Client.equals(CostingLevel))
-		{
-			Org_ID = 0;
-			M_ASI_ID = 0;
-		}
-		else if (MAcctSchema.COSTINGLEVEL_Organization.equals(CostingLevel))
-			M_ASI_ID = 0;
-		else if (MAcctSchema.COSTINGLEVEL_BatchLot.equals(CostingLevel))
-			Org_ID = 0;
+		MCost.CostingKey costKey = MCost.CostingKey.resolve(Org_ID, M_ASI_ID, CostingLevel);
+		Org_ID = costKey.AD_Org_ID();
+		M_ASI_ID = costKey.M_AttributeSetInstance_ID();
 
 		//	Create Material Cost elements
 		if (getM_CostElement_ID() == 0)
@@ -1479,6 +1479,26 @@ public class MCostDetail extends X_M_CostDetail
 					.first();
 		}
 		
+		boolean isInvoiceLandedCost = getC_InvoiceLine_ID() > 0 && getM_CostElement_ID() > 0;
+		boolean isReversedInvoiceLandedCost = isInvoiceLandedCost && getRef_CostDetail_ID() > 0
+				&& (ce.isAveragePO() || ce.isAverageInvoice());
+		if (isReversedInvoiceLandedCost) {
+			// invoice landed cost, get the cost info from previous invoice or invoice landed cost
+			MInvoiceLine invoiceLine = new MInvoiceLine(getCtx(), getC_InvoiceLine_ID(), get_TrxName());
+			MInvoice invoice = new MInvoice(getCtx(), invoiceLine.getC_Invoice_ID(), get_TrxName());
+			StringBuilder whereClause = new StringBuilder();
+			whereClause.append("C_InvoiceLine_ID IN (SELECT C_InvoiceLine_ID FROM C_InvoiceLine WHERE C_Invoice_ID IN (?,?)) ");
+			whereClause.append(" AND TRUNC(DateAcct) = "+DB.TO_DATE(getDateAcct(), true));
+			whereClause.append(" AND M_Product_ID = ?");
+			whereClause.append(" AND M_AttributeSetInstance_ID = ?");
+			whereClause.append(" AND C_AcctSchema_ID = ?");
+			whereClause.append(" AND M_CostDetail_ID < ?");
+			cd = new Query(as.getCtx(), I_M_CostDetail.Table_Name, whereClause.toString(), get_TrxName())
+					.setParameters(invoice.getC_Invoice_ID(), invoice.getReversal_ID(), product.get_ID(), M_ASI_ID, as.get_ID(), this.get_ID())
+					.setOrderBy("M_CostDetail_ID DESC")
+					.first();
+		}
+		
 		if (getC_InvoiceLine_ID() > 0 && getM_CostElement_ID() == 0) {
 			MInvoiceLine il = new MInvoiceLine(getCtx(), getC_InvoiceLine_ID(), get_TrxName());
 			MInvoice i = new MInvoice(getCtx(), il.getC_Invoice_ID(), get_TrxName());
@@ -1489,19 +1509,92 @@ public class MCostDetail extends X_M_CostDetail
 					if (mpo.getC_InvoiceLine_ID() == getC_InvoiceLine_ID() 
 							&& mpo.getDateAcct().compareTo(getDateAcct()) == 0
 							&& mpo.getQty().compareTo(il.getQtyInvoiced()) != 0) { 
-						// get the cost info from previous cost detail
-						StringBuilder whereClause = new StringBuilder();
-						whereClause.append("TRUNC(DateAcct) = "+DB.TO_DATE(getDateAcct(), true));
-						whereClause.append(" AND M_Product_ID = ?");
-						whereClause.append(" AND M_AttributeSetInstance_ID = ?");
-						whereClause.append(" AND C_AcctSchema_ID = ?");
-						whereClause.append(" AND M_CostDetail_ID < ?");
-						cd = new Query(as.getCtx(), I_M_CostDetail.Table_Name, whereClause.toString(), get_TrxName())
-								.setParameters(product.get_ID(), M_ASI_ID, as.get_ID(), this.get_ID())
-								.setOrderBy("M_CostDetail_ID DESC")
-								.first();
+						// get the last cost detail from the cost history
+						cd = getLastCostDetailFromCostHistory(product.getCtx(), product.getAD_Client_ID(), Org_ID, product.getM_Product_ID(), 
+								as.getM_CostType_ID(), as.getC_AcctSchema_ID(), ce.getCostingMethod(), ce.getM_CostElement_ID(), 
+								M_ASI_ID, getDateAcct(), get_TrxName());
 						break;
 					}
+				}
+			}
+		}
+		
+		BigDecimal matchInvAdjAmt = null;
+		int firstMatchInvCD_ID = 0;
+		MCostHistory matchInvBaseline = null;
+		if (ce.isAveragePO() && getM_MatchInv_ID() > 0 && getM_CostElement_ID() == 0) {
+			StringBuilder prevMatchInvWhere = new StringBuilder();
+			prevMatchInvWhere.append("M_MatchInv_ID IN (");
+			prevMatchInvWhere.append(" SELECT M_MatchInv_ID ");
+			prevMatchInvWhere.append(" FROM M_MatchInv ");
+			prevMatchInvWhere.append(" WHERE M_InOutLine_ID IN (");
+			prevMatchInvWhere.append("  SELECT M_InOutLine_ID ");
+			prevMatchInvWhere.append("  FROM M_MatchPO ");
+			prevMatchInvWhere.append("  WHERE C_OrderLine_ID IN ( ");
+			prevMatchInvWhere.append("   SELECT mpo.C_OrderLine_ID");
+			prevMatchInvWhere.append("   FROM M_MatchInv mi");
+			prevMatchInvWhere.append("   JOIN M_MatchPO mpo ON mpo.C_InvoiceLine_ID = mi.C_InvoiceLine_ID");
+			prevMatchInvWhere.append("   WHERE mi.M_MatchInv_ID = ?");
+			prevMatchInvWhere.append("  )");
+			prevMatchInvWhere.append(" )");
+			prevMatchInvWhere.append(")");
+			prevMatchInvWhere.append(" AND TRUNC(DateAcct) = " + DB.TO_DATE(getDateAcct(), true));
+			prevMatchInvWhere.append(" AND M_Product_ID = ?");
+			prevMatchInvWhere.append(" AND M_AttributeSetInstance_ID = ?");
+			prevMatchInvWhere.append(" AND C_AcctSchema_ID = ?");
+			prevMatchInvWhere.append(" AND M_CostDetail_ID < ?");
+			prevMatchInvWhere.append(" AND COALESCE(Ref_CostDetail_ID,0) = 0"); // not reversal
+
+			StringBuilder sumMinSql = new StringBuilder();
+			sumMinSql.append("SELECT COALESCE(SUM(Amt),0), COALESCE(MIN(M_CostDetail_ID),0) ");
+			sumMinSql.append("FROM M_CostDetail WHERE ").append(prevMatchInvWhere);
+
+			List<Object> sumMinResult = DB.getSQLValueObjectsEx(get_TrxName(), sumMinSql.toString(),
+					getM_MatchInv_ID(), product.get_ID(), M_ASI_ID, as.get_ID(), this.get_ID());
+			if (sumMinResult != null) {
+				matchInvAdjAmt = (BigDecimal) sumMinResult.get(0);
+				firstMatchInvCD_ID = ((Number) sumMinResult.get(1)).intValue();
+			}
+
+			if (matchInvAdjAmt != null && matchInvAdjAmt.signum() != 0) {
+				// cost info from the latest order cost detail
+				StringBuilder whereClause = new StringBuilder();
+				whereClause.append("(C_OrderLine_ID, M_AttributeSetInstance_ID) IN ( ");
+				whereClause.append(" SELECT mpo.C_OrderLine_ID, mpo.M_AttributeSetInstance_ID");
+				whereClause.append(" FROM M_MatchInv mi");
+				// Don't join with M_MatchPO.C_InvoiceLine_ID, it is not mandatory
+				whereClause.append(" JOIN M_MatchPO mpo ON mpo.M_InOutLine_ID = mi.M_InOutLine_ID");
+				whereClause.append("  AND mpo.M_AttributeSetInstance_ID = mi.M_AttributeSetInstance_ID");
+				whereClause.append(" WHERE mi.M_MatchInv_ID = ?");
+				whereClause.append(") ");
+				whereClause.append(" AND M_Product_ID = ?");
+				whereClause.append(" AND C_AcctSchema_ID = ?");
+				whereClause.append(" AND M_CostDetail_ID < ?");
+				cd = new Query(as.getCtx(), I_M_CostDetail.Table_Name, whereClause.toString(), get_TrxName())
+						.setParameters(getM_MatchInv_ID(), product.getM_Product_ID(), as.get_ID(), this.get_ID())
+						.setOrderBy("M_CostDetail_ID DESC")
+						.first();
+
+				if (firstMatchInvCD_ID > 0) {
+					MCostHistory firstMatchInvHist = new Query(as.getCtx(), I_M_CostHistory.Table_Name,
+							"M_CostDetail_ID=? AND M_CostElement_ID=?", get_TrxName())
+							.setParameters(firstMatchInvCD_ID, ce.getM_CostElement_ID())
+							.setOrderBy("M_CostHistory_ID ASC")
+							.first();
+
+					MCostHistory orderHist = null;
+					if (cd != null) {
+						// last time the order cost detail was applied (it may have been reprocessed as a delta)
+						orderHist = new Query(as.getCtx(), I_M_CostHistory.Table_Name,
+								"M_CostDetail_ID=? AND M_CostElement_ID=?", get_TrxName())
+								.setParameters(cd.get_ID(), ce.getM_CostElement_ID())
+								.setOrderBy("M_CostHistory_ID DESC")
+								.first();
+					}
+
+					// order cost detail last applied before the first previous match invoice => stale snapshot
+					if (firstMatchInvHist != null && (orderHist == null || orderHist.get_ID() < firstMatchInvHist.get_ID()))
+						matchInvBaseline = firstMatchInvHist;
 				}
 			}
 		}
@@ -1531,15 +1624,26 @@ public class MCostDetail extends X_M_CostDetail
 			cost.setSkipAverageCostingQtyCheck(i.getReversal_ID() > 0);
 		}
 		
-		ICostInfo costInfo = MCost.getCostInfo(product.getCtx(), product.getAD_Client_ID(), Org_ID, product.getM_Product_ID(), 
-					as.getM_CostType_ID(), as.getC_AcctSchema_ID(), ce.getM_CostElement_ID(), M_ASI_ID, getDateAcct(), 
-					cd != null ? cd : this, get_TrxName());
-		if (costInfo != null)
+		
+		if (matchInvBaseline != null) {
+			// rewind to the state before the first match invoice adjustment on this account date
+			cost.setCurrentQty(matchInvBaseline.getOldQty());
+			cost.setCurrentCostPrice(matchInvBaseline.getOldCostPrice());
+			cost.setCumulatedQty(matchInvBaseline.getOldCQty());
+			cost.setCumulatedAmt(matchInvBaseline.getOldCAmt());
+		}
+		else
 		{
-			cost.setCurrentQty(costInfo.getCurrentQty());
-			cost.setCurrentCostPrice(costInfo.getCurrentCostPrice());
-			cost.setCumulatedQty(costInfo.getCumulatedQty());
-			cost.setCumulatedAmt(costInfo.getCumulatedAmt());
+			ICostInfo costInfo = MCost.getCostInfo(product.getCtx(), product.getAD_Client_ID(), Org_ID, product.getM_Product_ID(), 
+						as.getM_CostType_ID(), as.getC_AcctSchema_ID(), ce.getM_CostElement_ID(), M_ASI_ID, getDateAcct(), 
+						cd != null ? cd : this, get_TrxName());
+			if (costInfo != null)
+			{
+				cost.setCurrentQty(costInfo.getCurrentQty());
+				cost.setCurrentCostPrice(costInfo.getCurrentCostPrice());
+				cost.setCumulatedQty(costInfo.getCumulatedQty());
+				cost.setCumulatedAmt(costInfo.getCumulatedAmt());
+			}
 		}
 		
 		DB.getDatabase().forUpdate(cost, 120);
@@ -1583,6 +1687,11 @@ public class MCostDetail extends X_M_CostDetail
 				qty = BigDecimal.ZERO;
 				costAdjustment = true;
 			}
+		}
+		
+		if (matchInvAdjAmt != null && matchInvAdjAmt.signum() != 0)
+		{
+			amt = amt.add(matchInvAdjAmt);
 		}
 		
 		int precision = as.getCostingPrecision();
@@ -1731,6 +1840,18 @@ public class MCostDetail extends X_M_CostDetail
 			boolean addition = qty.signum() > 0;
 			boolean adjustment = getM_InventoryLine_ID() > 0 && qty.signum() == 0 && amt.signum() != 0;
 			boolean isVendorRMA = isVendorRMA();
+			
+			//If not import and it is due to inventory then don't mark as addition
+			if(addition && getM_InventoryLine_ID() != 0) {
+				MInventoryLine invLine = new MInventoryLine(getCtx(), getM_InventoryLine_ID(), get_TrxName());
+				// Only apply import-line check for Physical Inventory, not Internal Use
+				if (!invLine.isInternalUseInventory()) {
+					int I_Inventory_ID = MInventoryLine.getImportLine_ID(getM_InventoryLine_ID(), get_TrxName());
+					if (I_Inventory_ID <= 0)
+						addition = false;
+				}
+			}
+			
 			//
 			if (ce.isAverageInvoice())
 			{
@@ -1966,7 +2087,7 @@ public class MCostDetail extends X_M_CostDetail
 		selectSql.append("ml.M_Movement_ID, pl.M_Production_ID, pi.C_ProjectIssue_ID ");
 		selectSql.append("FROM M_CostDetail cd ");
 		selectSql.append("LEFT JOIN M_CostDetail refcd ON (refcd.M_CostDetail_ID=cd.Ref_CostDetail_ID) ");
-		selectSql.append("LEFT JOIN M_MatchPO mpo ON (mpo.C_OrderLine_ID = cd.C_OrderLine_ID AND mpo.DateAcct = cd.DateAcct) ");
+		selectSql.append("LEFT JOIN M_MatchPO mpo ON (mpo.C_OrderLine_ID = cd.C_OrderLine_ID AND mpo.DateAcct = cd.DateAcct AND mpo.M_AttributeSetInstance_ID=cd.M_AttributeSetInstance_ID) ");
 		selectSql.append("LEFT JOIN C_InvoiceLine il ON (il.C_InvoiceLine_ID = cd.C_InvoiceLine_ID) ");
 		selectSql.append("LEFT JOIN M_InOutLine iol ON (iol.M_InOutLine_ID = cd.M_InOutLine_ID) ");
 		selectSql.append("LEFT JOIN M_MatchInv mi ON (mi.M_MatchInv_ID = cd.M_MatchInv_ID) ");
@@ -2132,5 +2253,77 @@ public class MCostDetail extends X_M_CostDetail
 		}
 		
 		return dateAcct;
+	}
+	
+	/**
+	 * Get Last Cost Detail Record from Cost History by Account Date 
+	 * @param ctx context
+	 * @param AD_Client_ID client
+	 * @param AD_Org_ID org
+	 * @param M_Product_ID product
+	 * @param M_CostType_ID cost type
+	 * @param C_AcctSchema_ID as
+	 * @param costingMethod costing method
+	 * @param M_CostElement_ID optional costing element
+	 * @param M_AttributeSetInstance_ID asi
+	 * @param dateAcct account date
+	 * @param trxName transaction name
+	 * @return MCostDetail or null
+	 */
+	public static MCostDetail getLastCostDetailFromCostHistory(Properties ctx, int AD_Client_ID, int AD_Org_ID, int M_Product_ID,
+			int M_CostType_ID, int C_AcctSchema_ID, String costingMethod, int M_CostElement_ID,
+			int M_AttributeSetInstance_ID, Timestamp dateAcct, 
+			String trxName) {
+		StringBuilder sql = new StringBuilder();
+		sql.append("SELECT cd.* ");
+		sql.append("FROM M_CostHistory c ");
+		sql.append("JOIN M_CostDetail cd ON (cd.M_CostDetail_ID = c.M_CostDetail_ID AND cd.Processed='Y') ");
+		sql.append("LEFT OUTER JOIN M_CostElement ce ON (c.M_CostElement_ID=ce.M_CostElement_ID) ");
+		sql.append("WHERE c.AD_Client_ID=? AND c.AD_Org_ID=? ");
+		sql.append(" AND c.M_Product_ID=? ");
+		sql.append(" AND (c.M_AttributeSetInstance_ID=? OR c.M_AttributeSetInstance_ID=0) ");
+		sql.append(" AND c.M_CostType_ID=? AND cd.C_AcctSchema_ID=? ");
+		sql.append(" AND (ce.CostingMethod IS NULL OR ce.CostingMethod=?) ");
+		if (M_CostElement_ID > 0)
+			sql.append(" AND c.M_CostElement_ID=? ");
+		sql.append(" AND c.DateAcct<=? ");
+		sql.append("ORDER BY c.M_CostHistory_ID DESC ");
+		sql = new StringBuilder(DB.getDatabase().addPagingSQL(sql.toString(), 1, 1));
+		
+		List<Object> params = new ArrayList<Object>();
+		params.add(AD_Client_ID);
+		params.add(AD_Org_ID);
+		params.add(M_Product_ID);
+		params.add(M_AttributeSetInstance_ID);
+		params.add(M_CostType_ID);
+		params.add(C_AcctSchema_ID);
+		params.add(costingMethod);
+		if (M_CostElement_ID > 0)
+			params.add(M_CostElement_ID);
+		params.add(dateAcct);
+		
+		MCostDetail cd = null;
+		PreparedStatement pstmt = null;
+    	ResultSet rs = null;
+    	try
+    	{
+    		pstmt = DB.prepareStatement(sql.toString(), trxName);
+    		DB.setParameters(pstmt, params);
+    		rs = pstmt.executeQuery();
+    		if (rs.next())
+    		{
+    			cd = new MCostDetail(ctx, rs, trxName);
+    		}
+    	}
+    	catch (SQLException e)
+		{
+			throw new DBException(e, sql.toString());
+		}
+		finally
+		{
+			DB.close(rs, pstmt);
+			rs = null; pstmt = null;
+		}
+    	return cd;
 	}
 }	//	MCostDetail

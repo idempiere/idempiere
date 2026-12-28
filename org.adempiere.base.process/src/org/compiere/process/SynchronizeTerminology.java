@@ -19,7 +19,9 @@ import java.util.logging.Level;
 
 import org.adempiere.process.UUIDGenerator;
 import org.compiere.model.MColumn;
+import org.compiere.model.MTable;
 import org.compiere.model.M_Element;
+import org.compiere.util.CacheMgt;
 import org.compiere.util.DB;
 import org.compiere.util.Trx;
 
@@ -122,6 +124,8 @@ public class SynchronizeTerminology extends SvrProcess
 			no = DB.executeUpdate(sql, false, get_TrxName());	  	
 			if (log.isLoggable(Level.INFO)) log.info("  rows updated: "+no);
 			trx.commit(true);
+			// tables are cached with their columns
+			CacheMgt.scheduleCacheReset(MTable.Table_Name, -1, false, null);
 
 			//	Info Columns
 			log.info("Synchronize Info Column");

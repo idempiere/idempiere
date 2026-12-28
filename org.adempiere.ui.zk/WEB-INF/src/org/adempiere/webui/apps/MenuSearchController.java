@@ -408,7 +408,16 @@ public class MenuSearchController implements EventListener<Event>{
         		}
         	}
         } else if (event.getName().equals(ON_SEARCH_ECHO_EVENT)) {
-        	onSearchEcho((String) event.getData());
+        	if (event.getData() instanceof SearchEventData searchEventData) {
+        		try {
+        			onSearchEcho(searchEventData.value());
+        		} finally {
+        			if (searchEventData.completedCallback() != null)
+        				searchEventData.completedCallback().run();
+        		}
+        	} else {
+        		onSearchEcho((String) event.getData());
+        	}
         } else if (event.getName().equals(ON_LOAD_MORE_EVENT)) {
         	loadMore();
         }	
@@ -532,11 +541,20 @@ public class MenuSearchController implements EventListener<Event>{
 	
 	/**
 	 * Echo {@link #ON_SEARCH_ECHO_EVENT} to initial search with value.
-	 * @param value
+	 * @param value search text
 	 */
 	public void search(String value) {
+		search(value, null);
+	}
+
+	/**
+	 * Echo {@link #ON_SEARCH_ECHO_EVENT} to initial search with value.
+	 * @param value search text
+	 * @param completedCallback callback invoked after the search has completed, null if not needed
+	 */
+	public void search(String value, Runnable completedCallback) {
 		listbox.setModel((ListModel<?>)null);
-		Events.echoEvent(ON_SEARCH_ECHO_EVENT, layout, value);
+		Events.echoEvent(ON_SEARCH_ECHO_EVENT, layout, new SearchEventData(value, completedCallback));
 	}
 	
 	/**
@@ -549,8 +567,8 @@ public class MenuSearchController implements EventListener<Event>{
 			newModel = model;
 		} else {
 			@SuppressWarnings("unchecked")
-			ListSubModel<MenuItem> subModel = (ListSubModel<MenuItem>) ListModels.toListSubModel(model, new MenuListComparator(value), model.size());
-			newModel = (ListModelList<MenuItem>) subModel.getSubModel(null, -1);
+			ListSubModel<MenuItem> subModel = (ListSubModel<MenuItem>) ListModels.toListSubModel(model, new MenuListComparator(), model.size());
+			newModel = (ListModelList<MenuItem>) subModel.getSubModel(new MenuItem(value), -1);
 		}
 		updateListboxModel(newModel);
 	}
@@ -581,22 +599,17 @@ public class MenuSearchController implements EventListener<Event>{
 	 */
 	private class MenuListComparator implements Comparator<MenuItem> {
 
-		/**
-		 * Text to filter menu items by label.
-		 * Use startsWith if length of compare is < 3, otherwise use contains for filter.
-		 */
-		private String compare;
-
-		/**
-		 * @param compare filter text
-		 */
-		private MenuListComparator(String compare) {
-			this.compare = Util.deleteAccents(compare.toLowerCase().trim());
-		}
-		
 		@Override
-		public int compare(MenuItem o1, MenuItem o2) {			
-			String label2 = Util.deleteAccents(o2.getLabel().toLowerCase());
+		public int compare(MenuItem o1, MenuItem o2) {
+			if (o1 == null || o2 == null)
+				return -1;
+			
+			String label2 = o2.getLabel();
+			label2 = Util.deleteAccents(label2.toLowerCase());
+			
+			String compare = o1.getLabel();			
+			compare = Util.deleteAccents(compare.toLowerCase());
+			
 			boolean match = false;
 			if (compare.length() < 3)
 			{

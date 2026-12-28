@@ -553,13 +553,6 @@ public class ResetPasswordPanel extends Window implements EventListener<Event>
 		message = Env.parseVariable(message, to, to.get_TrxName(), true);
 		Env.setContext(m_ctx, "#NewPassword", "");
 		EMail email = client.createEMail(to.getEMail(), mailText.getMailHeader(), message, mailText.isHtml());
-		if (mailText.isHtml())
-			email.setMessageHTML(mailText.getMailHeader(), message);
-		else
-		{
-			email.setSubject(mailText.getMailHeader());
-			email.setMessageText(message);
-		}
 		if (!email.isValid() && !email.isValid(true))
 		{
 			logger.warning("NOT VALID - " + email);
