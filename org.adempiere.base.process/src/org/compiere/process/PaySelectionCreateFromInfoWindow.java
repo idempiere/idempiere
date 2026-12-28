@@ -12,7 +12,9 @@ package org.compiere.process;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.logging.Level;
 
 import org.adempiere.exceptions.AdempiereException;
@@ -202,6 +204,7 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 		ps.saveEx();
 
 		int linesCount = 0;
+		Set<Integer> processedInvoiceIds = new HashSet<>();
 		for (List<Object> row : rows)
 		{
 			int cInvoiceID = ((Number) row.get(0)).intValue();
@@ -223,10 +226,15 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 			{
 				discountAmt = BigDecimal.ZERO;
 			}
-			BigDecimal writeOffAmt = toBigDecimal(row.get(5));
-			if (writeOffAmt == null)
+			// Apply invoice-level write-off only once across multiple selected pay schedule rows
+			BigDecimal writeOffAmt = BigDecimal.ZERO;
+			if (processedInvoiceIds.add(cInvoiceID))
 			{
-				writeOffAmt = BigDecimal.ZERO;
+				writeOffAmt = toBigDecimal(row.get(5));
+				if (writeOffAmt == null)
+				{
+					writeOffAmt = BigDecimal.ZERO;
+				}
 			}
 			BigDecimal payAmt = toBigDecimal(row.get(6));
 

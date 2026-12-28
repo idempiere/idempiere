@@ -319,10 +319,6 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 	 */
 	@Test
 	public void testCreatePaymentsWithLazyDocumentNoKeepsBankCheckNumber() {
-		MBankAccount sharedAccount = MBankAccount.get(Env.getCtx(), DictionaryIDs.C_BankAccount.ACCOUNT_1234.id);
-		assertTrue(sharedAccount != null && sharedAccount.get_ID() > 0, "Expected ACCOUNT_1234");
-
-		String suffix = String.valueOf(System.nanoTime());
 		int expectedCheckNo = 5000;
 		int testBankAccountID = 0;
 		int testBankAccountDocID = 0;
@@ -336,26 +332,9 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 			mockedSysConfig.when(() -> MSysConfig.getBooleanValue(MSysConfig.LAZY_GENERATE_DOCUMENTNO_FROM_SEQUENCE, false, getAD_Client_ID()))
 					.thenReturn(true);
 
-			MBankAccount testBankAccount = new MBankAccount(Env.getCtx(), 0, getTrxName());
-			testBankAccount.setC_Bank_ID(sharedAccount.getC_Bank_ID());
-			testBankAccount.setC_Currency_ID(DictionaryIDs.C_Currency.USD.id);
-			testBankAccount.setAccountNo("TEST-" + suffix);
-			testBankAccount.setValue("TEST-" + suffix);
-			testBankAccount.setName("Test Lazy DocNo " + suffix);
-			testBankAccount.setBankAccountType(MBankAccount.BANKACCOUNTTYPE_Checking);
-			testBankAccount.saveEx();
-			testBankAccountID = testBankAccount.getC_BankAccount_ID();
-
-			X_C_BankAccountDoc testBankAccountDoc = new X_C_BankAccountDoc(Env.getCtx(), 0, getTrxName());
-			testBankAccountDoc.setC_BankAccount_ID(testBankAccountID);
-			testBankAccountDoc.setName("Check " + suffix);
-			testBankAccountDoc.setPaymentRule(MInvoice.PAYMENTRULE_Check);
-			testBankAccountDoc.setCurrentNext(expectedCheckNo);
-			testBankAccountDoc.saveEx();
-			testBankAccountDocID = testBankAccountDoc.getC_BankAccountDoc_ID();
-
-			// MPaySelection.getC_Currency_ID() and MPayment.beforeSave() query C_BankAccount outside the caller trx
-			commit();
+			int[] bankIds = createTestBankAccountWithCheckDoc(expectedCheckNo, "Test Lazy DocNo");
+			testBankAccountID = bankIds[0];
+			testBankAccountDocID = bankIds[1];
 			bankSetupCommitted = true;
 
 			MInvoice invoice = createCompletedVendorInvoice(new BigDecimal("25"));
@@ -436,23 +415,7 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 							}
 						}
 					}
-					if (testBankAccountDocID > 0) {
-						X_C_BankAccountDoc docToDelete = new X_C_BankAccountDoc(Env.getCtx(), testBankAccountDocID, getTrxName());
-						if (docToDelete.get_ID() > 0) {
-							docToDelete.deleteEx(true);
-						}
-					}
-					if (testBankAccountID > 0) {
-						MBankAccount baToClean = new MBankAccount(Env.getCtx(), testBankAccountID, getTrxName());
-						if (baToClean.get_ID() > 0) {
-							if (!processCommitted) {
-								baToClean.deleteEx(true);
-							} else {
-								baToClean.setIsActive(false);
-								baToClean.saveEx();
-							}
-						}
-					}
+					cleanupTestBankAccountAndDoc(testBankAccountID, testBankAccountDocID, processCommitted);
 					commit();
 					cleanupSucceeded = true;
 				} finally {
@@ -471,14 +434,6 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 	 */
 	@Test
 	public void testMultipleChecksIgnoreSiblingProvisionalDocumentNo() {
-		X_C_BankAccountDoc bankAccountDoc = new Query(Env.getCtx(), X_C_BankAccountDoc.Table_Name,
-				"C_BankAccount_ID=? AND PaymentRule=? AND CurrentNext > 0", getTrxName())
-				.setParameters(DictionaryIDs.C_BankAccount.ACCOUNT_1234.id, MInvoice.PAYMENTRULE_Check)
-				.setOnlyActiveRecords(true)
-				.setOrderBy(X_C_BankAccountDoc.COLUMNNAME_C_BankAccountDoc_ID)
-				.first();
-		assertTrue(bankAccountDoc != null && bankAccountDoc.get_ID() > 0, "Expected active Check C_BankAccountDoc");
-
 		MSequence seq = new Query(Env.getCtx(), MSequence.Table_Name,
 				"Name=? AND AD_Client_ID IN (0, ?)", getTrxName())
 				.setParameters("DocumentNo_" + MPaySelectionCheck.Table_Name, getAD_Client_ID())
@@ -488,17 +443,23 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 
 		// Align C_BankAccountDoc.CurrentNext with the 2nd sibling check's provisional DocumentNo
 		int expectedFirstCheckNo = seq.getCurrentNext() + seq.getIncrementNo();
-		bankAccountDoc.setCurrentNext(expectedFirstCheckNo);
-		bankAccountDoc.saveEx();
+		int testBankAccountID = 0;
+		int testBankAccountDocID = 0;
+		boolean bankSetupCommitted = false;
 
 		try (MockedStatic<MSysConfig> mockedSysConfig = Mockito.mockStatic(MSysConfig.class, Mockito.CALLS_REAL_METHODS)) {
 			mockedSysConfig.when(() -> MSysConfig.getBooleanValue(MSysConfig.LAZY_GENERATE_DOCUMENTNO_FROM_SEQUENCE, false, getAD_Client_ID()))
 					.thenReturn(false);
 
+			int[] bankIds = createTestBankAccountWithCheckDoc(expectedFirstCheckNo, "Test Sibling DocNo");
+			testBankAccountID = bankIds[0];
+			testBankAccountDocID = bankIds[1];
+			bankSetupCommitted = true;
+
 			MInvoice inv1 = createCompletedVendorInvoice(new BigDecimal("10"));
 			MInvoice inv2 = createCompletedVendorInvoice(new BigDecimal("20"));
 
-			ProcessInfo pi = runProcess(List.of(-inv1.getC_Invoice_ID(), -inv2.getC_Invoice_ID()), MInvoice.PAYMENTRULE_Check, "Y", "Y");
+			ProcessInfo pi = runProcess(List.of(-inv1.getC_Invoice_ID(), -inv2.getC_Invoice_ID()), testBankAccountID, MInvoice.PAYMENTRULE_Check, "Y", "Y");
 			assertFalse(pi.isError(), pi.getSummary());
 
 			int paySelectionID = DB.getSQLValueEx(getTrxName(),
@@ -511,6 +472,20 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 			assertEquals(2, checks.size(), "IsOnePaymentPerInvoice=Y must create 1 check per invoice");
 			assertEquals(String.valueOf(expectedFirstCheckNo), checks.get(0).getDocumentNo());
 			assertEquals(String.valueOf(expectedFirstCheckNo + 1), checks.get(1).getDocumentNo());
+		} finally {
+			rollback();
+			if (bankSetupCommitted) {
+				boolean cleanupSucceeded = false;
+				try {
+					cleanupTestBankAccountAndDoc(testBankAccountID, testBankAccountDocID, false);
+					commit();
+					cleanupSucceeded = true;
+				} finally {
+					if (!cleanupSucceeded) {
+						rollback();
+					}
+				}
+			}
 		}
 	}
 
@@ -556,6 +531,52 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 			assertFalse(rejected.getSummary().contains("@"), "Error message must not contain untranslated tokens: " + rejected.getSummary());
 			assertTrue(rejected.getSummary().contains(Msg.getMsg(Env.getCtx(), "AccessTableNoUpdate")),
 					"Expected AccessTableNoUpdate error, got: " + rejected.getSummary());
+		}
+	}
+
+	private int[] createTestBankAccountWithCheckDoc(int currentNext, String namePrefix) {
+		MBankAccount sharedAccount = MBankAccount.get(Env.getCtx(), DictionaryIDs.C_BankAccount.ACCOUNT_1234.id);
+		assertTrue(sharedAccount != null && sharedAccount.get_ID() > 0, "Expected ACCOUNT_1234");
+
+		String suffix = String.valueOf(System.nanoTime());
+		MBankAccount testBankAccount = new MBankAccount(Env.getCtx(), 0, getTrxName());
+		testBankAccount.setC_Bank_ID(sharedAccount.getC_Bank_ID());
+		testBankAccount.setC_Currency_ID(DictionaryIDs.C_Currency.USD.id);
+		testBankAccount.setAccountNo("TEST-" + suffix);
+		testBankAccount.setValue("TEST-" + suffix);
+		testBankAccount.setName(namePrefix + " " + suffix);
+		testBankAccount.setBankAccountType(MBankAccount.BANKACCOUNTTYPE_Checking);
+		testBankAccount.saveEx();
+
+		X_C_BankAccountDoc testBankAccountDoc = new X_C_BankAccountDoc(Env.getCtx(), 0, getTrxName());
+		testBankAccountDoc.setC_BankAccount_ID(testBankAccount.getC_BankAccount_ID());
+		testBankAccountDoc.setName("Check " + suffix);
+		testBankAccountDoc.setPaymentRule(MInvoice.PAYMENTRULE_Check);
+		testBankAccountDoc.setCurrentNext(currentNext);
+		testBankAccountDoc.saveEx();
+
+		// MPaySelection.getC_Currency_ID() and MPayment.beforeSave() query C_BankAccount outside the caller trx
+		commit();
+		return new int[] { testBankAccount.getC_BankAccount_ID(), testBankAccountDoc.getC_BankAccountDoc_ID() };
+	}
+
+	private void cleanupTestBankAccountAndDoc(int testBankAccountID, int testBankAccountDocID, boolean hasCommittedPayments) {
+		if (testBankAccountDocID > 0) {
+			X_C_BankAccountDoc docToDelete = new X_C_BankAccountDoc(Env.getCtx(), testBankAccountDocID, getTrxName());
+			if (docToDelete.get_ID() > 0) {
+				docToDelete.deleteEx(true);
+			}
+		}
+		if (testBankAccountID > 0) {
+			MBankAccount baToClean = new MBankAccount(Env.getCtx(), testBankAccountID, getTrxName());
+			if (baToClean.get_ID() > 0) {
+				if (!hasCommittedPayments) {
+					baToClean.deleteEx(true);
+				} else {
+					baToClean.setIsActive(false);
+					baToClean.saveEx();
+				}
+			}
 		}
 	}
 
