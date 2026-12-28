@@ -11,15 +11,11 @@
 package org.compiere.process;
 
 import java.math.BigDecimal;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.util.List;
 import java.util.logging.Level;
 
 import org.adempiere.exceptions.AdempiereException;
-import org.adempiere.exceptions.DBException;
 import org.compiere.model.MBankAccount;
 import org.compiere.model.MPaySelection;
 import org.compiere.model.MPaySelectionCheck;
@@ -28,6 +24,7 @@ import org.compiere.model.MPayment;
 import org.compiere.model.MProcess;
 import org.compiere.model.MProcessPara;
 import org.compiere.model.MRefList;
+import org.compiere.model.MRole;
 import org.compiere.model.Query;
 import org.compiere.model.SystemIDs;
 import org.compiere.model.X_C_BankAccountDoc;
@@ -122,9 +119,14 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 			ruleName = p_PaymentRule;
 		}
 
-		// Validate payment rule when creating payments immediately
+		// Validate payment rule and role access when creating payments immediately
 		if (p_CreatePayments)
 		{
+			Boolean formAccess = MRole.getDefault(getCtx(), false).getFormAccess(SystemIDs.FORM_PAYMENT_PRINT_EXPORT);
+			if (!Boolean.TRUE.equals(formAccess))
+			{
+				throw new AdempiereException("@AccessTableNoUpdate@");
+			}
 			String[] supportedRules = { MPaySelectionCheck.PAYMENTRULE_Check, MPaySelectionCheck.PAYMENTRULE_CreditCard, MPaySelectionCheck.PAYMENTRULE_DirectDeposit, MPaySelectionCheck.PAYMENTRULE_DirectDebit };
 			boolean supported = false;
 			for (String rule : supportedRules)
@@ -182,76 +184,61 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 				.append("WHERE s.AD_PInstance_ID = ? ")
 				.append("ORDER BY i.DueDate, i.C_BPartner_ID, i.C_Invoice_ID");
 
-		int linesCount = 0;
-		try (PreparedStatement pstmt = DB.prepareStatement(sql.toString(), get_TrxName()))
+		List<List<Object>> rows = DB.getSQLArrayObjectsEx(get_TrxName(), sql.toString(),
+				bankCurrencyID, p_PayDate,
+				p_PayDate, bankCurrencyID, p_PayDate,
+				bankCurrencyID, p_PayDate,
+				bankCurrencyID, p_PayDate, p_PayDate,
+				getAD_PInstance_ID());
+
+		if (rows == null || rows.isEmpty())
 		{
-			int idx = 1;
-			pstmt.setInt(idx++, bankCurrencyID);
-			pstmt.setTimestamp(idx++, p_PayDate);
-
-			pstmt.setTimestamp(idx++, p_PayDate);
-			pstmt.setInt(idx++, bankCurrencyID);
-			pstmt.setTimestamp(idx++, p_PayDate);
-
-			pstmt.setInt(idx++, bankCurrencyID);
-			pstmt.setTimestamp(idx++, p_PayDate);
-
-			pstmt.setInt(idx++, bankCurrencyID);
-			pstmt.setTimestamp(idx++, p_PayDate);
-			pstmt.setTimestamp(idx++, p_PayDate);
-
-			pstmt.setInt(idx++, getAD_PInstance_ID());
-
-			try (ResultSet rs = pstmt.executeQuery())
-			{
-				while (rs.next())
-				{
-					int cInvoiceID = rs.getInt(1);
-					boolean isSOTrx = "Y".equals(rs.getString(2));
-					String invoicePaymentRule = rs.getString(8);
-					String documentNo = rs.getString(9);
-					// Same rule as the Payment Selection (manual) form: Direct Debit collects
-					// customer invoices with payment rule Direct Debit, other rules pay vendor documents
-					boolean isDirectDebit = MPaySelectionCheck.PAYMENTRULE_DirectDebit.equals(p_PaymentRule);
-					if (isDirectDebit != isSOTrx
-							|| (isDirectDebit && !MPaySelectionCheck.PAYMENTRULE_DirectDebit.equals(invoicePaymentRule)))
-					{
-						throw new AdempiereException("@Invalid@ @PaymentRule@ / @IsSOTrx@ - @C_Invoice_ID@: " + documentNo);
-					}
-
-					BigDecimal openAmt = rs.getBigDecimal(4);
-					BigDecimal discountAmt = rs.getBigDecimal(5);
-					if (discountAmt == null)
-					{
-						discountAmt = BigDecimal.ZERO;
-					}
-					BigDecimal writeOffAmt = rs.getBigDecimal(6);
-					if (writeOffAmt == null)
-					{
-						writeOffAmt = BigDecimal.ZERO;
-					}
-					BigDecimal payAmt = rs.getBigDecimal(7);
-
-					if (openAmt == null || payAmt == null)
-					{
-						throw new AdempiereException(Msg.getMsg(getCtx(), "PaymentSelectAmtNull"));
-					}
-
-					linesCount++;
-					MPaySelectionLine psl = new MPaySelectionLine(ps, linesCount * 10, p_PaymentRule);
-					psl.setInvoice(cInvoiceID, isSOTrx, openAmt, payAmt, discountAmt, writeOffAmt);
-					psl.saveEx();
-
-					if (log.isLoggable(Level.FINE))
-					{
-						log.fine("Created Line " + linesCount + " for C_Invoice_ID=" + cInvoiceID + ", PayAmt=" + payAmt);
-					}
-				}
-			}
+			throw new AdempiereException("@NoSelection@");
 		}
-		catch (SQLException e)
+
+		int linesCount = 0;
+		for (List<Object> row : rows)
 		{
-			throw new DBException(e, sql.toString());
+			int cInvoiceID = ((Number) row.get(0)).intValue();
+			boolean isSOTrx = "Y".equals(row.get(1));
+			String invoicePaymentRule = (String) row.get(7);
+			String documentNo = (String) row.get(8);
+			// Same rule as the Payment Selection (manual) form: Direct Debit collects
+			// customer invoices with payment rule Direct Debit, other rules pay vendor documents
+			boolean isDirectDebit = MPaySelectionCheck.PAYMENTRULE_DirectDebit.equals(p_PaymentRule);
+			if (isDirectDebit != isSOTrx
+					|| (isDirectDebit && !MPaySelectionCheck.PAYMENTRULE_DirectDebit.equals(invoicePaymentRule)))
+			{
+				throw new AdempiereException("@Invalid@ @PaymentRule@ / @IsSOTrx@ - @C_Invoice_ID@: " + documentNo);
+			}
+
+			BigDecimal openAmt = toBigDecimal(row.get(3));
+			BigDecimal discountAmt = toBigDecimal(row.get(4));
+			if (discountAmt == null)
+			{
+				discountAmt = BigDecimal.ZERO;
+			}
+			BigDecimal writeOffAmt = toBigDecimal(row.get(5));
+			if (writeOffAmt == null)
+			{
+				writeOffAmt = BigDecimal.ZERO;
+			}
+			BigDecimal payAmt = toBigDecimal(row.get(6));
+
+			if (openAmt == null || payAmt == null)
+			{
+				throw new AdempiereException(Msg.getMsg(getCtx(), "PaymentSelectAmtNull"));
+			}
+
+			linesCount++;
+			MPaySelectionLine psl = new MPaySelectionLine(ps, linesCount * 10, p_PaymentRule);
+			psl.setInvoice(cInvoiceID, isSOTrx, openAmt, payAmt, discountAmt, writeOffAmt);
+			psl.saveEx();
+
+			if (log.isLoggable(Level.FINE))
+			{
+				log.fine("Created Line " + linesCount + " for C_Invoice_ID=" + cInvoiceID + ", PayAmt=" + payAmt);
+			}
 		}
 
 		if (linesCount == 0)
@@ -317,10 +304,11 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 				if (bankAccountDoc != null)
 				{
 					String docNo = String.valueOf(nextDocNo++);
-					if (isCheckNumberUsed(ps.getC_BankAccount_ID(), check.getC_PaySelectionCheck_ID(), docNo))
+					if (isCheckNumberUsed(ps.getC_BankAccount_ID(), ps.getC_PaySelection_ID(), docNo))
 					{
 						throw new AdempiereException("@AlreadyExists@ @CheckNo@: " + docNo + " (@C_BankAccount_ID@: " + ba.getName() + ")");
 					}
+					check.getDocumentNo();
 					check.setDocumentNo(docNo);
 					check.saveEx();
 				}
@@ -356,24 +344,37 @@ public class PaySelectionCreateFromInfoWindow extends SvrProcess
 		return resultMsg.toString();
 	}
 
+	private static BigDecimal toBigDecimal(Object value)
+	{
+		if (value == null)
+		{
+			return null;
+		}
+		if (value instanceof BigDecimal)
+		{
+			return (BigDecimal) value;
+		}
+		return new BigDecimal(value.toString());
+	}
+
 	/**
 	 * Check whether the given check number is already allocated to an active,
 	 * non-voided/non-reversed payment selection check or check payment on the bank account.
 	 *
 	 * @param bankAccountID C_BankAccount_ID
-	 * @param excludeCheckID current C_PaySelectionCheck_ID to exclude
+	 * @param paySelectionID current C_PaySelection_ID whose provisional sibling checks should be excluded
 	 * @param docNo check number
 	 * @return true if already used
 	 */
-	private boolean isCheckNumberUsed(int bankAccountID, int excludeCheckID, String docNo)
+	private boolean isCheckNumberUsed(int bankAccountID, int paySelectionID, String docNo)
 	{
 		String checkSql = "SELECT 1 FROM C_PaySelectionCheck psc "
 				+ "INNER JOIN C_PaySelection ps ON (psc.C_PaySelection_ID = ps.C_PaySelection_ID) "
 				+ "LEFT OUTER JOIN C_Payment pmt ON (psc.C_Payment_ID = pmt.C_Payment_ID) "
 				+ "WHERE ps.C_BankAccount_ID = ? AND psc.PaymentRule = ? AND psc.DocumentNo = ? "
-				+ "AND psc.C_PaySelectionCheck_ID <> ? AND psc.IsActive = 'Y' "
+				+ "AND ps.C_PaySelection_ID <> ? AND psc.IsActive = 'Y' "
 				+ "AND (pmt.C_Payment_ID IS NULL OR pmt.DocStatus NOT IN ('VO', 'RE'))";
-		if (DB.getSQLValueEx(get_TrxName(), checkSql, bankAccountID, MPaySelectionCheck.PAYMENTRULE_Check, docNo, excludeCheckID) > 0)
+		if (DB.getSQLValueEx(get_TrxName(), checkSql, bankAccountID, MPaySelectionCheck.PAYMENTRULE_Check, docNo, paySelectionID) > 0)
 		{
 			return true;
 		}

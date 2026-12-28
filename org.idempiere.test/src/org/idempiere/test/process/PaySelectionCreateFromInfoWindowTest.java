@@ -42,7 +42,11 @@ import org.compiere.model.MPaySelectionCheck;
 import org.compiere.model.MPaySelectionLine;
 import org.compiere.model.MPayment;
 import org.compiere.model.MProcess;
+import org.compiere.model.MRole;
+import org.compiere.model.MSequence;
+import org.compiere.model.MSysConfig;
 import org.compiere.model.Query;
+import org.compiere.model.SystemIDs;
 import org.compiere.model.X_C_BankAccountDoc;
 import org.compiere.process.DocAction;
 import org.compiere.process.ProcessInfo;
@@ -50,11 +54,14 @@ import org.compiere.process.ProcessInfoParameter;
 import org.compiere.process.ServerProcessCtl;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
+import org.compiere.util.Msg;
 import org.compiere.util.TimeUtil;
 import org.compiere.wf.MWorkflow;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
 import org.junit.jupiter.api.Test;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 
 /**
  * IDEMPIERE-7188 Tests for {@link org.compiere.process.PaySelectionCreateFromInfoWindow}
@@ -301,6 +308,175 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 	public void testEmptySelectionThrowsError() {
 		ProcessInfo pi = runProcess(List.of(), MInvoice.PAYMENTRULE_Check, "N", "N");
 		assertTrue(pi.isError(), "Empty selection must fail");
+		assertTrue(pi.getSummary().contains(Msg.getMsg(Env.getCtx(), "NoSelection")),
+				"Expected NoSelection error, got: " + pi.getSummary());
+	}
+
+	/**
+	 * When LAZY_GENERATE_DOCUMENTNO_FROM_SEQUENCE is enabled, committing the transaction
+	 * must not overwrite the bank check number assigned to MPaySelectionCheck.
+	 */
+	@Test
+	public void testCreatePaymentsWithLazyDocumentNoKeepsBankCheckNumber() {
+		X_C_BankAccountDoc bankAccountDoc = new Query(Env.getCtx(), X_C_BankAccountDoc.Table_Name,
+				"C_BankAccount_ID=? AND PaymentRule=? AND CurrentNext > 0", getTrxName())
+				.setParameters(DictionaryIDs.C_BankAccount.ACCOUNT_1234.id, MInvoice.PAYMENTRULE_Check)
+				.setOnlyActiveRecords(true)
+				.setOrderBy(X_C_BankAccountDoc.COLUMNNAME_C_BankAccountDoc_ID)
+				.first();
+		assertTrue(bankAccountDoc != null && bankAccountDoc.get_ID() > 0, "Expected active Check C_BankAccountDoc");
+		int originalCurrentNext = bankAccountDoc.getCurrentNext();
+
+		int paySelectionID = 0;
+		int invoiceID = 0;
+		int paymentID = 0;
+		try (MockedStatic<MSysConfig> mockedSysConfig = Mockito.mockStatic(MSysConfig.class, Mockito.CALLS_REAL_METHODS)) {
+			mockedSysConfig.when(() -> MSysConfig.getBooleanValue(MSysConfig.LAZY_GENERATE_DOCUMENTNO_FROM_SEQUENCE, false, getAD_Client_ID()))
+					.thenReturn(true);
+
+			MInvoice invoice = createCompletedVendorInvoice(new BigDecimal("25"));
+			invoiceID = invoice.getC_Invoice_ID();
+
+			ProcessInfo pi = runProcess(List.of(-invoiceID), MInvoice.PAYMENTRULE_Check, "Y");
+			assertFalse(pi.isError(), pi.getSummary());
+
+			paySelectionID = DB.getSQLValueEx(getTrxName(),
+					"SELECT MAX(C_PaySelection_ID) FROM C_PaySelectionLine WHERE C_Invoice_ID=?", invoiceID);
+			assertTrue(paySelectionID > 0, "Payment selection line not created");
+
+			List<MPaySelectionCheck> checks = new Query(Env.getCtx(), MPaySelectionCheck.Table_Name,
+					MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
+					.setParameters(paySelectionID)
+					.list();
+			assertEquals(1, checks.size(), "Expected 1 payment selection check");
+			paymentID = checks.get(0).getC_Payment_ID();
+			assertTrue(paymentID > 0, "Payment must be created");
+
+			commit();
+
+			MPaySelectionCheck reloadedCheck = new MPaySelectionCheck(Env.getCtx(), checks.get(0).getC_PaySelectionCheck_ID(), null);
+			MPayment reloadedPayment = new MPayment(Env.getCtx(), paymentID, null);
+			assertEquals(String.valueOf(originalCurrentNext), reloadedCheck.getDocumentNo(),
+					"Check DocumentNo must remain the bank check number after commit");
+			assertEquals(reloadedCheck.getDocumentNo(), reloadedPayment.getCheckNo(),
+					"Payment CheckNo must match Check DocumentNo after commit");
+		} finally {
+			try {
+				if (paySelectionID > 0) {
+					List<MPaySelectionLine> linesToDelete = new Query(Env.getCtx(), MPaySelectionLine.Table_Name,
+							MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
+							.setParameters(paySelectionID).list();
+					for (MPaySelectionLine psl : linesToDelete) {
+						psl.deleteEx(true);
+					}
+					List<MPaySelectionCheck> checksToDelete = new Query(Env.getCtx(), MPaySelectionCheck.Table_Name,
+							MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
+							.setParameters(paySelectionID).list();
+					for (MPaySelectionCheck psc : checksToDelete) {
+						psc.deleteEx(true);
+					}
+					MPaySelection ps = new MPaySelection(Env.getCtx(), paySelectionID, getTrxName());
+					if (ps.get_ID() > 0) {
+						ps.deleteEx(true);
+					}
+				}
+				if (paymentID > 0) {
+					MPayment payment = new MPayment(Env.getCtx(), paymentID, getTrxName());
+					if (payment.get_ID() > 0 && !DocAction.STATUS_Voided.equals(payment.getDocStatus())
+							&& !DocAction.STATUS_Reversed.equals(payment.getDocStatus())) {
+						MWorkflow.runDocumentActionWorkflow(payment, DocAction.ACTION_Void);
+					}
+				}
+				if (invoiceID > 0) {
+					MInvoice invoice = new MInvoice(Env.getCtx(), invoiceID, getTrxName());
+					if (invoice.get_ID() > 0 && !DocAction.STATUS_Voided.equals(invoice.getDocStatus())
+							&& !DocAction.STATUS_Reversed.equals(invoice.getDocStatus())) {
+						MWorkflow.runDocumentActionWorkflow(invoice, DocAction.ACTION_Void);
+					}
+				}
+			} finally {
+				X_C_BankAccountDoc resetDoc = new X_C_BankAccountDoc(Env.getCtx(), bankAccountDoc.getC_BankAccountDoc_ID(), getTrxName());
+				if (resetDoc.get_ID() > 0 && resetDoc.getCurrentNext() != originalCurrentNext) {
+					resetDoc.setCurrentNext(originalCurrentNext);
+					resetDoc.saveEx();
+				}
+				commit();
+			}
+		}
+	}
+
+	/**
+	 * When multiple checks are created in the same C_PaySelection, a sibling check's
+	 * provisional table-sequence DocumentNo matching C_BankAccountDoc.CurrentNext must not
+	 * trigger a false duplicate check number error.
+	 */
+	@Test
+	public void testMultipleChecksIgnoreSiblingProvisionalDocumentNo() {
+		X_C_BankAccountDoc bankAccountDoc = new Query(Env.getCtx(), X_C_BankAccountDoc.Table_Name,
+				"C_BankAccount_ID=? AND PaymentRule=? AND CurrentNext > 0", getTrxName())
+				.setParameters(DictionaryIDs.C_BankAccount.ACCOUNT_1234.id, MInvoice.PAYMENTRULE_Check)
+				.setOnlyActiveRecords(true)
+				.setOrderBy(X_C_BankAccountDoc.COLUMNNAME_C_BankAccountDoc_ID)
+				.first();
+		assertTrue(bankAccountDoc != null && bankAccountDoc.get_ID() > 0, "Expected active Check C_BankAccountDoc");
+
+		MSequence seq = new Query(Env.getCtx(), MSequence.Table_Name,
+				"Name=? AND AD_Client_ID IN (0, ?)", getTrxName())
+				.setParameters("DocumentNo_" + MPaySelectionCheck.Table_Name, getAD_Client_ID())
+				.setOrderBy("AD_Client_ID DESC")
+				.first();
+		assertTrue(seq != null && seq.get_ID() > 0, "Expected DocumentNo_C_PaySelectionCheck sequence");
+
+		// Align C_BankAccountDoc.CurrentNext with the 2nd sibling check's provisional DocumentNo
+		int expectedFirstCheckNo = seq.getCurrentNext() + seq.getIncrementNo();
+		bankAccountDoc.setCurrentNext(expectedFirstCheckNo);
+		bankAccountDoc.saveEx();
+
+		try (MockedStatic<MSysConfig> mockedSysConfig = Mockito.mockStatic(MSysConfig.class, Mockito.CALLS_REAL_METHODS)) {
+			mockedSysConfig.when(() -> MSysConfig.getBooleanValue(MSysConfig.LAZY_GENERATE_DOCUMENTNO_FROM_SEQUENCE, false, getAD_Client_ID()))
+					.thenReturn(false);
+
+			MInvoice inv1 = createCompletedVendorInvoice(new BigDecimal("10"));
+			MInvoice inv2 = createCompletedVendorInvoice(new BigDecimal("20"));
+
+			ProcessInfo pi = runProcess(List.of(-inv1.getC_Invoice_ID(), -inv2.getC_Invoice_ID()), MInvoice.PAYMENTRULE_Check, "Y", "Y");
+			assertFalse(pi.isError(), pi.getSummary());
+
+			int paySelectionID = DB.getSQLValueEx(getTrxName(),
+					"SELECT MAX(C_PaySelection_ID) FROM C_PaySelectionLine WHERE C_Invoice_ID=?", inv1.getC_Invoice_ID());
+			List<MPaySelectionCheck> checks = new Query(Env.getCtx(), MPaySelectionCheck.Table_Name,
+					MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
+					.setParameters(paySelectionID)
+					.setOrderBy(MPaySelectionCheck.COLUMNNAME_C_PaySelectionCheck_ID)
+					.list();
+			assertEquals(2, checks.size(), "IsOnePaymentPerInvoice=Y must create 1 check per invoice");
+			assertEquals(String.valueOf(expectedFirstCheckNo), checks.get(0).getDocumentNo());
+			assertEquals(String.valueOf(expectedFirstCheckNo + 1), checks.get(1).getDocumentNo());
+		}
+	}
+
+	/**
+	 * Creating payments immediately (IsCreatePayments=Y) requires read-write access
+	 * to Payment Print/Export form; selection-only creation (IsCreatePayments=N) remains allowed.
+	 */
+	@Test
+	public void testCreatePaymentsRequiresPaymentPrintFormAccess() {
+		MInvoice invoice = createCompletedVendorInvoice(new BigDecimal("25"));
+		MRole spyRole = Mockito.spy(MRole.getDefault(Env.getCtx(), false));
+		Mockito.doReturn(Boolean.FALSE).when(spyRole).getFormAccess(SystemIDs.FORM_PAYMENT_PRINT_EXPORT);
+
+		try (MockedStatic<MRole> mockedRole = Mockito.mockStatic(MRole.class, Mockito.CALLS_REAL_METHODS)) {
+			mockedRole.when(() -> MRole.getDefault(Env.getCtx(), false)).thenReturn(spyRole);
+
+			ProcessInfo rejected = runProcess(List.of(-invoice.getC_Invoice_ID()), MInvoice.PAYMENTRULE_Check, "Y");
+			assertTrue(rejected.isError(), "IsCreatePayments=Y must fail without Payment Print/Export form access");
+			assertFalse(rejected.getSummary().contains("@"), "Error message must not contain untranslated tokens: " + rejected.getSummary());
+			assertTrue(rejected.getSummary().contains(Msg.getMsg(Env.getCtx(), "AccessTableNoUpdate")),
+					"Expected AccessTableNoUpdate error, got: " + rejected.getSummary());
+
+			ProcessInfo allowed = runProcess(List.of(-invoice.getC_Invoice_ID()), MInvoice.PAYMENTRULE_Check, "N");
+			assertFalse(allowed.isError(), allowed.getSummary());
+		}
 	}
 
 	private MInvoice createCompletedVendorInvoice(BigDecimal price) {
