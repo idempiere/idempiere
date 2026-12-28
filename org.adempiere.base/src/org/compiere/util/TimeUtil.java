@@ -17,12 +17,18 @@
 package org.compiere.util;
 
 import java.sql.Timestamp;
+import java.time.DayOfWeek;
+import java.time.LocalDate;
 import java.util.BitSet;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 import org.compiere.model.MCountry;
+import org.compiere.model.Query;
+import org.compiere.model.X_C_NonBusinessDay;
 
 /**
  *	Time and Date Utilities
@@ -851,7 +857,7 @@ public class TimeUtil
 	{
 		int retValue = 0;
 
-		if (startDate.equals(endDate))
+		if (!includeEndDate && startDate.equals(endDate))
 			return 0;
 
 		boolean negative = false;
@@ -862,30 +868,27 @@ public class TimeUtil
 			endDate = temp;
 		}
 
-		final String sql = "SELECT Date1 FROM C_NonBusinessDay WHERE IsActive='Y' AND AD_Client_ID=? AND Date1 BETWEEN ? AND ? AND COALESCE(C_Country_ID,0) IN (0, ?)";
-		List<Object> nbd = DB.getSQLValueObjectsEx(trxName, sql, clientID, startDate, endDate, countryID);
+		// Use calendar dates so a midnight DST gap cannot shift subsequent days to 01:00.
+		LocalDate firstDay = startDate.toLocalDateTime().toLocalDate();
+		LocalDate endExclusive = endDate.toLocalDateTime().toLocalDate();
+		if (includeEndDate)
+			endExclusive = endExclusive.plusDays(1);
 
-		GregorianCalendar cal = new GregorianCalendar();
-		cal.setTime(startDate);
-		cal.set(Calendar.HOUR_OF_DAY, 0);
-		cal.set(Calendar.MINUTE, 0);
-		cal.set(Calendar.SECOND, 0);
-		cal.set(Calendar.MILLISECOND, 0);
+		List<X_C_NonBusinessDay> holidays = new Query(Env.getCtx(), X_C_NonBusinessDay.Table_Name,
+				"AD_Client_ID=? AND Date1 >= ? AND Date1 < ? AND COALESCE(C_Country_ID,0) IN (0, ?)", trxName)
+				.setParameters(clientID, Timestamp.valueOf(firstDay.atStartOfDay()),
+						Timestamp.valueOf(endExclusive.atStartOfDay()), countryID)
+				.setOnlyActiveRecords(true)
+				.selectColumns(X_C_NonBusinessDay.COLUMNNAME_Date1)
+				.list();
+		Set<LocalDate> nonBusinessDays = new HashSet<>();
+		for (X_C_NonBusinessDay holiday : holidays)
+			nonBusinessDays.add(holiday.getDate1().toLocalDateTime().toLocalDate());
 
-		GregorianCalendar calEnd = new GregorianCalendar();
-		calEnd.setTime(endDate);
-		calEnd.set(Calendar.HOUR_OF_DAY, 0);
-		calEnd.set(Calendar.MINUTE, 0);
-		calEnd.set(Calendar.SECOND, 0);
-		calEnd.set(Calendar.MILLISECOND, 0);
-
-		while (cal.before(calEnd) || (includeEndDate && cal.equals(calEnd))) {
-			if (nbd == null || !nbd.contains(new Timestamp(cal.getTimeInMillis()))) {
-				if (cal.get(Calendar.DAY_OF_WEEK) != Calendar.SATURDAY && cal.get(Calendar.DAY_OF_WEEK) != Calendar.SUNDAY) {
-					retValue++;
-				}
-			}
-			cal.add(Calendar.DAY_OF_MONTH, 1);
+		for (LocalDate day = firstDay; day.isBefore(endExclusive); day = day.plusDays(1)) {
+			DayOfWeek weekday = day.getDayOfWeek();
+			if (weekday != DayOfWeek.SATURDAY && weekday != DayOfWeek.SUNDAY && !nonBusinessDays.contains(day))
+				retValue++;
 		}
 
 		if (negative)

@@ -34,7 +34,9 @@ import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
 import java.util.GregorianCalendar;
+import java.util.TimeZone;
 
+import org.compiere.model.SystemIDs;
 import org.compiere.model.X_C_NonBusinessDay;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
@@ -43,7 +45,9 @@ import org.compiere.util.TimeUtil;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
+@Isolated("The midnight DST tests temporarily change the JVM default time zone")
 public class TimeUtilTest extends AbstractTestCase {
 
 	public TimeUtilTest() {
@@ -269,6 +273,174 @@ public class TimeUtilTest extends AbstractTestCase {
 		nbd.deleteEx(true);
 		assertEquals(3, TimeUtil.getBusinessDaysBetween(from, to, getAD_Client_ID(), getTrxName()));
 		assertEquals(4, TimeUtil.getBusinessDaysBetween(from, to, getAD_Client_ID(), true, getTrxName()));
+	}
+
+	/** Equal endpoints count a single weekday only when the end is included. */
+	@Test
+	public void testBusinessDaysBetweenEqualEndpoints() {
+		Timestamp monday = Timestamp.valueOf("2030-12-30 00:00:00");
+		Timestamp noon = Timestamp.valueOf("2030-12-30 12:00:00");
+		Timestamp saturday = Timestamp.valueOf("2031-01-04 00:00:00");
+		Timestamp sunday = Timestamp.valueOf("2031-01-05 00:00:00");
+		int client = getAD_Client_ID();
+		String trx = getTrxName();
+
+		assertEquals(0, TimeUtil.getBusinessDaysBetween(monday, monday, client, trx));
+		assertEquals(0, TimeUtil.getBusinessDaysBetween(monday, monday, client, false, trx));
+		assertEquals(0, TimeUtil.getBusinessDaysBetween(saturday, saturday, client, true, trx));
+		assertEquals(0, TimeUtil.getBusinessDaysBetween(sunday, sunday, client, true, trx));
+		assertEquals(1, TimeUtil.getBusinessDaysBetween(monday, monday, client, true, trx));
+		assertEquals(1, TimeUtil.getBusinessDaysBetween(noon, noon, client, SystemIDs.COUNTRY_US, true, trx));
+	}
+
+	/** Cover a year boundary, weekends and the existing sign convention. */
+	@Test
+	public void testBusinessDaysBetweenRanges() {
+		Timestamp monday = Timestamp.valueOf("2030-12-30 00:00:00");
+		Timestamp noon = Timestamp.valueOf("2030-12-30 12:00:00");
+		Timestamp friday = Timestamp.valueOf("2031-01-03 00:00:00");
+		Timestamp nextMonday = Timestamp.valueOf("2031-01-06 00:00:00");
+		int client = getAD_Client_ID();
+		String trx = getTrxName();
+
+		assertEquals(4, TimeUtil.getBusinessDaysBetween(monday, friday, client, false, trx));
+		assertEquals(5, TimeUtil.getBusinessDaysBetween(monday, friday, client, true, trx));
+		assertEquals(1, TimeUtil.getBusinessDaysBetween(friday, nextMonday, client, false, trx));
+		assertEquals(2, TimeUtil.getBusinessDaysBetween(friday, nextMonday, client, true, trx));
+		assertEquals(-4, TimeUtil.getBusinessDaysBetween(friday, monday, client, false, trx));
+		assertEquals(-5, TimeUtil.getBusinessDaysBetween(friday, monday, client, true, trx));
+		assertEquals(0, TimeUtil.getBusinessDaysBetween(monday, noon, client, false, trx));
+		assertEquals(1, TimeUtil.getBusinessDaysBetween(monday, noon, client, true, trx));
+	}
+
+	/** Include only active holidays applicable to the requested country. */
+	@Test
+	public void testBusinessDaysBetweenHolidays() {
+		Timestamp monday = Timestamp.valueOf("2030-12-30 00:00:00");
+		Timestamp noon = Timestamp.valueOf("2030-12-30 12:00:00");
+		Timestamp tuesday = Timestamp.valueOf("2030-12-31 00:00:00");
+		Timestamp wednesday = Timestamp.valueOf("2031-01-01 00:00:00");
+		Timestamp thursday = Timestamp.valueOf("2031-01-02 00:00:00");
+		Timestamp friday = Timestamp.valueOf("2031-01-03 00:00:00");
+		int client = getAD_Client_ID();
+		String trx = getTrxName();
+
+		createHoliday(monday, 0, true);
+		createHoliday(wednesday, SystemIDs.COUNTRY_US, true);
+		createHoliday(thursday, 0, false);
+		createHoliday(friday, 0, true);
+
+		assertEquals(0, TimeUtil.getBusinessDaysBetween(monday, monday, client, true, trx));
+		assertEquals(0, TimeUtil.getBusinessDaysBetween(noon, noon, client, true, trx));
+		assertEquals(1, TimeUtil.getBusinessDaysBetween(monday, tuesday, client, true, trx));
+		assertEquals(1, TimeUtil.getBusinessDaysBetween(thursday, friday, client, false, trx));
+		assertEquals(1, TimeUtil.getBusinessDaysBetween(thursday, friday, client, true, trx));
+		assertEquals(2, TimeUtil.getBusinessDaysBetween(tuesday, thursday, client, SystemIDs.COUNTRY_US, true, trx));
+		assertEquals(3, TimeUtil.getBusinessDaysBetween(tuesday, thursday, client, SystemIDs.COUNTRY_JAPAN, true, trx));
+		assertEquals(0, TimeUtil.getBusinessDaysBetween(wednesday, wednesday, client, SystemIDs.COUNTRY_US, true, trx));
+		assertEquals(1, TimeUtil.getBusinessDaysBetween(wednesday, wednesday, client, SystemIDs.COUNTRY_JAPAN, true, trx));
+	}
+
+	/** Holiday lookup must use the same calendar days as the counting loop. */
+	@Test
+	public void testBusinessDaysBetweenPartialFirstDay() {
+		Timestamp monday = Timestamp.valueOf("2030-12-30 00:00:00");
+		Timestamp noon = Timestamp.valueOf("2030-12-30 12:00:00");
+		Timestamp tuesday = Timestamp.valueOf("2030-12-31 00:00:00");
+		int client = getAD_Client_ID();
+		String trx = getTrxName();
+
+		assertEquals(1, TimeUtil.getBusinessDaysBetween(noon, tuesday, client, false, trx));
+		createHoliday(monday, 0, true);
+		assertEquals(0, TimeUtil.getBusinessDaysBetween(monday, tuesday, client, false, trx));
+		assertEquals(0, TimeUtil.getBusinessDaysBetween(noon, tuesday, client, false, trx));
+		assertEquals(1, TimeUtil.getBusinessDaysBetween(noon, tuesday, client, true, trx));
+		assertEquals(-1, TimeUtil.getBusinessDaysBetween(tuesday, noon, client, true, trx));
+		assertEquals(0, TimeUtil.getBusinessDaysBetween(noon, monday, client, true, trx));
+	}
+
+	/** Both endpoints can be holidays, even if the end is excluded. */
+	@Test
+	public void testBusinessDaysBetweenTwoHolidays() {
+		Timestamp monday = Timestamp.valueOf("2030-12-30 00:00:00");
+		Timestamp friday = Timestamp.valueOf("2031-01-03 00:00:00");
+		int client = getAD_Client_ID();
+		String trx = getTrxName();
+
+		createHoliday(monday, 0, true);
+		assertEquals(4, TimeUtil.getBusinessDaysBetween(monday, friday, client, true, trx));
+		createHoliday(friday, 0, true);
+		assertEquals(3, TimeUtil.getBusinessDaysBetween(monday, friday, client, true, trx));
+		assertEquals(3, TimeUtil.getBusinessDaysBetween(monday, friday, client, false, trx));
+		assertEquals(-3, TimeUtil.getBusinessDaysBetween(friday, monday, client, true, trx));
+	}
+
+	/** Apply all matching holidays, regardless of their order or country scope. */
+	@Test
+	public void testBusinessDaysBetweenMultipleCountryHolidays() {
+		Timestamp monday = Timestamp.valueOf("2030-12-30 00:00:00");
+		Timestamp friday = Timestamp.valueOf("2031-01-03 00:00:00");
+		int client = getAD_Client_ID();
+		String trx = getTrxName();
+
+		createHoliday(Timestamp.valueOf("2031-01-02 00:00:00"), SystemIDs.COUNTRY_US, true);
+		createHoliday(Timestamp.valueOf("2031-01-01 00:00:00"), 0, false);
+		createHoliday(Timestamp.valueOf("2030-12-31 00:00:00"), 0, true);
+		assertEquals(4, TimeUtil.getBusinessDaysBetween(monday, friday, client, SystemIDs.COUNTRY_JAPAN, true, trx));
+		assertEquals(3, TimeUtil.getBusinessDaysBetween(monday, friday, client, SystemIDs.COUNTRY_US, true, trx));
+		assertEquals(2, TimeUtil.getBusinessDaysBetween(monday, friday, client, SystemIDs.COUNTRY_US, false, trx));
+	}
+
+	/** Santiago skipped midnight on Sunday, September 7, 2025. Monday must still be included. */
+	@Test
+	public void testBusinessDaysBetweenInclusiveEndAfterMidnightGap() {
+		inSantiagoTimeZone(() -> {
+			Timestamp friday = Timestamp.valueOf("2025-09-05 00:00:00");
+			Timestamp monday = Timestamp.valueOf("2025-09-08 00:00:00");
+			int client = getAD_Client_ID();
+			String trx = getTrxName();
+
+			assertEquals(1, TimeUtil.getBusinessDaysBetween(friday, monday, client, false, trx));
+			assertEquals(2, TimeUtil.getBusinessDaysBetween(friday, monday, client, true, trx));
+			assertEquals(-2, TimeUtil.getBusinessDaysBetween(monday, friday, client, true, trx));
+		});
+	}
+
+	/** A holiday at midnight must match even after a day that started at 01:00. */
+	@Test
+	public void testBusinessDaysBetweenHolidayAfterMidnightGap() {
+		inSantiagoTimeZone(() -> {
+			Timestamp friday = Timestamp.valueOf("2025-09-05 00:00:00");
+			Timestamp monday = Timestamp.valueOf("2025-09-08 00:00:00");
+			Timestamp tuesday = Timestamp.valueOf("2025-09-09 00:00:00");
+			int client = getAD_Client_ID();
+			String trx = getTrxName();
+
+			assertEquals(2, TimeUtil.getBusinessDaysBetween(friday, tuesday, client, false, trx));
+			createHoliday(monday, 0, true);
+			assertEquals(1, TimeUtil.getBusinessDaysBetween(friday, tuesday, client, false, trx));
+			assertEquals(2, TimeUtil.getBusinessDaysBetween(friday, tuesday, client, true, trx));
+		});
+	}
+
+	private void inSantiagoTimeZone(Runnable test) {
+		TimeZone original = TimeZone.getDefault();
+		try {
+			TimeZone.setDefault(TimeZone.getTimeZone("America/Santiago"));
+			test.run();
+		} finally {
+			TimeZone.setDefault(original);
+		}
+	}
+
+	private void createHoliday(Timestamp date, int countryID, boolean active) {
+		X_C_NonBusinessDay holiday = new X_C_NonBusinessDay(Env.getCtx(), 0, getTrxName());
+		holiday.setC_Calendar_ID(DictionaryIDs.C_Calendar.GARDENWORLD_CALENDAR.id);
+		holiday.setName("TimeUtilAudit " + date);
+		holiday.setDate1(date);
+		holiday.setC_Country_ID(countryID);
+		holiday.setIsActive(active);
+		holiday.saveEx();
 	}
 }
 
