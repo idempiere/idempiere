@@ -13,6 +13,9 @@
  *****************************************************************************/
 package org.adempiere.base.event;
 
+import java.util.List;
+
+import org.adempiere.base.UnmatchedBlackListEntry;
 import org.adempiere.base.event.annotations.BaseEventHandler;
 import org.osgi.service.event.Event;
 import org.osgi.service.event.EventHandler;
@@ -116,6 +119,72 @@ public interface IEventManager {
 	 */
 	default String[] getDisabledEventHandlers() {
 		return new String[] {};
+	}
+
+	/**
+	 * List all registered OSGi event handler topic subscriptions (both active and blacklisted).
+	 *
+	 * @return sorted list of registered event handler snapshots
+	 */
+	default List<EventHandlerInfo> getRegisteredEventHandlers() {
+		return List.of();
+	}
+
+	/**
+	 * Return entries in {@code event.handlers.blacklist} that did not match any currently
+	 * registered handler class or topic, or had invalid syntax, along with closest-match suggestions.
+	 *
+	 * @return list of unmatched or malformed entries
+	 */
+	default List<UnmatchedBlackListEntry> getUnmatchedBlackListEntries() {
+		return List.of();
+	}
+
+	/**
+	 * Disable a currently registered event handler for a specific topic or all topics ({@code "*"}).
+	 *
+	 * @param className       event handler or delegate class name
+	 * @param topicOrWildcard topic name or {@code "*"} for all topics
+	 * @param persist         true to persist to {@code event.handlers.blacklist}, false for temporary in-memory only
+	 * @return true if the blacklist state changed or was applied
+	 */
+	default boolean disableEventHandler(String className, String topicOrWildcard, boolean persist) {
+		throw new UnsupportedOperationException("Runtime event handler blacklisting is not supported");
+	}
+
+	/**
+	 * Re-enable a previously blacklisted event handler for a specific topic or all topics ({@code "*"}).
+	 * If the handler is blacklisted via {@code [*]} and a specific topic is enabled, the wildcard
+	 * is expanded to the handler's remaining registered topics.
+	 *
+	 * @param className       event handler or delegate class name
+	 * @param topicOrWildcard topic name or {@code "*"} for all topics
+	 * @param persist         true to update {@code event.handlers.blacklist}, false for temporary in-memory only
+	 * @return true if the blacklist state changed or was applied
+	 */
+	default boolean enableEventHandler(String className, String topicOrWildcard, boolean persist) {
+		throw new UnsupportedOperationException("Runtime event handler blacklisting is not supported");
+	}
+
+	/**
+	 * Remove an unmatched or malformed entry from the event handler blacklist.
+	 *
+	 * @param entry   raw or formatted blacklist entry to remove
+	 * @param persist true to remove from {@code event.handlers.blacklist}
+	 * @return true if an entry was removed
+	 */
+	default boolean removeEventHandlerBlackListEntry(String entry, boolean persist) {
+		throw new UnsupportedOperationException("Runtime event handler blacklisting is not supported");
+	}
+
+	/**
+	 * Reload {@code {IDEMPIERE_HOME}/event.handlers.blacklist} from disk, clearing temporary
+	 * overrides and reconciling all registered event handlers immediately.
+	 *
+	 * @return reload summary with newly disabled, newly enabled, and unmatched entries
+	 */
+	default EventHandlerReloadResult reloadEventHandlerBlackList() {
+		throw new UnsupportedOperationException("Runtime event handler blacklist reload is not supported");
 	}
 	
 }

@@ -27,6 +27,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Properties;
 
+import org.adempiere.base.equinox.BlackListCommand;
 import org.adempiere.base.equinox.StackTraceCommand;
 import org.apache.poi.extractor.ExtractorFactory;
 import org.apache.poi.extractor.MainExtractorFactory;
@@ -67,6 +68,7 @@ public class BaseActivator implements BundleActivator {
 		loadInitProperties(Adempiere.getAdempiereHome());
 		bundleContext = context;
 		context.registerService(CommandProvider.class.getName(), new StackTraceCommand(), null);
+		context.registerService(CommandProvider.class.getName(), new BlackListCommand(), null);
 		
 		blacklistService = new ComponentBlackListService(context);
 		

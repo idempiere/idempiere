@@ -23,6 +23,9 @@ import java.io.FileReader;
 import java.io.IOException;
 import java.io.PrintWriter;
 import java.net.InetAddress;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.sql.Timestamp;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -30,10 +33,12 @@ import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 
 import java.util.Arrays;
+import java.util.Base64;
 import java.util.Comparator;
 import java.util.Date;
 import java.util.Collection;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
@@ -45,9 +50,16 @@ import javax.servlet.ServletOutputStream;
 import javax.servlet.http.HttpServlet;
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
+import javax.servlet.http.HttpSession;
 
 import org.adempiere.base.ComponentBlackListService;
+import org.adempiere.base.ComponentBlackListService.ComponentInfo;
+import org.adempiere.base.ComponentBlackListService.ReloadResult;
+import org.adempiere.base.UnmatchedBlackListEntry;
+import org.adempiere.base.event.EventHandlerInfo;
+import org.adempiere.base.event.EventHandlerReloadResult;
 import org.adempiere.base.event.EventManager;
+import org.adempiere.base.event.IEventManager;
 import org.adempiere.util.ServerContext;
 import org.apache.ecs.HtmlColor;
 import org.apache.ecs.xhtml.a;
@@ -129,6 +141,8 @@ public class AdempiereMonitor extends HttpServlet
 	private ScheduledFuture<?> serverMgrFuture = null;
 	
 	private static final String REQUEST_MESSAGE_ATTRIBUTE = "requestMessage";
+	private static final String BLACKLIST_CSRF_TOKEN_ATTR = "idempiere.monitor.blacklist.csrfToken";
+	private static final SecureRandom CSRF_RANDOM = new SecureRandom();
 	
 	/**
 	 * 	Get
@@ -166,6 +180,10 @@ public class AdempiereMonitor extends HttpServlet
 		{
 			if (xmlOutput)
 				createXMLSummaryPage(request, response);
+			return;
+		}
+		if (processBlacklistParameter (request, response))
+		{
 			return;
 		}
 		if (processNodeInfoPage(request, response))
@@ -1196,12 +1214,19 @@ public class AdempiereMonitor extends HttpServlet
 			StringBuilder sb = new StringBuilder();
 			for (int i = 0; i < blackListComponents.length; i++) {
 				if (i > 0) sb.append(", ");
-				sb.append(blackListComponents[i]);
+				sb.append(Util.maskHTML(blackListComponents[i]));
 			}
 			blackListPara.addElement(sb.toString());
 		} else {
 			blackListPara.addElement("No disabled components");
 		}
+		int unmatchedCompCount = ComponentBlackListService.getUnmatchedEntries().size();
+		if (unmatchedCompCount > 0) {
+			blackListPara.addElement(" ")
+				.addElement(new font().setColor(HtmlColor.RED).addElement("(" + unmatchedCompCount + " unmatched)"));
+		}
+		blackListPara.addElement(" - ")
+			.addElement(new a("idempiereMonitor?ComponentBlacklist=Yes", "Manage Components"));
 		line.addElement(new td().addElement(blackListPara));
 		table.addElement(line);
 		
@@ -1215,12 +1240,19 @@ public class AdempiereMonitor extends HttpServlet
 			StringBuilder sb = new StringBuilder();
 			for (int i = 0; i < blackListHandlers.length; i++) {
 				if (i > 0) sb.append(", ");
-				sb.append(blackListHandlers[i]);
+				sb.append(Util.maskHTML(blackListHandlers[i]));
 			}
 			blackListHandler.addElement(sb.toString());
 		} else {
 			blackListHandler.addElement("No disabled event handlers");
 		}
+		int unmatchedHandlerCount = EventManager.getInstance().getUnmatchedBlackListEntries().size();
+		if (unmatchedHandlerCount > 0) {
+			blackListHandler.addElement(" ")
+				.addElement(new font().setColor(HtmlColor.RED).addElement("(" + unmatchedHandlerCount + " unmatched)"));
+		}
+		blackListHandler.addElement(" - ")
+			.addElement(new a("idempiereMonitor?EventHandlerBlacklist=Yes", "Manage Event Handlers"));
 		line.addElement(new td().addElement(blackListHandler));
 		table.addElement(line);
 				
@@ -1861,6 +1893,465 @@ public class AdempiereMonitor extends HttpServlet
 		table.addElement(line);
 		//
 		bb.addElement(table);
+	}
+
+	private String getOrCreateCsrfToken(HttpServletRequest request)
+	{
+		HttpSession session = request.getSession(true);
+		String token = (String) session.getAttribute(BLACKLIST_CSRF_TOKEN_ATTR);
+		if (Util.isEmpty(token, true)) {
+			byte[] bytes = new byte[32];
+			CSRF_RANDOM.nextBytes(bytes);
+			token = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+			session.setAttribute(BLACKLIST_CSRF_TOKEN_ATTR, token);
+		}
+		return token;
+	}
+
+	private boolean isValidCsrfToken(HttpServletRequest request)
+	{
+		HttpSession session = request.getSession(false);
+		if (session == null) {
+			return false;
+		}
+		String expected = (String) session.getAttribute(BLACKLIST_CSRF_TOKEN_ATTR);
+		String provided = request.getParameter("csrfToken");
+		if (Util.isEmpty(expected, true) || Util.isEmpty(provided, true)) {
+			return false;
+		}
+		return MessageDigest.isEqual(
+				expected.getBytes(StandardCharsets.UTF_8),
+				provided.getBytes(StandardCharsets.UTF_8));
+	}
+
+	private boolean processBlacklistParameter(HttpServletRequest request, HttpServletResponse response)
+		throws ServletException, IOException
+	{
+		String compPage = WebUtil.getParameter(request, "ComponentBlacklist");
+		if (!Util.isEmpty(compPage, true)) {
+			return createComponentBlacklistPage(request, response);
+		}
+		String handlerPage = WebUtil.getParameter(request, "EventHandlerBlacklist");
+		if (!Util.isEmpty(handlerPage, true)) {
+			return createEventHandlerBlacklistPage(request, response);
+		}
+		return false;
+	}
+
+	private form createMonitorPostForm(String pageParam, String csrfToken, String filter, String status,
+			String action, String target, String topic, boolean persist, String buttonLabel)
+	{
+		form f = new form("idempiereMonitor", form.METHOD_POST, form.ENC_DEFAULT);
+		f.setStyle("display:inline;margin-right:4px;");
+		f.addElement(new input(input.TYPE_HIDDEN, pageParam, "Yes"));
+		f.addElement(new input(input.TYPE_HIDDEN, "csrfToken", csrfToken));
+		f.addElement(new input(input.TYPE_HIDDEN, "blAction", action));
+		if (!Util.isEmpty(filter)) {
+			f.addElement(new input(input.TYPE_HIDDEN, "filter", Util.maskHTML(filter)));
+		}
+		if (!Util.isEmpty(status)) {
+			f.addElement(new input(input.TYPE_HIDDEN, "status", Util.maskHTML(status)));
+		}
+		if (target != null) {
+			f.addElement(new input(input.TYPE_HIDDEN, "target", Util.maskHTML(target)));
+		}
+		if (topic != null) {
+			f.addElement(new input(input.TYPE_HIDDEN, "topic", Util.maskHTML(topic)));
+		}
+		f.addElement(new input(input.TYPE_HIDDEN, "persist", persist ? "Y" : "N"));
+		f.addElement(new input(input.TYPE_SUBMIT, "submit", buttonLabel));
+		return f;
+	}
+
+	private boolean createComponentBlacklistPage(HttpServletRequest request, HttpServletResponse response)
+		throws ServletException, IOException
+	{
+		String filter = WebUtil.getParameter(request, "filter");
+		if (filter == null) filter = "";
+		String status = WebUtil.getParameter(request, "status");
+		if (Util.isEmpty(status, true)) status = "All";
+
+		String statusMessage = null;
+		boolean isError = false;
+		String action = WebUtil.getParameter(request, "blAction");
+		if (!Util.isEmpty(action, true)) {
+			if (!"POST".equalsIgnoreCase(request.getMethod())) {
+				statusMessage = "Blacklist modifications require HTTP POST.";
+				isError = true;
+			} else if (!isValidCsrfToken(request)) {
+				statusMessage = "Invalid or expired security token. Please retry.";
+				isError = true;
+			} else {
+				boolean persist = !"N".equalsIgnoreCase(WebUtil.getParameter(request, "persist"));
+				String target = WebUtil.getParameter(request, "target");
+				try {
+					switch (action) {
+						case "disable" -> {
+							ComponentBlackListService.disableComponent(target, persist);
+							statusMessage = "Disabled component: " + target + (persist ? " (persisted)" : " (temporary)");
+						}
+						case "enable" -> {
+							ComponentBlackListService.enableComponent(target, persist);
+							statusMessage = "Enabled component: " + target + (persist ? " (persisted)" : " (temporary)");
+						}
+						case "remove" -> {
+							ComponentBlackListService.removeBlackListEntry(target, true);
+							statusMessage = "Removed blacklist entry: " + target;
+						}
+						case "reload" -> {
+							ReloadResult res = ComponentBlackListService.reload();
+							statusMessage = "Reloaded " + ComponentBlackListService.BLACKLIST_FILE_NAME
+									+ " (disabled: " + res.newlyDisabled().size()
+									+ ", enabled: " + res.newlyEnabled().size()
+									+ ", unmatched: " + res.unmatched().size() + ")";
+						}
+						default -> {
+							statusMessage = "Unknown action: " + action;
+							isError = true;
+						}
+					}
+				} catch (IllegalArgumentException | IllegalStateException e) {
+					statusMessage = e.getMessage();
+					isError = true;
+				}
+			}
+		}
+
+		String csrfToken = getOrCreateCsrfToken(request);
+		WebDoc doc = WebDoc.create("iDempiere Component Blacklist");
+		body b = doc.getBody();
+
+		p nav = new p();
+		nav.addElement(new a("idempiereMonitor", "Return"))
+			.addElement(" - ")
+			.addElement(new a("idempiereMonitor?EventHandlerBlacklist=Yes", "Manage Event Handlers"));
+		b.addElement(nav);
+
+		if (!Util.isEmpty(statusMessage, true)) {
+			p msgP = new p();
+			msgP.addElement(new font().setColor(isError ? HtmlColor.RED : HtmlColor.GREEN)
+					.addElement(new strong(Util.maskHTML(statusMessage))));
+			b.addElement(msgP);
+		}
+
+		p controls = new p();
+		form filterForm = new form("idempiereMonitor", form.METHOD_GET, form.ENC_DEFAULT);
+		filterForm.setStyle("display:inline;margin-right:12px;");
+		filterForm.addElement(new input(input.TYPE_HIDDEN, "ComponentBlacklist", "Yes"));
+		filterForm.addElement("Filter: ");
+		input filterInput = new input(input.TYPE_TEXT, "filter", Util.maskHTML(filter));
+		filterInput.setSize(32);
+		filterForm.addElement(filterInput);
+		filterForm.addElement(" Status: ");
+		String[] statuses = new String[] { "All", "Enabled", "Blacklisted", "Unmatched" };
+		option[] statusOpts = new option[statuses.length];
+		for (int i = 0; i < statuses.length; i++) {
+			statusOpts[i] = new option(statuses[i]).addElement(statuses[i]);
+			if (statuses[i].equalsIgnoreCase(status)) {
+				statusOpts[i].setSelected(true);
+			}
+		}
+		filterForm.addElement(new select("status", statusOpts));
+		filterForm.addElement(" ");
+		filterForm.addElement(new input(input.TYPE_SUBMIT, "apply", "Filter"));
+		controls.addElement(filterForm);
+		controls.addElement(createMonitorPostForm("ComponentBlacklist", csrfToken, filter, status,
+				"reload", null, null, true, "Reload from File"));
+		b.addElement(controls);
+
+		List<UnmatchedBlackListEntry> unmatched = ComponentBlackListService.getUnmatchedEntries();
+		if (!unmatched.isEmpty() && ("All".equalsIgnoreCase(status) || "Unmatched".equalsIgnoreCase(status))) {
+			b.addElement(new h2("Unmatched Entries in " + ComponentBlackListService.BLACKLIST_FILE_NAME));
+			table uTable = new table();
+			uTable.setBorder(1);
+			uTable.setCellSpacing(2);
+			uTable.setCellPadding(2);
+			tr uHead = new tr();
+			uHead.addElement(new th().addElement("Entry"));
+			uHead.addElement(new th().addElement("Reason"));
+			uHead.addElement(new th().addElement("Suggestions"));
+			uHead.addElement(new th().addElement("Action"));
+			uTable.addElement(uHead);
+			String filterLower = filter.trim().toLowerCase(Locale.ROOT);
+			for (UnmatchedBlackListEntry u : unmatched) {
+				if (!filterLower.isEmpty() && !u.entry().toLowerCase(Locale.ROOT).contains(filterLower)) {
+					continue;
+				}
+				tr row = new tr();
+				row.addElement(new td().addElement(Util.maskHTML(u.entry())));
+				row.addElement(new td().addElement(Util.maskHTML(u.reason())));
+				String sugg = u.suggestions().isEmpty() ? "-" : String.join(", ", u.suggestions());
+				row.addElement(new td().addElement(Util.maskHTML(sugg)));
+				row.addElement(new td().addElement(createMonitorPostForm("ComponentBlacklist", csrfToken, filter, status,
+						"remove", u.entry(), null, true, "Remove")));
+				uTable.addElement(row);
+			}
+			b.addElement(uTable);
+		}
+
+		if (!"Unmatched".equalsIgnoreCase(status)) {
+			b.addElement(new h2("OSGi DS Components"));
+			table cTable = new table();
+			cTable.setBorder(1);
+			cTable.setCellSpacing(2);
+			cTable.setCellPadding(2);
+			tr head = new tr();
+			head.addElement(new th().addElement("Component Name"));
+			head.addElement(new th().addElement("Bundle"));
+			head.addElement(new th().addElement("Service Interfaces"));
+			head.addElement(new th().addElement("SCR State"));
+			head.addElement(new th().addElement("Blacklist Status"));
+			head.addElement(new th().addElement("Action"));
+			cTable.addElement(head);
+
+			List<ComponentInfo> components = ComponentBlackListService.getComponents(filter);
+			for (ComponentInfo comp : components) {
+				if ("Enabled".equalsIgnoreCase(status) && (comp.blacklisted() || !comp.enabled())) {
+					continue;
+				}
+				if ("Blacklisted".equalsIgnoreCase(status) && !comp.blacklisted()) {
+					continue;
+				}
+				tr row = new tr();
+				row.addElement(new td().addElement(Util.maskHTML(comp.name())));
+				row.addElement(new td().addElement(Util.maskHTML(comp.bundleSymbolicName())));
+				String services = comp.serviceInterfaces().isEmpty() ? "-" : String.join(", ", comp.serviceInterfaces());
+				row.addElement(new td().addElement(Util.maskHTML(services)));
+				row.addElement(new td().addElement(Util.maskHTML(comp.state())));
+				String blStatus = comp.protectedComponent()
+						? "Protected"
+						: (comp.blacklisted()
+								? (comp.persisted() ? "Blacklisted (File)" : "Blacklisted (Temp)")
+								: "Active");
+				row.addElement(new td().addElement(Util.maskHTML(blStatus)));
+				td actionCell = new td();
+				if (comp.protectedComponent()) {
+					actionCell.addElement("Protected");
+				} else if (comp.blacklisted()) {
+					actionCell.addElement(createMonitorPostForm("ComponentBlacklist", csrfToken, filter, status,
+							"enable", comp.name(), null, true, "Enable"));
+					if (comp.persisted()) {
+						actionCell.addElement(createMonitorPostForm("ComponentBlacklist", csrfToken, filter, status,
+								"enable", comp.name(), null, false, "Enable (Temp)"));
+					} else {
+						actionCell.addElement(createMonitorPostForm("ComponentBlacklist", csrfToken, filter, status,
+								"disable", comp.name(), null, true, "Persist"));
+					}
+				} else {
+					actionCell.addElement(createMonitorPostForm("ComponentBlacklist", csrfToken, filter, status,
+							"disable", comp.name(), null, true, "Disable"));
+					actionCell.addElement(createMonitorPostForm("ComponentBlacklist", csrfToken, filter, status,
+							"disable", comp.name(), null, false, "Disable (Temp)"));
+				}
+				row.addElement(actionCell);
+				cTable.addElement(row);
+			}
+			b.addElement(cTable);
+		}
+
+		b.addElement(new p().addElement(new a("#top", "Top")));
+		WebUtil.createResponse(request, response, this, null, doc, false);
+		return true;
+	}
+
+	private boolean createEventHandlerBlacklistPage(HttpServletRequest request, HttpServletResponse response)
+		throws ServletException, IOException
+	{
+		String filter = WebUtil.getParameter(request, "filter");
+		if (filter == null) filter = "";
+		String status = WebUtil.getParameter(request, "status");
+		if (Util.isEmpty(status, true)) status = "All";
+
+		IEventManager em = EventManager.getInstance();
+		String statusMessage = null;
+		boolean isError = false;
+		String action = WebUtil.getParameter(request, "blAction");
+		if (!Util.isEmpty(action, true)) {
+			if (!"POST".equalsIgnoreCase(request.getMethod())) {
+				statusMessage = "Blacklist modifications require HTTP POST.";
+				isError = true;
+			} else if (!isValidCsrfToken(request)) {
+				statusMessage = "Invalid or expired security token. Please retry.";
+				isError = true;
+			} else {
+				boolean persist = !"N".equalsIgnoreCase(WebUtil.getParameter(request, "persist"));
+				String target = WebUtil.getParameter(request, "target");
+				String topic = WebUtil.getParameter(request, "topic");
+				try {
+					switch (action) {
+						case "disable" -> {
+							em.disableEventHandler(target, topic, persist);
+							statusMessage = "Disabled event handler: " + target + "[" + topic + "]"
+									+ (persist ? " (persisted)" : " (temporary)");
+						}
+						case "enable" -> {
+							em.enableEventHandler(target, topic, persist);
+							statusMessage = "Enabled event handler: " + target + "[" + topic + "]"
+									+ (persist ? " (persisted)" : " (temporary)");
+						}
+						case "remove" -> {
+							em.removeEventHandlerBlackListEntry(target, true);
+							statusMessage = "Removed blacklist entry: " + target;
+						}
+						case "reload" -> {
+							EventHandlerReloadResult res = em.reloadEventHandlerBlackList();
+							statusMessage = "Reloaded " + EventManager.BLACKLIST_FILE_NAME
+									+ " (disabled: " + res.newlyDisabled().size()
+									+ ", enabled: " + res.newlyEnabled().size()
+									+ ", unmatched: " + res.unmatched().size() + ")";
+						}
+						default -> {
+							statusMessage = "Unknown action: " + action;
+							isError = true;
+						}
+					}
+				} catch (IllegalArgumentException | IllegalStateException e) {
+					statusMessage = e.getMessage();
+					isError = true;
+				}
+			}
+		}
+
+		String csrfToken = getOrCreateCsrfToken(request);
+		WebDoc doc = WebDoc.create("iDempiere Event Handler Blacklist");
+		body b = doc.getBody();
+
+		p nav = new p();
+		nav.addElement(new a("idempiereMonitor", "Return"))
+			.addElement(" - ")
+			.addElement(new a("idempiereMonitor?ComponentBlacklist=Yes", "Manage Components"));
+		b.addElement(nav);
+
+		if (!Util.isEmpty(statusMessage, true)) {
+			p msgP = new p();
+			msgP.addElement(new font().setColor(isError ? HtmlColor.RED : HtmlColor.GREEN)
+					.addElement(new strong(Util.maskHTML(statusMessage))));
+			b.addElement(msgP);
+		}
+
+		p controls = new p();
+		form filterForm = new form("idempiereMonitor", form.METHOD_GET, form.ENC_DEFAULT);
+		filterForm.setStyle("display:inline;margin-right:12px;");
+		filterForm.addElement(new input(input.TYPE_HIDDEN, "EventHandlerBlacklist", "Yes"));
+		filterForm.addElement("Filter: ");
+		input filterInput = new input(input.TYPE_TEXT, "filter", Util.maskHTML(filter));
+		filterInput.setSize(32);
+		filterForm.addElement(filterInput);
+		filterForm.addElement(" Status: ");
+		String[] statuses = new String[] { "All", "Active", "Blacklisted", "Unmatched" };
+		option[] statusOpts = new option[statuses.length];
+		for (int i = 0; i < statuses.length; i++) {
+			statusOpts[i] = new option(statuses[i]).addElement(statuses[i]);
+			if (statuses[i].equalsIgnoreCase(status)) {
+				statusOpts[i].setSelected(true);
+			}
+		}
+		filterForm.addElement(new select("status", statusOpts));
+		filterForm.addElement(" ");
+		filterForm.addElement(new input(input.TYPE_SUBMIT, "apply", "Filter"));
+		controls.addElement(filterForm);
+		controls.addElement(createMonitorPostForm("EventHandlerBlacklist", csrfToken, filter, status,
+				"reload", null, null, true, "Reload from File"));
+		b.addElement(controls);
+
+		String filterLower = filter.trim().toLowerCase(Locale.ROOT);
+		List<UnmatchedBlackListEntry> unmatched = em.getUnmatchedBlackListEntries();
+		if (!unmatched.isEmpty() && ("All".equalsIgnoreCase(status) || "Unmatched".equalsIgnoreCase(status))) {
+			b.addElement(new h2("Unmatched / Malformed Entries in " + EventManager.BLACKLIST_FILE_NAME));
+			table uTable = new table();
+			uTable.setBorder(1);
+			uTable.setCellSpacing(2);
+			uTable.setCellPadding(2);
+			tr uHead = new tr();
+			uHead.addElement(new th().addElement("Entry"));
+			uHead.addElement(new th().addElement("Reason"));
+			uHead.addElement(new th().addElement("Suggestions"));
+			uHead.addElement(new th().addElement("Action"));
+			uTable.addElement(uHead);
+			for (UnmatchedBlackListEntry u : unmatched) {
+				if (!filterLower.isEmpty() && !u.entry().toLowerCase(Locale.ROOT).contains(filterLower)) {
+					continue;
+				}
+				tr row = new tr();
+				row.addElement(new td().addElement(Util.maskHTML(u.entry())));
+				row.addElement(new td().addElement(Util.maskHTML(u.reason())));
+				String sugg = u.suggestions().isEmpty() ? "-" : String.join(", ", u.suggestions());
+				row.addElement(new td().addElement(Util.maskHTML(sugg)));
+				row.addElement(new td().addElement(createMonitorPostForm("EventHandlerBlacklist", csrfToken, filter, status,
+						"remove", u.entry(), null, true, "Remove")));
+				uTable.addElement(row);
+			}
+			b.addElement(uTable);
+		}
+
+		if (!"Unmatched".equalsIgnoreCase(status)) {
+			b.addElement(new h2("Registered Event Handlers"));
+			table hTable = new table();
+			hTable.setBorder(1);
+			hTable.setCellSpacing(2);
+			hTable.setCellPadding(2);
+			tr head = new tr();
+			head.addElement(new th().addElement("Handler Class"));
+			head.addElement(new th().addElement("Event Topic"));
+			head.addElement(new th().addElement("Filter"));
+			head.addElement(new th().addElement("Status"));
+			head.addElement(new th().addElement("Action"));
+			hTable.addElement(head);
+
+			for (EventHandlerInfo info : em.getRegisteredEventHandlers()) {
+				if ("Active".equalsIgnoreCase(status) && !info.active()) {
+					continue;
+				}
+				if ("Blacklisted".equalsIgnoreCase(status) && !info.blacklisted()) {
+					continue;
+				}
+				if (!filterLower.isEmpty()) {
+					boolean matches = info.className().toLowerCase(Locale.ROOT).contains(filterLower)
+							|| info.topic().toLowerCase(Locale.ROOT).contains(filterLower)
+							|| info.filter().toLowerCase(Locale.ROOT).contains(filterLower);
+					if (!matches) {
+						continue;
+					}
+				}
+				tr row = new tr();
+				row.addElement(new td().addElement(Util.maskHTML(info.className())));
+				row.addElement(new td().addElement(Util.maskHTML(info.topic())));
+				row.addElement(new td().addElement(Util.isEmpty(info.filter()) ? "-" : Util.maskHTML(info.filter())));
+				String blStatus = info.blacklisted()
+						? ((info.persisted() ? "Blacklisted (File)" : "Blacklisted (Temp)")
+								+ (info.wildcardBlacklisted() ? " [*]" : ""))
+						: "Active";
+				row.addElement(new td().addElement(Util.maskHTML(blStatus)));
+				td actionCell = new td();
+				if (info.blacklisted()) {
+					actionCell.addElement(createMonitorPostForm("EventHandlerBlacklist", csrfToken, filter, status,
+							"enable", info.className(), info.topic(), true, "Enable Topic"));
+					if (info.persisted()) {
+						actionCell.addElement(createMonitorPostForm("EventHandlerBlacklist", csrfToken, filter, status,
+								"enable", info.className(), info.topic(), false, "Enable (Temp)"));
+					} else {
+						actionCell.addElement(createMonitorPostForm("EventHandlerBlacklist", csrfToken, filter, status,
+								"disable", info.className(), info.topic(), true, "Persist"));
+					}
+					actionCell.addElement(createMonitorPostForm("EventHandlerBlacklist", csrfToken, filter, status,
+							"enable", info.className(), "*", true, "Enable All (*)"));
+				} else {
+					actionCell.addElement(createMonitorPostForm("EventHandlerBlacklist", csrfToken, filter, status,
+							"disable", info.className(), info.topic(), true, "Disable Topic"));
+					actionCell.addElement(createMonitorPostForm("EventHandlerBlacklist", csrfToken, filter, status,
+							"disable", info.className(), info.topic(), false, "Disable (Temp)"));
+					actionCell.addElement(createMonitorPostForm("EventHandlerBlacklist", csrfToken, filter, status,
+							"disable", info.className(), "*", true, "Disable All (*)"));
+				}
+				row.addElement(actionCell);
+				hTable.addElement(row);
+			}
+			b.addElement(hTable);
+		}
+
+		b.addElement(new p().addElement(new a("#top", "Top")));
+		WebUtil.createResponse(request, response, this, null, doc, false);
+		return true;
 	}
 	
 }	//	AdempiereMonitor
