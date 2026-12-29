@@ -5,5 +5,6 @@
 # com.example.MyOtherComponent
 #
 # The system will ignore any lines that start with a '#' and any blank lines.
-# Changes will take effect after server restart.
+# Changes take effect on startup, or live via OSGi console (`blacklist reload`),
+# idempiereMonitor (Manage Components), or the Plugin Manager form.
 

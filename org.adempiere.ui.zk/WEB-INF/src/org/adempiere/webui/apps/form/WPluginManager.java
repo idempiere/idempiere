@@ -25,21 +25,41 @@
 
 package org.adempiere.webui.apps.form;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.Vector;
 import java.util.logging.Level;
 
+import org.adempiere.base.ComponentBlackListService;
+import org.adempiere.base.ComponentBlackListService.ComponentInfo;
+import org.adempiere.base.ComponentBlackListService.ReloadResult;
+import org.adempiere.base.UnmatchedBlackListEntry;
+import org.adempiere.base.event.EventHandlerInfo;
+import org.adempiere.base.event.EventHandlerReloadResult;
+import org.adempiere.base.event.EventManager;
+import org.adempiere.base.event.IEventManager;
 import org.adempiere.exceptions.AdempiereException;
 import org.adempiere.webui.WebUIActivator;
 import org.adempiere.webui.component.Button;
+import org.adempiere.webui.component.Checkbox;
+import org.adempiere.webui.component.FlexVlayout;
+import org.adempiere.webui.component.Label;
 import org.adempiere.webui.component.ListModelTable;
 import org.adempiere.webui.component.Listbox;
 import org.adempiere.webui.component.ListboxFactory;
+import org.adempiere.webui.component.Tab;
+import org.adempiere.webui.component.Tabbox;
+import org.adempiere.webui.component.Tabpanel;
+import org.adempiere.webui.component.Tabpanels;
+import org.adempiere.webui.component.Tabs;
 import org.adempiere.webui.component.Textbox;
 import org.adempiere.webui.component.WListbox;
 import org.adempiere.webui.factory.ButtonFactory;
 import org.adempiere.webui.panel.ADForm;
 import org.adempiere.webui.util.ZKUpdateUtil;
+import org.adempiere.webui.window.Dialog;
 import org.compiere.minigrid.IDColumn;
 import org.compiere.util.CLogger;
 import org.compiere.util.Env;
@@ -56,10 +76,9 @@ import org.zkoss.zk.ui.event.Events;
 import org.zkoss.zul.Div;
 import org.zkoss.zul.Hlayout;
 import org.zkoss.zul.Listitem;
-import org.adempiere.webui.component.FlexVlayout;
 
 /**
- * A Custom Form to manage plugins in iDempiere
+ * A Custom Form to manage plugins, OSGi DS component blacklists, and OSGi event handler blacklists in iDempiere.
  *
  * @author Carlos Ruiz - globalqss - bxservice
  *
@@ -69,12 +88,18 @@ public class WPluginManager extends ADForm implements EventListener<Event> {
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = -5661912464378243252L;
+	private static final long serialVersionUID = 7491823650148293617L;
 
 	/** Log. */
 	private static final CLogger log = CLogger.getCLogger(WPluginManager.class);
 
-	/** Center of form */
+	private Tabbox tabbox;
+	private Tab tabPlugins;
+	private Tab tabComponents;
+	private Tab tabEventHandlers;
+
+	// --- Tab 1: Plugins ---
+	/** Center of Plugins tab */
 	private WListbox pluginsTable;
 	/** Available actions for plugins */
 	private Listbox pluginActions;
@@ -95,6 +120,52 @@ public class WPluginManager extends ADForm implements EventListener<Event> {
 	private static final int PLUGIN_ACTION_UNINSTALL = 4;
 	private static final int PLUGIN_ACTION_INSTALL = 5;
 
+	// --- Tab 2: Components ---
+	private Textbox compFilter = new Textbox();
+	private Listbox compStatusFilter;
+	private Checkbox compPersistCheckbox;
+	private Button btnCompRefresh;
+	private Button btnCompReload;
+	private Div compWarningBanner;
+	private Label compWarningLabel;
+	private WListbox componentsTable;
+	private Vector<Vector<Object>> compData;
+	private Vector<String> compColumnNames;
+	private final List<ComponentRowRef> compRowRefs = new ArrayList<>();
+	private Button btnCompDisable;
+	private Button btnCompEnable;
+	private boolean componentsLoaded = false;
+
+	// --- Tab 3: Event Handlers ---
+	private Textbox handlerFilter = new Textbox();
+	private Listbox handlerStatusFilter;
+	private Checkbox handlerPersistCheckbox;
+	private Button btnHandlerRefresh;
+	private Button btnHandlerReload;
+	private Div handlerWarningBanner;
+	private Label handlerWarningLabel;
+	private WListbox handlersTable;
+	private Vector<Vector<Object>> handlerData;
+	private Vector<String> handlerColumnNames;
+	private final List<HandlerRowRef> handlerRowRefs = new ArrayList<>();
+	private Button btnHandlerDisableTopic;
+	private Button btnHandlerDisableAll;
+	private Button btnHandlerEnableTopic;
+	private Button btnHandlerEnableAll;
+	private boolean handlersLoaded = false;
+
+	private record ComponentRowRef(ComponentInfo component, UnmatchedBlackListEntry unmatched) {
+		boolean isUnmatched() {
+			return unmatched != null;
+		}
+	}
+
+	private record HandlerRowRef(EventHandlerInfo handler, UnmatchedBlackListEntry unmatched) {
+		boolean isUnmatched() {
+			return unmatched != null;
+		}
+	}
+
 	/**
 	 * Default constructor.
 	 */
@@ -102,9 +173,57 @@ public class WPluginManager extends ADForm implements EventListener<Event> {
 		super();
 	}
 
+	private static String getMsg(Properties ctx, String key, String fallback) {
+		String msg = Msg.getMsg(ctx, key);
+		if (Util.isEmpty(msg, true) || key.equals(msg)) {
+			return fallback;
+		}
+		return Util.cleanAmp(msg);
+	}
+
 	@Override
 	protected void initForm() {
 		Properties ctx = Env.getCtx();
+
+		tabbox = new Tabbox();
+		ZKUpdateUtil.setHflex(tabbox, "1");
+		ZKUpdateUtil.setVflex(tabbox, "1");
+		tabbox.addEventListener(Events.ON_SELECT, e -> {
+			org.zkoss.zul.Tab selected = tabbox.getSelectedTab();
+			if (selected == tabComponents && !componentsLoaded) {
+				refreshComponentsTable();
+			} else if (selected == tabEventHandlers && !handlersLoaded) {
+				refreshHandlersTable();
+			}
+		});
+
+		Tabs tabs = new Tabs();
+		tabPlugins = new Tab(getMsg(ctx, "Plugins", "Plugins"));
+		tabComponents = new Tab(getMsg(ctx, "Components", "Components"));
+		tabEventHandlers = new Tab(getMsg(ctx, "EventHandlers", "Event Handlers"));
+		tabs.appendChild(tabPlugins);
+		tabs.appendChild(tabComponents);
+		tabs.appendChild(tabEventHandlers);
+		tabbox.appendChild(tabs);
+
+		Tabpanels tabpanels = new Tabpanels();
+		Tabpanel pluginsPanel = new Tabpanel();
+		pluginsPanel.appendChild(buildPluginsTab(ctx));
+		tabpanels.appendChild(pluginsPanel);
+
+		Tabpanel componentsPanel = new Tabpanel();
+		componentsPanel.appendChild(buildComponentsTab(ctx));
+		tabpanels.appendChild(componentsPanel);
+
+		Tabpanel handlersPanel = new Tabpanel();
+		handlersPanel.appendChild(buildEventHandlersTab(ctx));
+		tabpanels.appendChild(handlersPanel);
+
+		tabbox.appendChild(tabpanels);
+		this.appendChild(tabbox);
+	}
+
+	private FlexVlayout buildPluginsTab(Properties ctx) {
 		FlexVlayout vbox = new FlexVlayout();
 		ZKUpdateUtil.setHflex(vbox, "1");
 		ZKUpdateUtil.setVflex(vbox, "1");
@@ -160,7 +279,180 @@ public class WPluginManager extends ADForm implements EventListener<Event> {
 		div.appendChild(pluginProcess);
 		vbox.appendChild(div);
 
-		this.appendChild(vbox);
+		return vbox;
+	}
+
+	private FlexVlayout buildComponentsTab(Properties ctx) {
+		FlexVlayout vbox = new FlexVlayout();
+		ZKUpdateUtil.setHflex(vbox, "1");
+		ZKUpdateUtil.setVflex(vbox, "1");
+
+		compFilter.setPlaceholder(Msg.getMsg(ctx, "filter.by"));
+		ZKUpdateUtil.setWidth(compFilter, "260px");
+		compFilter.addEventListener(Events.ON_CHANGE, this);
+		compFilter.addEventListener(Events.ON_OK, this);
+
+		compStatusFilter = new Listbox();
+		compStatusFilter.setMold("select");
+		compStatusFilter.setRows(0);
+		compStatusFilter.appendItem(getMsg(ctx, "All", "All"), "All");
+		compStatusFilter.appendItem(getMsg(ctx, "Enabled", "Enabled"), "Enabled");
+		compStatusFilter.appendItem(getMsg(ctx, "Blacklisted", "Blacklisted"), "Blacklisted");
+		compStatusFilter.appendItem(getMsg(ctx, "Unmatched", "Unmatched"), "Unmatched");
+		compStatusFilter.setSelectedIndex(0);
+		compStatusFilter.addEventListener(Events.ON_SELECT, this);
+
+		compPersistCheckbox = new Checkbox();
+		compPersistCheckbox.setLabel(getMsg(ctx, "PersistToFile", "Persist to file"));
+		compPersistCheckbox.setChecked(true);
+		compPersistCheckbox.addEventListener(Events.ON_CHECK, this);
+
+		btnCompRefresh = ButtonFactory.createNamedButton("Refresh");
+		btnCompRefresh.addEventListener(Events.ON_CLICK, this);
+
+		btnCompReload = new Button(getMsg(ctx, "ReloadFromFile", "Reload from File"));
+		btnCompReload.addEventListener(Events.ON_CLICK, this);
+
+		Hlayout hl = new Hlayout();
+		hl.setValign("middle");
+		hl.setSpacing("8px");
+		hl.appendChild(compFilter);
+		hl.appendChild(compStatusFilter);
+		hl.appendChild(compPersistCheckbox);
+		hl.appendChild(btnCompRefresh);
+		hl.appendChild(btnCompReload);
+		vbox.appendChild(hl);
+
+		compWarningBanner = new Div();
+		compWarningBanner.setStyle("padding:6px 10px;background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:4px;");
+		compWarningLabel = new Label();
+		compWarningBanner.appendChild(compWarningLabel);
+		compWarningBanner.setVisible(false);
+		vbox.appendChild(compWarningBanner);
+
+		compColumnNames = new Vector<>();
+		compColumnNames.add(Msg.getCleanMsg(ctx, "Name"));
+		compColumnNames.add(getMsg(ctx, "Bundle", "Bundle"));
+		compColumnNames.add(Msg.getMsg(ctx, "State"));
+		compColumnNames.add(getMsg(ctx, "Services", "Services"));
+		compColumnNames.add(getMsg(ctx, "Status", "Status"));
+
+		componentsTable = ListboxFactory.newDataTableAutoSize();
+		compData = new Vector<>();
+		for (int i = 0; i < compColumnNames.size(); i++) {
+			componentsTable.setColumnClass(i, String.class, true);
+		}
+		ZKUpdateUtil.setHflex(componentsTable, "1");
+		ZKUpdateUtil.setVflex(componentsTable, "1");
+		componentsTable.addEventListener(Events.ON_SELECT, this);
+		vbox.appendChild(componentsTable);
+
+		btnCompDisable = new Button(getMsg(ctx, "Disable", "Disable"));
+		btnCompDisable.addEventListener(Events.ON_CLICK, this);
+		btnCompDisable.setDisabled(true);
+
+		btnCompEnable = new Button(getMsg(ctx, "Enable", "Enable"));
+		btnCompEnable.addEventListener(Events.ON_CLICK, this);
+		btnCompEnable.setDisabled(true);
+
+		Div actions = new Div();
+		actions.setStyle("text-align: right; padding-top: 4px;");
+		actions.appendChild(btnCompDisable);
+		actions.appendChild(btnCompEnable);
+		vbox.appendChild(actions);
+
+		return vbox;
+	}
+
+	private FlexVlayout buildEventHandlersTab(Properties ctx) {
+		FlexVlayout vbox = new FlexVlayout();
+		ZKUpdateUtil.setHflex(vbox, "1");
+		ZKUpdateUtil.setVflex(vbox, "1");
+
+		handlerFilter.setPlaceholder(Msg.getMsg(ctx, "filter.by"));
+		ZKUpdateUtil.setWidth(handlerFilter, "260px");
+		handlerFilter.addEventListener(Events.ON_CHANGE, this);
+		handlerFilter.addEventListener(Events.ON_OK, this);
+
+		handlerStatusFilter = new Listbox();
+		handlerStatusFilter.setMold("select");
+		handlerStatusFilter.setRows(0);
+		handlerStatusFilter.appendItem(getMsg(ctx, "All", "All"), "All");
+		handlerStatusFilter.appendItem(getMsg(ctx, "Active", "Active"), "Active");
+		handlerStatusFilter.appendItem(getMsg(ctx, "Blacklisted", "Blacklisted"), "Blacklisted");
+		handlerStatusFilter.appendItem(getMsg(ctx, "Unmatched", "Unmatched"), "Unmatched");
+		handlerStatusFilter.setSelectedIndex(0);
+		handlerStatusFilter.addEventListener(Events.ON_SELECT, this);
+
+		handlerPersistCheckbox = new Checkbox();
+		handlerPersistCheckbox.setLabel(getMsg(ctx, "PersistToFile", "Persist to file"));
+		handlerPersistCheckbox.setChecked(true);
+		handlerPersistCheckbox.addEventListener(Events.ON_CHECK, this);
+
+		btnHandlerRefresh = ButtonFactory.createNamedButton("Refresh");
+		btnHandlerRefresh.addEventListener(Events.ON_CLICK, this);
+
+		btnHandlerReload = new Button(getMsg(ctx, "ReloadFromFile", "Reload from File"));
+		btnHandlerReload.addEventListener(Events.ON_CLICK, this);
+
+		Hlayout hl = new Hlayout();
+		hl.setValign("middle");
+		hl.setSpacing("8px");
+		hl.appendChild(handlerFilter);
+		hl.appendChild(handlerStatusFilter);
+		hl.appendChild(handlerPersistCheckbox);
+		hl.appendChild(btnHandlerRefresh);
+		hl.appendChild(btnHandlerReload);
+		vbox.appendChild(hl);
+
+		handlerWarningBanner = new Div();
+		handlerWarningBanner.setStyle("padding:6px 10px;background:#fef3c7;border:1px solid #f59e0b;color:#92400e;border-radius:4px;");
+		handlerWarningLabel = new Label();
+		handlerWarningBanner.appendChild(handlerWarningLabel);
+		handlerWarningBanner.setVisible(false);
+		vbox.appendChild(handlerWarningBanner);
+
+		handlerColumnNames = new Vector<>();
+		handlerColumnNames.add(getMsg(ctx, "HandlerClass", "Handler Class"));
+		handlerColumnNames.add(getMsg(ctx, "EventTopic", "Event Topic"));
+		handlerColumnNames.add(getMsg(ctx, "Filter", "Filter"));
+		handlerColumnNames.add(getMsg(ctx, "Status", "Status"));
+
+		handlersTable = ListboxFactory.newDataTableAutoSize();
+		handlerData = new Vector<>();
+		for (int i = 0; i < handlerColumnNames.size(); i++) {
+			handlersTable.setColumnClass(i, String.class, true);
+		}
+		ZKUpdateUtil.setHflex(handlersTable, "1");
+		ZKUpdateUtil.setVflex(handlersTable, "1");
+		handlersTable.addEventListener(Events.ON_SELECT, this);
+		vbox.appendChild(handlersTable);
+
+		btnHandlerDisableTopic = new Button(getMsg(ctx, "DisableTopic", "Disable Topic"));
+		btnHandlerDisableTopic.addEventListener(Events.ON_CLICK, this);
+		btnHandlerDisableTopic.setDisabled(true);
+
+		btnHandlerDisableAll = new Button(getMsg(ctx, "DisableAllTopics", "Disable All (*)"));
+		btnHandlerDisableAll.addEventListener(Events.ON_CLICK, this);
+		btnHandlerDisableAll.setDisabled(true);
+
+		btnHandlerEnableTopic = new Button(getMsg(ctx, "EnableTopic", "Enable Topic"));
+		btnHandlerEnableTopic.addEventListener(Events.ON_CLICK, this);
+		btnHandlerEnableTopic.setDisabled(true);
+
+		btnHandlerEnableAll = new Button(getMsg(ctx, "EnableAllTopics", "Enable All (*)"));
+		btnHandlerEnableAll.addEventListener(Events.ON_CLICK, this);
+		btnHandlerEnableAll.setDisabled(true);
+
+		Div actions = new Div();
+		actions.setStyle("text-align: right; padding-top: 4px;");
+		actions.appendChild(btnHandlerDisableTopic);
+		actions.appendChild(btnHandlerDisableAll);
+		actions.appendChild(btnHandlerEnableTopic);
+		actions.appendChild(btnHandlerEnableAll);
+		vbox.appendChild(actions);
+
+		return vbox;
 	}
 
 	/**
@@ -205,11 +497,6 @@ public class WPluginManager extends ADForm implements EventListener<Event> {
 		if (rev != null) {
 			isFragment = (rev.getTypes() & BundleRevision.TYPE_FRAGMENT) != 0;
 		}
-		/*
-		 * boolean hasFragments = false; if (!isFragment) { if (rev.getWiring() != null)
-		 * { if (rev.getWiring().getProvidedWires(BundleRevision.HOST_NAMESPACE).size()
-		 * > 0) { hasFragments = true; } } }
-		 */
 		if (bundle.getBundleId() == 0) {
 			// bundle 0 cannot be stopped
 		} else if (state == Bundle.ACTIVE) {
@@ -234,7 +521,7 @@ public class WPluginManager extends ADForm implements EventListener<Event> {
 	}
 
 	/**
-	 * @return selected @link {@link Bundle}
+	 * @return selected {@link Bundle}
 	 */
 	private Bundle getSelectedBundle() {
 		Bundle retValue = null;
@@ -299,8 +586,7 @@ public class WPluginManager extends ADForm implements EventListener<Event> {
 				continue;
 
 			Vector<Object> line = new Vector<Object>();
-			Integer bundl = Long.valueOf(bundle.getBundleId()).intValue(); // potential problem converting Long to
-			// Integer, but WListBox cannot order Long
+			Integer bundl = Long.valueOf(bundle.getBundleId()).intValue();
 			line.add(new IDColumn(bundl));
 			line.add(bundl);
 			line.add(state(bundle.getState()));
@@ -321,19 +607,399 @@ public class WPluginManager extends ADForm implements EventListener<Event> {
 		refreshActionList();
 	}
 
+	// --- Components Tab Logic ---
+
+	private String getSelectedStatusValue(Listbox listbox) {
+		Listitem item = listbox.getSelectedItem();
+		return item != null && item.getValue() != null ? item.getValue().toString() : "All";
+	}
+
+	private void refreshComponentsTable() {
+		componentsLoaded = true;
+		String filter = compFilter.getValue() != null ? compFilter.getValue().trim() : "";
+		String filterLower = filter.toLowerCase(Locale.ROOT);
+		String status = getSelectedStatusValue(compStatusFilter);
+
+		List<UnmatchedBlackListEntry> unmatched = ComponentBlackListService.getUnmatchedEntries();
+		updateWarningBanner(compWarningBanner, compWarningLabel, ComponentBlackListService.BLACKLIST_FILE_NAME, unmatched);
+
+		compData.clear();
+		compRowRefs.clear();
+
+		if ("All".equals(status) || "Unmatched".equals(status)) {
+			for (UnmatchedBlackListEntry u : unmatched) {
+				if (!filterLower.isEmpty() && !u.entry().toLowerCase(Locale.ROOT).contains(filterLower)) {
+					continue;
+				}
+				Vector<Object> row = new Vector<>();
+				row.add(u.entry());
+				row.add("-");
+				row.add("UNMATCHED");
+				row.add(u.suggestions().isEmpty() ? u.reason() : u.reason() + " (Did you mean: " + String.join(", ", u.suggestions()) + "?)");
+				row.add("Unmatched");
+				compData.add(row);
+				compRowRefs.add(new ComponentRowRef(null, u));
+			}
+		}
+
+		if (!"Unmatched".equals(status)) {
+			for (ComponentInfo info : ComponentBlackListService.getComponents(filter)) {
+				if ("Enabled".equals(status) && (info.blacklisted() || !info.enabled())) {
+					continue;
+				}
+				if ("Blacklisted".equals(status) && !info.blacklisted()) {
+					continue;
+				}
+				Vector<Object> row = new Vector<>();
+				row.add(info.name());
+				row.add(info.bundleSymbolicName());
+				row.add(info.state());
+				row.add(info.serviceInterfaces().isEmpty() ? "-" : String.join(", ", info.serviceInterfaces()));
+				String blStatus = info.protectedComponent()
+						? "Protected"
+						: (info.blacklisted()
+								? (info.persisted() ? "Blacklisted (File)" : "Blacklisted (Temp)")
+								: "Enabled");
+				row.add(blStatus);
+				compData.add(row);
+				compRowRefs.add(new ComponentRowRef(info, null));
+			}
+		}
+
+		componentsTable.setData(new ListModelTable(compData), compColumnNames);
+		componentsTable.setSelectedIndex(-1);
+		updateComponentButtons();
+	}
+
+	private ComponentRowRef getSelectedComponentRow() {
+		int idx = componentsTable.getSelectedIndex();
+		if (idx >= 0 && idx < compRowRefs.size()) {
+			return compRowRefs.get(idx);
+		}
+		return null;
+	}
+
+	private void updateComponentButtons() {
+		Properties ctx = Env.getCtx();
+		ComponentRowRef ref = getSelectedComponentRow();
+		if (ref == null) {
+			btnCompDisable.setDisabled(true);
+			btnCompEnable.setDisabled(true);
+			btnCompEnable.setLabel(getMsg(ctx, "Enable", "Enable"));
+			return;
+		}
+		if (ref.isUnmatched()) {
+			btnCompDisable.setDisabled(true);
+			btnCompEnable.setDisabled(false);
+			btnCompEnable.setLabel(getMsg(ctx, "Remove", "Remove"));
+			return;
+		}
+		ComponentInfo info = ref.component();
+		btnCompEnable.setLabel(getMsg(ctx, "Enable", "Enable"));
+		if (info.protectedComponent()) {
+			btnCompDisable.setDisabled(true);
+			btnCompEnable.setDisabled(true);
+		} else if (info.blacklisted()) {
+			// Allow persisting a temporarily blacklisted component when persist checkbox is checked
+			btnCompDisable.setDisabled(info.persisted() || !compPersistCheckbox.isChecked());
+			btnCompEnable.setDisabled(false);
+		} else {
+			btnCompDisable.setDisabled(false);
+			btnCompEnable.setDisabled(true);
+		}
+	}
+
+	private void onDisableComponent() {
+		ComponentRowRef ref = getSelectedComponentRow();
+		if (ref == null || ref.isUnmatched()) {
+			return;
+		}
+		ComponentInfo info = ref.component();
+		boolean persist = compPersistCheckbox.isChecked();
+		String confirmMsg = "Disable component '" + info.name() + "'"
+				+ (persist ? " and persist to " + ComponentBlackListService.BLACKLIST_FILE_NAME : " (temporary, in-memory only)") + "?";
+		Dialog.ask(getTitle(), m_WindowNo, "", confirmMsg, ok -> {
+			if (Boolean.TRUE.equals(ok)) {
+				try {
+					ComponentBlackListService.disableComponent(info.name(), persist);
+					refreshComponentsTable();
+				} catch (IllegalArgumentException | IllegalStateException e) {
+					Dialog.error(m_WindowNo, "Error", e.getMessage());
+				}
+			}
+		});
+	}
+
+	private void onEnableComponent() {
+		ComponentRowRef ref = getSelectedComponentRow();
+		if (ref == null) {
+			return;
+		}
+		boolean persist = compPersistCheckbox.isChecked();
+		try {
+			if (ref.isUnmatched()) {
+				ComponentBlackListService.removeBlackListEntry(ref.unmatched().entry(), true);
+			} else {
+				ComponentBlackListService.enableComponent(ref.component().name(), persist);
+			}
+			refreshComponentsTable();
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			Dialog.error(m_WindowNo, "Error", e.getMessage());
+		}
+	}
+
+	private void onReloadComponents() {
+		try {
+			ReloadResult res = ComponentBlackListService.reload();
+			refreshComponentsTable();
+			String summary = "Reloaded " + ComponentBlackListService.BLACKLIST_FILE_NAME
+					+ "\nDisabled: " + res.newlyDisabled().size()
+					+ ", Enabled: " + res.newlyEnabled().size()
+					+ ", Unmatched: " + res.unmatched().size();
+			Dialog.info(m_WindowNo, "", summary);
+		} catch (IllegalStateException e) {
+			Dialog.error(m_WindowNo, "Error", e.getMessage());
+		}
+	}
+
+	// --- Event Handlers Tab Logic ---
+
+	private void refreshHandlersTable() {
+		handlersLoaded = true;
+		String filter = handlerFilter.getValue() != null ? handlerFilter.getValue().trim() : "";
+		String filterLower = filter.toLowerCase(Locale.ROOT);
+		String status = getSelectedStatusValue(handlerStatusFilter);
+
+		IEventManager em = EventManager.getInstance();
+		List<UnmatchedBlackListEntry> unmatched = em.getUnmatchedBlackListEntries();
+		updateWarningBanner(handlerWarningBanner, handlerWarningLabel, EventManager.BLACKLIST_FILE_NAME, unmatched);
+
+		handlerData.clear();
+		handlerRowRefs.clear();
+
+		if ("All".equals(status) || "Unmatched".equals(status)) {
+			for (UnmatchedBlackListEntry u : unmatched) {
+				if (!filterLower.isEmpty() && !u.entry().toLowerCase(Locale.ROOT).contains(filterLower)) {
+					continue;
+				}
+				Vector<Object> row = new Vector<>();
+				row.add(u.entry());
+				row.add("-");
+				row.add(u.suggestions().isEmpty() ? u.reason() : u.reason() + " (Did you mean: " + String.join(", ", u.suggestions()) + "?)");
+				row.add("Unmatched");
+				handlerData.add(row);
+				handlerRowRefs.add(new HandlerRowRef(null, u));
+			}
+		}
+
+		if (!"Unmatched".equals(status)) {
+			for (EventHandlerInfo info : em.getRegisteredEventHandlers()) {
+				if ("Active".equals(status) && !info.active()) {
+					continue;
+				}
+				if ("Blacklisted".equals(status) && !info.blacklisted()) {
+					continue;
+				}
+				if (!filterLower.isEmpty()) {
+					boolean matches = info.className().toLowerCase(Locale.ROOT).contains(filterLower)
+							|| info.topic().toLowerCase(Locale.ROOT).contains(filterLower)
+							|| info.filter().toLowerCase(Locale.ROOT).contains(filterLower);
+					if (!matches) {
+						continue;
+					}
+				}
+				Vector<Object> row = new Vector<>();
+				row.add(info.className());
+				row.add(info.topic());
+				row.add(Util.isEmpty(info.filter()) ? "-" : info.filter());
+				String blStatus = info.blacklisted()
+						? ((info.persisted() ? "Blacklisted (File)" : "Blacklisted (Temp)")
+								+ (info.wildcardBlacklisted() ? " [*]" : ""))
+						: "Active";
+				row.add(blStatus);
+				handlerData.add(row);
+				handlerRowRefs.add(new HandlerRowRef(info, null));
+			}
+		}
+
+		handlersTable.setData(new ListModelTable(handlerData), handlerColumnNames);
+		handlersTable.setSelectedIndex(-1);
+		updateHandlerButtons();
+	}
+
+	private HandlerRowRef getSelectedHandlerRow() {
+		int idx = handlersTable.getSelectedIndex();
+		if (idx >= 0 && idx < handlerRowRefs.size()) {
+			return handlerRowRefs.get(idx);
+		}
+		return null;
+	}
+
+	private void updateHandlerButtons() {
+		Properties ctx = Env.getCtx();
+		HandlerRowRef ref = getSelectedHandlerRow();
+		if (ref == null) {
+			btnHandlerDisableTopic.setDisabled(true);
+			btnHandlerDisableAll.setDisabled(true);
+			btnHandlerEnableTopic.setDisabled(true);
+			btnHandlerEnableAll.setDisabled(true);
+			btnHandlerEnableTopic.setLabel(getMsg(ctx, "EnableTopic", "Enable Topic"));
+			return;
+		}
+		if (ref.isUnmatched()) {
+			btnHandlerDisableTopic.setDisabled(true);
+			btnHandlerDisableAll.setDisabled(true);
+			btnHandlerEnableTopic.setDisabled(false);
+			btnHandlerEnableTopic.setLabel(getMsg(ctx, "Remove", "Remove"));
+			btnHandlerEnableAll.setDisabled(true);
+			return;
+		}
+		EventHandlerInfo info = ref.handler();
+		btnHandlerEnableTopic.setLabel(getMsg(ctx, "EnableTopic", "Enable Topic"));
+		if (info.blacklisted()) {
+			btnHandlerDisableTopic.setDisabled(info.persisted() || !handlerPersistCheckbox.isChecked());
+			btnHandlerDisableAll.setDisabled(info.wildcardBlacklisted() && info.persisted());
+			btnHandlerEnableTopic.setDisabled(false);
+			btnHandlerEnableAll.setDisabled(false);
+		} else {
+			btnHandlerDisableTopic.setDisabled(false);
+			btnHandlerDisableAll.setDisabled(false);
+			btnHandlerEnableTopic.setDisabled(true);
+			btnHandlerEnableAll.setDisabled(true);
+		}
+	}
+
+	private void onDisableHandler(boolean allTopics) {
+		HandlerRowRef ref = getSelectedHandlerRow();
+		if (ref == null || ref.isUnmatched()) {
+			return;
+		}
+		EventHandlerInfo info = ref.handler();
+		String topic = allTopics ? "*" : info.topic();
+		boolean persist = handlerPersistCheckbox.isChecked();
+		String confirmMsg = "Disable event handler '" + info.className() + "[" + topic + "]'"
+				+ (persist ? " and persist to " + EventManager.BLACKLIST_FILE_NAME : " (temporary, in-memory only)") + "?";
+		Dialog.ask(getTitle(), m_WindowNo, "", confirmMsg, ok -> {
+			if (Boolean.TRUE.equals(ok)) {
+				try {
+					EventManager.getInstance().disableEventHandler(info.className(), topic, persist);
+					refreshHandlersTable();
+				} catch (IllegalArgumentException | IllegalStateException e) {
+					Dialog.error(m_WindowNo, "Error", e.getMessage());
+				}
+			}
+		});
+	}
+
+	private void onEnableHandler(boolean allTopics) {
+		HandlerRowRef ref = getSelectedHandlerRow();
+		if (ref == null) {
+			return;
+		}
+		boolean persist = handlerPersistCheckbox.isChecked();
+		try {
+			if (ref.isUnmatched()) {
+				EventManager.getInstance().removeEventHandlerBlackListEntry(ref.unmatched().entry(), true);
+			} else {
+				String topic = allTopics ? "*" : ref.handler().topic();
+				EventManager.getInstance().enableEventHandler(ref.handler().className(), topic, persist);
+			}
+			refreshHandlersTable();
+		} catch (IllegalArgumentException | IllegalStateException e) {
+			Dialog.error(m_WindowNo, "Error", e.getMessage());
+		}
+	}
+
+	private void onReloadHandlers() {
+		try {
+			EventHandlerReloadResult res = EventManager.getInstance().reloadEventHandlerBlackList();
+			refreshHandlersTable();
+			String summary = "Reloaded " + EventManager.BLACKLIST_FILE_NAME
+					+ "\nDisabled: " + res.newlyDisabled().size()
+					+ ", Enabled: " + res.newlyEnabled().size()
+					+ ", Unmatched: " + res.unmatched().size();
+			Dialog.info(m_WindowNo, "", summary);
+		} catch (IllegalStateException e) {
+			Dialog.error(m_WindowNo, "Error", e.getMessage());
+		}
+	}
+
+	private void updateWarningBanner(Div banner, Label label, String fileName, List<UnmatchedBlackListEntry> unmatched) {
+		if (unmatched == null || unmatched.isEmpty()) {
+			banner.setVisible(false);
+			label.setValue("");
+			return;
+		}
+		StringBuilder sb = new StringBuilder();
+		sb.append("Warning: ").append(unmatched.size()).append(" unmatched/malformed entry(s) in ").append(fileName).append(": ");
+		int shown = Math.min(3, unmatched.size());
+		for (int i = 0; i < shown; i++) {
+			if (i > 0) sb.append("; ");
+			UnmatchedBlackListEntry u = unmatched.get(i);
+			sb.append(u.entry());
+			if (!u.suggestions().isEmpty()) {
+				sb.append(" -> ").append(u.suggestions().get(0));
+			}
+		}
+		if (unmatched.size() > shown) {
+			sb.append(" (+").append(unmatched.size() - shown).append(" more)");
+		}
+		label.setValue(sb.toString());
+		banner.setVisible(true);
+	}
+
 	@Override
 	public void onEvent(Event event) throws Exception {
 		super.onEvent(event);
 
-		if (Events.ON_SELECT.equals(event.getName()) && event.getTarget() == pluginsTable)
+		Object target = event.getTarget();
+		String name = event.getName();
+
+		if (Events.ON_SELECT.equals(name) && target == pluginsTable) {
 			refreshActionList();
-		else if (Events.ON_CLICK.equals(event.getName()) && event.getTarget() == pluginProcess)
+		} else if (Events.ON_CHECK.equals(name) && target == compPersistCheckbox) {
+			updateComponentButtons();
+		} else if (Events.ON_CHECK.equals(name) && target == handlerPersistCheckbox) {
+			updateHandlerButtons();
+		} else if (Events.ON_CLICK.equals(name) && target == pluginProcess) {
 			processPlugin();
-		else if (Events.ON_CLICK.equals(event.getName()) && event.getTarget() == btnRefresh)
+		} else if (Events.ON_CLICK.equals(name) && target == btnRefresh) {
 			refreshAll();
-		else if (Events.ON_CHANGE.equals(event.getName()) && event.getTarget() == fFilter) {
+		} else if (Events.ON_CHANGE.equals(name) && target == fFilter) {
 			pluginsTable.setSelectedIndex(-1);
 			refreshAll();
+		} else if ((Events.ON_CHANGE.equals(name) || Events.ON_OK.equals(name)) && target == compFilter) {
+			refreshComponentsTable();
+		} else if (Events.ON_SELECT.equals(name) && target == compStatusFilter) {
+			refreshComponentsTable();
+		} else if (Events.ON_CLICK.equals(name) && target == btnCompRefresh) {
+			refreshComponentsTable();
+		} else if (Events.ON_CLICK.equals(name) && target == btnCompReload) {
+			onReloadComponents();
+		} else if (Events.ON_SELECT.equals(name) && target == componentsTable) {
+			updateComponentButtons();
+		} else if (Events.ON_CLICK.equals(name) && target == btnCompDisable) {
+			onDisableComponent();
+		} else if (Events.ON_CLICK.equals(name) && target == btnCompEnable) {
+			onEnableComponent();
+		} else if ((Events.ON_CHANGE.equals(name) || Events.ON_OK.equals(name)) && target == handlerFilter) {
+			refreshHandlersTable();
+		} else if (Events.ON_SELECT.equals(name) && target == handlerStatusFilter) {
+			refreshHandlersTable();
+		} else if (Events.ON_CLICK.equals(name) && target == btnHandlerRefresh) {
+			refreshHandlersTable();
+		} else if (Events.ON_CLICK.equals(name) && target == btnHandlerReload) {
+			onReloadHandlers();
+		} else if (Events.ON_SELECT.equals(name) && target == handlersTable) {
+			updateHandlerButtons();
+		} else if (Events.ON_CLICK.equals(name) && target == btnHandlerDisableTopic) {
+			onDisableHandler(false);
+		} else if (Events.ON_CLICK.equals(name) && target == btnHandlerDisableAll) {
+			onDisableHandler(true);
+		} else if (Events.ON_CLICK.equals(name) && target == btnHandlerEnableTopic) {
+			onEnableHandler(false);
+		} else if (Events.ON_CLICK.equals(name) && target == btnHandlerEnableAll) {
+			onEnableHandler(true);
 		}
 	}
 }
