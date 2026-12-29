@@ -44,13 +44,19 @@ import org.adempiere.webui.panel.StatusBarPanel;
 import org.adempiere.webui.session.SessionManager;
 import org.adempiere.webui.util.ZKUpdateUtil;
 import org.adempiere.webui.window.DateRangeButton;
+import org.adempiere.webui.window.Dialog;
 import org.compiere.apps.form.TrxMaterial;
+import org.compiere.model.DataStatusListener;
+import org.compiere.model.GridTable;
 import org.compiere.model.MLocatorLookup;
 import org.compiere.model.MLookup;
 import org.compiere.model.MLookupFactory;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
+import org.zkoss.zk.ui.Desktop;
+import org.zkoss.zk.ui.DesktopUnavailableException;
+import org.zkoss.zk.ui.Executions;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zul.Borderlayout;
@@ -71,6 +77,8 @@ public class WTrxMaterial extends TrxMaterial
 
 	/** Center of {@link #mainLayout} */
 	private ADTabpanel  m_gridController = null;
+	/** Listener for query limit warnings from the background grid loader. */
+	private DataStatusListener queryLimitListener;
 
 	/** Main panel of {@link #form} */
 	private Panel mainPanel = new Panel();
@@ -280,6 +288,24 @@ public class WTrxMaterial extends TrxMaterial
 		}
 		m_gridController = new ADTabpanel();
 		m_gridController.init(null, m_mTab);
+		GridTable table = m_mTab.getTableModel();
+		Desktop desktop = Executions.getCurrent().getDesktop();
+		queryLimitListener = e -> {
+			if (!GridTable.FIND_OVER_MAX_ERROR_MESSAGE.equals(e.getAD_Message()) || !desktop.isAlive())
+				return;
+			// The loader runs outside the ZK execution. Ignore results from a previous query.
+			var filter = table.getSQLFilter();
+			String info = e.getInfo();
+			try {
+				Executions.schedule(desktop, event -> {
+					if (form.getDesktop() == desktop && table.getSQLFilter() == filter)
+						Dialog.warn(m_WindowNo, GridTable.FIND_OVER_MAX_ERROR_MESSAGE, info, null);
+				}, new Event("onMaterialQueryLimit"));
+			} catch (DesktopUnavailableException ex) {
+				log.log(Level.FINE, ex.getLocalizedMessage(), ex);
+			}
+		};
+		table.addDataStatusListener(queryLimitListener);
 		if (!m_gridController.isGridView())
 			m_gridController.switchRowPresentation();
 		Center center = new Center();
@@ -294,6 +320,10 @@ public class WTrxMaterial extends TrxMaterial
 	 */
 	public void dispose()
 	{
+		if (m_mTab != null && queryLimitListener != null) {
+			m_mTab.getTableModel().removeDataStatusListener(queryLimitListener);
+			queryLimitListener = null;
+		}
 		SessionManager.getAppDesktop().closeActiveWindow();
 	}	//	dispose
 	

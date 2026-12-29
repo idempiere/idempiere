@@ -67,7 +67,7 @@ public class TrxMaterial {
 		m_mWindow.initTab(0);
 		//
 		m_mTab.setQuery(MQuery.getEqualQuery("1", 2));
-		m_mTab.query(false);
+		m_mTab.query(false, 0, m_mTab.getMaxQueryRecords());
 		statusBar.setStatusLine(" ", false);
 		statusBar.setStatusDB(" ");
 	}   //  dynInit
@@ -115,7 +115,7 @@ public class TrxMaterial {
 		statusBar.setStatusLine(Msg.getMsg(Env.getCtx(), "StartSearch"), false);
 		//
 		m_mTab.setQuery(query);
-		m_mTab.query(false);
+		m_mTab.query(false, 0, m_mTab.getMaxQueryRecords());
 		//
 		int no = m_mTab.getRowCount();
 		statusBar.setStatusLine(" ", false);
