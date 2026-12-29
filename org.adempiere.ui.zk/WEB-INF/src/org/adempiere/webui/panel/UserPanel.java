@@ -34,12 +34,16 @@ import org.adempiere.webui.component.ToolBarButton;
 import org.adempiere.webui.component.Window;
 import org.adempiere.webui.desktop.IDesktop;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.adempiere.webui.theme.ThemeManager;
 import org.adempiere.webui.util.FeedbackManager;
 import org.adempiere.webui.util.Icon;
 import org.adempiere.webui.util.ServerPushTemplate;
 import org.adempiere.webui.util.ZkContextRunnable;
 import org.adempiere.webui.window.Dialog;
+import org.adempiere.webui.window.WKeyboardShortcuts;
 import org.adempiere.webui.window.WPreference;
 import org.compiere.Adempiere;
 import org.compiere.model.MClient;
@@ -62,7 +66,6 @@ import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.EventQueue;
 import org.zkoss.zk.ui.event.EventQueues;
 import org.zkoss.zk.ui.event.Events;
-import org.zkoss.zk.ui.event.KeyEvent;
 import org.zkoss.zk.ui.event.OpenEvent;
 import org.zkoss.zk.ui.sys.ComponentCtrl;
 import org.zkoss.zk.ui.util.Clients;
@@ -222,7 +225,21 @@ public class UserPanel implements EventListener<Event>, Composer<Component>, Ser
     	mi.addEventListener(Events.ON_CLICK, this);
     	feedbackMenu.appendChild(mi);
     	
-    	SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, this);
+    	ShortcutManager sm = ShortcutManager.getCurrent();
+    	if (sm != null) {
+    		sm.registerHandler(ShortcutScope.GLOBAL, component,
+    				java.util.Set.of(ShortcutRegistry.DESKTOP_EMAIL_SUPPORT, ShortcutRegistry.DESKTOP_CREATE_REQUEST),
+    				evt -> {
+    					if (ShortcutRegistry.DESKTOP_EMAIL_SUPPORT.equals(evt.getActionId())) {
+    						FeedbackManager.emailSupport(false);
+    						return true;
+    					} else if (ShortcutRegistry.DESKTOP_CREATE_REQUEST.equals(evt.getActionId())) {
+    						FeedbackManager.createNewRequest();
+    						return true;
+    					}
+    					return false;
+    				});
+    	}
     	component.addEventListener("onEmailSupport", this);
 
     	component.addEventListener(ON_DEFER_LOGOUT, this);
@@ -245,9 +262,6 @@ public class UserPanel implements EventListener<Event>, Composer<Component>, Ser
 					notifPopup.detach();
 					notifPopup = null;
 				}
-				if (SessionManager.getSessionApplication() != null &&
-					SessionManager.getSessionApplication().getKeylistener() != null)
-					SessionManager.getSessionApplication().getKeylistener().removeEventListener(Events.ON_CTRL_KEY, UserPanel.this);
     		});
 		}
 
@@ -328,22 +342,6 @@ public class UserPanel implements EventListener<Event>, Composer<Component>, Ser
 			else if ("EmailSupport".equals(mi.getId()))
 			{
 				FeedbackManager.emailSupport(false);
-			}
-		}
-		else if (event instanceof KeyEvent)
-		{
-			//alt+u for email, ctrl+u for request
-			KeyEvent ke = (KeyEvent) event;
-			if (ke.getKeyCode() == 0x55)
-			{
-				if (ke.isAltKey())
-				{
-					FeedbackManager.emailSupport(false);
-				}
-				else if (ke.isCtrlKey())
-				{
-					FeedbackManager.createNewRequest();
-				}
 			}
 		}
 		else if (ON_DEFER_LOGOUT.equals(event.getName()))
@@ -443,6 +441,12 @@ public class UserPanel implements EventListener<Event>, Composer<Component>, Ser
 		btnPreference.setSclass("user-menu-item");
 		btnPreference.addEventListener(Events.ON_CLICK, evt -> { userPopup.close(); onPreference(); });
 		layout.appendChild(btnPreference);
+
+		ToolBarButton btnShortcuts = new ToolBarButton();
+		btnShortcuts.setLabel(Msg.getMsg(ctx, "KeyboardShortcuts"));
+		btnShortcuts.setSclass("user-menu-item");
+		btnShortcuts.addEventListener(Events.ON_CLICK, evt -> { userPopup.close(); WKeyboardShortcuts.openDialog(); });
+		layout.appendChild(btnShortcuts);
 
 		ToolBarButton btnFeedback = new ToolBarButton();
 		btnFeedback.setLabel(Msg.getMsg(ctx, "Feedback"));

@@ -51,6 +51,6 @@ Copyright (C) 2007 Ashley G Ramdass (ADempiere WebUI).
 	<javascript-module name="jquery.maskedinput" version="1.4.1" />
 	<javascript-module name="photobooth"	version="0.7-rsd3" />
 	<javascript-module name="chosenbox" version="202205100600"/>
-	<javascript-module name="zkforge.keylistener" version="202012120100"/>
+	<javascript-module name="zkforge.keylistener" version="202612290100"/>
 	<javascript-module name="pdf.js" version="4.0.379"/>	
 </language>

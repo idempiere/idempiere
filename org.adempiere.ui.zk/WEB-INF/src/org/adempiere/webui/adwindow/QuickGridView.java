@@ -51,8 +51,10 @@ import org.compiere.util.CLogger;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
+import org.adempiere.webui.shortcut.ShortcutEvent;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
 import org.compiere.util.Util;
-import org.zkforge.keylistener.Keylistener;
 import org.zkoss.lang.Library;
 import org.zkoss.zk.au.out.AuScript;
 import org.zkoss.zk.ui.AbstractComponent;
@@ -115,7 +117,11 @@ public class QuickGridView extends FlexVlayout
 	/** GridView boolean attribute to indicate ON_POST_SELECTED_ROW_CHANGED_EVENT have been posted in current execution cycle **/
 	private static final String ATTR_ON_POST_SELECTED_ROW_CHANGED = "org.adempiere.webui.adwindow.GridView.onPostSelectedRowChanged";
 
-	/** shortcut key for cell navigation **/
+	/**
+	 * shortcut key for cell navigation
+	 * @deprecated Managed by {@link ShortcutManager} under {@code QUICKGRID} scope.
+	 */
+	@Deprecated(since = "14", forRemoval = false)
 	public static final String		CNTRL_KEYS							= "#left#right#up#down#home@k@r";
 
 	// 'Enter' Work as Down key
@@ -188,7 +194,9 @@ public class QuickGridView extends FlexVlayout
 	protected boolean isHasCustomizeData = false;
 
 	/** reference to desktop key listener **/
-	protected Keylistener keyListener;
+	/** @deprecated Unused; replaced by {@link ShortcutManager}. */
+	@Deprecated(since = "14", forRemoval = false)
+	protected org.zkforge.keylistener.Keylistener keyListener;
 
 	/** true if no new row or new row have been saved **/
 	public boolean isNewLineSaved = true;
@@ -823,258 +831,20 @@ public class QuickGridView extends FlexVlayout
 		{
 			reInit();
 		}
-		else if (event.getName().equals(Events.ON_CTRL_KEY) || event.getName().equals(EVENT_ON_AFTER_SAVE))
+		else if (event.getName().equals(EVENT_ON_AFTER_SAVE))
 		{
-			KeyEvent keyEvent;
-			ArrayList<Object> dataEvent = null;
-
-			if (event.getName().equals(EVENT_ON_AFTER_SAVE))
-			{
-				dataEvent = (ArrayList<Object>) event.getData();
-				keyEvent = (KeyEvent) dataEvent.get(0);
-			}
-			else
-				keyEvent = (KeyEvent) event;
-
-			int code = keyEvent.getKeyCode();
-			boolean isAlt = keyEvent.isAltKey();
-			boolean isCtrl = keyEvent.isCtrlKey();
-			boolean isShift = keyEvent.isShiftKey();
-
-			int row = renderer.getCurrentRowIndex() % paging.getPageSize();
-			int col = 0;
-			if (renderer.getCurrentCell() != null)
-				col = renderer.getCurrentRow().getChildren().indexOf(renderer.getCurrentCell());
-			int totalRow = gridTab.getRowCount();
-
-			if (event.getName().equals(EVENT_ON_AFTER_SAVE) && col == -1)
-				col = (int) dataEvent.get(1);
-
-			// Not focus on specific component through mouse
-			if (col == -1 && (code == KeyEvent.LEFT || code == KeyEvent.RIGHT))
-				col = (code == KeyEvent.LEFT ? 3 : 0);
-
-			// Navigate in item selection popup then no action
-			if ((code == KeyEvent.DOWN || code == KeyEvent.UP) && renderer.getCurrentCell() != null
-					&& renderer.getCurrentCell().getChildren().get(0) instanceof Combobox)
-			{
-				return;
-			}
-
-			if (code == KEYBOARD_KEY_ENTER && !isCtrl && !isAlt && !isShift)
-			{
-				// If Search text is empty on ENTER key event then as default behavior to open Search Dialog otherwise move to down.
-				Cell cell = renderer.getCurrentCell();
-				if (cell != null && cell.getChildren().get(0) instanceof Searchbox
-						&& !((Searchbox) cell.getChildren().get(0)).getText().isEmpty()
-						&& (Boolean) ((Searchbox) cell.getChildren().get(0)).getAttribute(WSearchEditor.ATTRIBUTE_IS_INFO_PANEL_OPEN))
-				{
-					event.stopPropagation();
-					return;
-				}
-				code = KeyEvent.DOWN;
-			}
-
-
-			int currentRow = row % paging.getPageSize() + (paging.getActivePage() * paging.getPageSize());
-			if (code == KeyEvent.DOWN || code == KeyEvent.UP || code == KeyEvent.HOME || code == KeyEvent.END)
-			{
-				int rowChangedIndex = gridTab.getTableModel().getRowChanged();
-				// update index of pagination if multiple records created
-				// (e.g select multiple products)
-				if (paging.getTotalSize() != gridTab.getRowCount())
-				{
-					updateListIndex();
-					isNewLineSaved = true;
-				}
-				if (rowChangedIndex == currentRow)
-				{
-					if (!save(code, row, col))
-					{
-						event.stopPropagation();
-						return;
-					}
-					else
-					{
-						// If a row is removed after filtering, update the rowIndex.
-						if (totalRow != gridTab.getRowCount())
-						{
-							if (code == KeyEvent.DOWN)
-							{
-								row -= 1;
-								totalRow = gridTab.getRowCount();
-								gridTab.setCurrentRow((row >= 0 ? row % paging.getPageSize() : 0)
-										+ paging.getActivePage() * paging.getPageSize());
-								renderer.currentRowIndex = gridTab.getCurrentRow();
-							}
-						}
-						// fire event for stopping duplicate row data
-						ArrayList<Object> eData = new ArrayList<Object>();
-						eData.add(keyEvent);
-						eData.add(col);
-
-						Events.echoEvent(EVENT_ON_AFTER_SAVE, this, eData);
-						return;
-					}
-				}
-			}
-			if (code == KeyEvent.DOWN && !isCtrl && !isAlt && !isShift)
-			{
-				row += 1;
-				currentRow = row % paging.getPageSize() + (paging.getActivePage() * paging.getPageSize());
-				if (((currentRow == totalRow)
-						|| (row % paging.getPageSize() == 0 && paging.getActivePage() == (paging.getPageCount() - 1)))
-						&& isNewLineSaved)
-				{
-					createNewLine();
-					updateListIndex();
-					toggleSelectionForAll(false);
-					if (!(row % paging.getPageSize() == 0))
-					{
-						Events.echoEvent(EVENT_ON_SET_FOCUS_TO_FIRST_CELL, this, null);
-						event.stopPropagation();
-					}
-				}
-				// stop from creating new record if new record blank or not save
-				else if (((currentRow == totalRow)
-						|| (row % paging.getPageSize() == 0 && paging.getActivePage() == (paging.getPageCount() - 1))))
-				{
-					event.stopPropagation();
-					return;
-				}
-
-				if (row % paging.getPageSize() == 0)
-				{
-					// Clear Map on page change.
-					renderer.clearMaps();
-					updateListIndex();
-					paging.setActivePage(
-							paging.getActivePage() + (paging.getActivePage() == (paging.getPageCount() - 1) ? 0 : 1));
-					listModel.setPage(paging.getActivePage());
-					updateModelIndex(0);
-					// on page change set focus to first editable cell of row
-					Events.echoEvent(EVENT_ON_SET_FOCUS_TO_FIRST_CELL, this, null);
-					row = 0;
-				}
-			}
-			else if (code == KeyEvent.LEFT && !isCtrl && !isAlt && !isShift)
-			{
-				col -= 1;
-			}
-			else if (code == KeyEvent.RIGHT && !isCtrl && !isAlt && !isShift)
-			{
-				col += 1;
-			}
-			else if (code == KeyEvent.UP && !isCtrl && !isAlt && !isShift)
-			{
-				// remove new record if blank
-				currentRow = gridTab.getCurrentRow();
-				// Ignore all blank record except first blank record.
-				if (totalRow > 1 && (totalRow - 1) == currentRow && !isNewLineSaved)
-				{
-					gridTab.dataIgnore();
-					if (gridTab.getRowCount() <= 0)
-						createNewLine();
-					gridTab.setCurrentRow(currentRow);
-				}
-
-				row -= 1;
-				if (paging.getActivePage() > 0 && (row + 1) % paging.getPageSize() == 0)
-				{
-					// Clear Map on page change.
-					renderer.clearMaps();
-					paging.setActivePage(paging.getActivePage() - 1);
-					listModel.setPage(paging.getActivePage());
-					updateModelIndex(paging.getPageSize() - 1);
-					// on page change set focus to first editable cell of row
-					Events.echoEvent(EVENT_ON_SET_FOCUS_TO_FIRST_CELL, this, null);
-					return;
-				}
-
-				// check is new record is ignore
-				// update page index after remove new record
-				if (currentRow != gridTab.getCurrentRow() && !isNewLineSaved)
-				{
-					updateListIndex();
-					isNewLineSaved = true;
-				}
-
-				if (row < 0)
-				{
-					row = 0;
-				}
-			}
-			else if (code == KeyEvent.HOME)
-			{
-				row = 0;
-			}
-			else if (!isCtrl && isAlt && !isShift)
-			{
-				if (code == ADWindowToolbar.VK_K)
-				{
-					quickForm.onSave();
-					quickForm.dispose();
-				}
-				else if (code == ADWindowToolbar.VK_S)
-				{
-					quickForm.onSave();
-				}
-				else if (code == ADWindowToolbar.VK_D)
-				{
-					quickForm.onDelete();
-				}
-				else if (code == ADWindowToolbar.VK_Z)
-				{
-					quickForm.onIgnore();
-				}
-				else if (code == ADWindowToolbar.VK_E)
-				{
-					quickForm.onRefresh();
-				}
-				else if (code == ADWindowToolbar.VK_X)
-				{
-					quickForm.onCancel();
-				}
-				else if (code == ADWindowToolbar.VK_L)
-				{
-					quickForm.onCustomize();
-				}
-				else if (code == ADWindowToolbar.VK_R)
-				{
-					quickForm.onUnSort();
-				}
-
-				event.stopPropagation();
-				return;
-			}
-			else
-			{
-				renderer.setCurrentCell(row, col, code);
-				event.stopPropagation();
-				return;
-			}
-
-			if (row < 0 || row >= gridTab.getTableModel().getRowCount() || col < 0
-					|| col >= gridTab.getTableModel().getColumnCount())
-			{
-				renderer.setFocusOnCurrentCell();
-				event.stopPropagation();
-				return;
-			}
-
-			Component source = listbox.getCell(row, col);
-			if (source == null)
-			{
-				listbox.renderAll();
-				source = listbox.getCell(row, col);
-			}
-
-			while (source != null && !(source.getClass() == Cell.class))
-			{
-				source = source.getParent();
-			}
-			renderer.setCurrentCell(row, col, code);
+			ArrayList<Object> dataEvent = (ArrayList<Object>) event.getData();
+			Object first = dataEvent.get(0);
+			int code = first instanceof KeyEvent ke ? ke.getKeyCode() : ((Number) first).intValue();
+			int col = (int) dataEvent.get(1);
+			handleQuickGridKey(code, false, false, false, event, true, col);
 		}
+		else if (event.getName().equals(Events.ON_CTRL_KEY))
+		{
+			KeyEvent keyEvent = (KeyEvent) event;
+			handleQuickGridKey(keyEvent.getKeyCode(), keyEvent.isAltKey(), keyEvent.isCtrlKey(), keyEvent.isShiftKey(), keyEvent, false, -1);
+		}
+
 		else if (event.getName().equals(Events.ON_FOCUS) || event.getName().equals(EVENT_ONFOCUS_AFTER_SAVE))
 		{
 			isOnFocusAfterSave = event.getName().equals(EVENT_ONFOCUS_AFTER_SAVE);
@@ -1207,6 +977,244 @@ public class QuickGridView extends FlexVlayout
 	 * Set focus to cell (source)
 	 * @param source
 	 */
+
+	private void handleQuickGridKey(int code, boolean isAlt, boolean isCtrl, boolean isShift, Event event, boolean isAfterSave, int afterSaveCol)
+	{
+		int row = renderer.getCurrentRowIndex() % paging.getPageSize();
+		int col = 0;
+		if (renderer.getCurrentCell() != null)
+			col = renderer.getCurrentRow().getChildren().indexOf(renderer.getCurrentCell());
+		int totalRow = gridTab.getRowCount();
+
+		if (isAfterSave && col == -1)
+			col = afterSaveCol;
+
+		// Not focus on specific component through mouse
+		if (col == -1 && (code == KeyEvent.LEFT || code == KeyEvent.RIGHT))
+			col = (code == KeyEvent.LEFT ? 3 : 0);
+
+		// Navigate in item selection popup then no action
+		if ((code == KeyEvent.DOWN || code == KeyEvent.UP) && renderer.getCurrentCell() != null
+				&& renderer.getCurrentCell().getChildren().get(0) instanceof Combobox)
+		{
+			return;
+		}
+
+		if (code == KEYBOARD_KEY_ENTER && !isCtrl && !isAlt && !isShift)
+		{
+			// If Search text is empty on ENTER key event then as default behavior to open Search Dialog otherwise move to down.
+			Cell cell = renderer.getCurrentCell();
+			if (cell != null && cell.getChildren().get(0) instanceof Searchbox
+					&& !((Searchbox) cell.getChildren().get(0)).getText().isEmpty()
+					&& (Boolean) ((Searchbox) cell.getChildren().get(0)).getAttribute(WSearchEditor.ATTRIBUTE_IS_INFO_PANEL_OPEN))
+			{
+				event.stopPropagation();
+				return;
+			}
+			code = KeyEvent.DOWN;
+		}
+
+
+		int currentRow = row % paging.getPageSize() + (paging.getActivePage() * paging.getPageSize());
+		if (code == KeyEvent.DOWN || code == KeyEvent.UP || code == KeyEvent.HOME || code == KeyEvent.END)
+		{
+			int rowChangedIndex = gridTab.getTableModel().getRowChanged();
+			// update index of pagination if multiple records created
+			// (e.g select multiple products)
+			if (paging.getTotalSize() != gridTab.getRowCount())
+			{
+				updateListIndex();
+				isNewLineSaved = true;
+			}
+			if (rowChangedIndex == currentRow)
+			{
+				if (!save(code, row, col))
+				{
+					event.stopPropagation();
+					return;
+				}
+				else
+				{
+					// If a row is removed after filtering, update the rowIndex.
+					if (totalRow != gridTab.getRowCount())
+					{
+						if (code == KeyEvent.DOWN)
+						{
+							row -= 1;
+							totalRow = gridTab.getRowCount();
+							gridTab.setCurrentRow((row >= 0 ? row % paging.getPageSize() : 0)
+									+ paging.getActivePage() * paging.getPageSize());
+							renderer.currentRowIndex = gridTab.getCurrentRow();
+						}
+					}
+					// fire event for stopping duplicate row data
+					ArrayList<Object> eData = new ArrayList<Object>();
+					eData.add(Integer.valueOf(code));
+					eData.add(col);
+
+					Events.echoEvent(EVENT_ON_AFTER_SAVE, this, eData);
+					return;
+				}
+			}
+		}
+		if (code == KeyEvent.DOWN && !isCtrl && !isAlt && !isShift)
+		{
+			row += 1;
+			currentRow = row % paging.getPageSize() + (paging.getActivePage() * paging.getPageSize());
+			if (((currentRow == totalRow)
+					|| (row % paging.getPageSize() == 0 && paging.getActivePage() == (paging.getPageCount() - 1)))
+					&& isNewLineSaved)
+			{
+				createNewLine();
+				updateListIndex();
+				toggleSelectionForAll(false);
+				if (!(row % paging.getPageSize() == 0))
+				{
+					Events.echoEvent(EVENT_ON_SET_FOCUS_TO_FIRST_CELL, this, null);
+					event.stopPropagation();
+				}
+			}
+			// stop from creating new record if new record blank or not save
+			else if (((currentRow == totalRow)
+					|| (row % paging.getPageSize() == 0 && paging.getActivePage() == (paging.getPageCount() - 1))))
+			{
+				event.stopPropagation();
+				return;
+			}
+
+			if (row % paging.getPageSize() == 0)
+			{
+				// Clear Map on page change.
+				renderer.clearMaps();
+				updateListIndex();
+				paging.setActivePage(
+						paging.getActivePage() + (paging.getActivePage() == (paging.getPageCount() - 1) ? 0 : 1));
+				listModel.setPage(paging.getActivePage());
+				updateModelIndex(0);
+				// on page change set focus to first editable cell of row
+				Events.echoEvent(EVENT_ON_SET_FOCUS_TO_FIRST_CELL, this, null);
+				row = 0;
+			}
+		}
+		else if (code == KeyEvent.LEFT && !isCtrl && !isAlt && !isShift)
+		{
+			col -= 1;
+		}
+		else if (code == KeyEvent.RIGHT && !isCtrl && !isAlt && !isShift)
+		{
+			col += 1;
+		}
+		else if (code == KeyEvent.UP && !isCtrl && !isAlt && !isShift)
+		{
+			// remove new record if blank
+			currentRow = gridTab.getCurrentRow();
+			// Ignore all blank record except first blank record.
+			if (totalRow > 1 && (totalRow - 1) == currentRow && !isNewLineSaved)
+			{
+				gridTab.dataIgnore();
+				if (gridTab.getRowCount() <= 0)
+					createNewLine();
+				gridTab.setCurrentRow(currentRow);
+			}
+
+			row -= 1;
+			if (paging.getActivePage() > 0 && (row + 1) % paging.getPageSize() == 0)
+			{
+				// Clear Map on page change.
+				renderer.clearMaps();
+				paging.setActivePage(paging.getActivePage() - 1);
+				listModel.setPage(paging.getActivePage());
+				updateModelIndex(paging.getPageSize() - 1);
+				// on page change set focus to first editable cell of row
+				Events.echoEvent(EVENT_ON_SET_FOCUS_TO_FIRST_CELL, this, null);
+				return;
+			}
+
+			// check is new record is ignore
+			// update page index after remove new record
+			if (currentRow != gridTab.getCurrentRow() && !isNewLineSaved)
+			{
+				updateListIndex();
+				isNewLineSaved = true;
+			}
+
+			if (row < 0)
+			{
+				row = 0;
+			}
+		}
+		else if (code == KeyEvent.HOME)
+		{
+			row = 0;
+		}
+		else if (!isCtrl && isAlt && !isShift)
+		{
+			if (code == ADWindowToolbar.VK_K)
+			{
+				quickForm.onSave();
+				quickForm.dispose();
+			}
+			else if (code == ADWindowToolbar.VK_S)
+			{
+				quickForm.onSave();
+			}
+			else if (code == ADWindowToolbar.VK_D)
+			{
+				quickForm.onDelete();
+			}
+			else if (code == ADWindowToolbar.VK_Z)
+			{
+				quickForm.onIgnore();
+			}
+			else if (code == ADWindowToolbar.VK_E)
+			{
+				quickForm.onRefresh();
+			}
+			else if (code == ADWindowToolbar.VK_X)
+			{
+				quickForm.onCancel();
+			}
+			else if (code == ADWindowToolbar.VK_L)
+			{
+				quickForm.onCustomize();
+			}
+			else if (code == ADWindowToolbar.VK_R)
+			{
+				quickForm.onUnSort();
+			}
+
+			event.stopPropagation();
+			return;
+		}
+		else
+		{
+			renderer.setCurrentCell(row, col, code);
+			event.stopPropagation();
+			return;
+		}
+
+		if (row < 0 || row >= gridTab.getTableModel().getRowCount() || col < 0
+				|| col >= gridTab.getTableModel().getColumnCount())
+		{
+			renderer.setFocusOnCurrentCell();
+			event.stopPropagation();
+			return;
+		}
+
+		Component source = listbox.getCell(row, col);
+		if (source == null)
+		{
+			listbox.renderAll();
+			source = listbox.getCell(row, col);
+		}
+
+		while (source != null && !(source.getClass() == Cell.class))
+		{
+			source = source.getParent();
+		}
+		renderer.setCurrentCell(row, col, code);
+	}
+
 	private void setFocusOnDiv(Component source) {
 		int rowCount = gridTab.getTableModel().getRowCount();
 		int colCount = renderer.getCurrentRow().getChildren().size();
@@ -1609,9 +1617,11 @@ public class QuickGridView extends FlexVlayout
 
 		if (newpage != null)
 		{
-			keyListener = SessionManager.getSessionApplication().getKeylistener();
-			keyListener.setCtrlKeys(keyListener.getCtrlKeys() + CNTRL_KEYS);
-			keyListener.addEventListener(Events.ON_CTRL_KEY, this);
+			ShortcutManager sm = ShortcutManager.getCurrent();
+			if (sm != null)
+			{
+				sm.activateQuickGridScope(this, this::onShortcutEvent);
+			}
 		}
 	}
 
@@ -1619,8 +1629,101 @@ public class QuickGridView extends FlexVlayout
 	public void onPageDetached(Page page)
 	{
 		super.onPageDetached(page);
-		keyListener.setCtrlKeys(keyListener.getCtrlKeys().replace(CNTRL_KEYS, ""));
-		keyListener.removeEventListener(Events.ON_CTRL_KEY, this);
+		ShortcutManager sm = ShortcutManager.getCurrent();
+		if (sm != null)
+		{
+			sm.deactivateQuickGridScope(this);
+		}
+	}
+
+	/**
+	 * Handle semantic shortcut event dispatched under {@link org.adempiere.webui.shortcut.ShortcutScope#QUICKGRID}.
+	 * @param event shortcut event
+	 * @return true if handled
+	 */
+	public boolean onShortcutEvent(ShortcutEvent event)
+	{
+		if (!LayoutUtils.isReallyVisible(this))
+			return false;
+
+		String actionId = event.getActionId();
+		if (ShortcutRegistry.QUICKGRID_SAVE_AND_CLOSE.equals(actionId))
+		{
+			quickForm.onSave();
+			quickForm.dispose();
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_SAVE.equals(actionId))
+		{
+			quickForm.onSave();
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_DELETE.equals(actionId))
+		{
+			quickForm.onDelete();
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_IGNORE.equals(actionId))
+		{
+			quickForm.onIgnore();
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_REFRESH.equals(actionId))
+		{
+			quickForm.onRefresh();
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_CANCEL.equals(actionId))
+		{
+			quickForm.onCancel();
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_CUSTOMIZE.equals(actionId))
+		{
+			quickForm.onCustomize();
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_UNSORT.equals(actionId))
+		{
+			quickForm.onUnSort();
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_NAV_UP.equals(actionId))
+		{
+			handleQuickGridKey(KeyEvent.UP, false, false, false, event, false, -1);
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_NAV_DOWN.equals(actionId))
+		{
+			handleQuickGridKey(KeyEvent.DOWN, false, false, false, event, false, -1);
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_NAV_LEFT.equals(actionId))
+		{
+			handleQuickGridKey(KeyEvent.LEFT, false, false, false, event, false, -1);
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_NAV_RIGHT.equals(actionId))
+		{
+			handleQuickGridKey(KeyEvent.RIGHT, false, false, false, event, false, -1);
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_NAV_HOME.equals(actionId))
+		{
+			handleQuickGridKey(KeyEvent.HOME, false, false, false, event, false, -1);
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_NAV_END.equals(actionId))
+		{
+			handleQuickGridKey(KeyEvent.END, false, false, false, event, false, -1);
+			return true;
+		}
+		else if (ShortcutRegistry.QUICKGRID_NAV_ENTER.equals(actionId))
+		{
+			handleQuickGridKey(KEYBOARD_KEY_ENTER, false, false, false, event, false, -1);
+			return true;
+		}
+		return false;
 	}
 
 	@Override

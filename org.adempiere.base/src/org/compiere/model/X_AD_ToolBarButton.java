@@ -23,7 +23,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Model for AD_ToolBarButton
  *  @author iDempiere (generated)
- *  @version Release 13 - $Id$ */
+ *  @version Release 14 - $Id$ */
 @org.adempiere.base.Model(table="AD_ToolBarButton")
 public class X_AD_ToolBarButton extends PO implements I_AD_ToolBarButton, I_Persistent
 {
@@ -31,7 +31,7 @@ public class X_AD_ToolBarButton extends PO implements I_AD_ToolBarButton, I_Pers
 	/**
 	 *
 	 */
-	private static final long serialVersionUID = 20260309L;
+	private static final long serialVersionUID = 20261229L;
 
     /** Standard Constructor */
     public X_AD_ToolBarButton (Properties ctx, int AD_ToolBarButton_ID, String trxName)
@@ -562,5 +562,21 @@ public class X_AD_ToolBarButton extends PO implements I_AD_ToolBarButton, I_Pers
 		if (ii == null)
 			 return 0;
 		return ii.intValue();
+	}
+
+	/** Set Shortcut Key.
+		@param ShortcutKey Default keyboard shortcut combination (e.g. alt+s, ctrl+shift+k)
+	*/
+	public void setShortcutKey (String ShortcutKey)
+	{
+		set_Value (COLUMNNAME_ShortcutKey, ShortcutKey);
+	}
+
+	/** Get Shortcut Key.
+		@return Default keyboard shortcut combination (e.g. alt+s, ctrl+shift+k)
+	  */
+	public String getShortcutKey()
+	{
+		return (String)get_Value(COLUMNNAME_ShortcutKey);
 	}
 }

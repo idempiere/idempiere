@@ -39,6 +39,10 @@ import org.adempiere.webui.desktop.IDesktop;
 import org.adempiere.webui.event.ToolbarListener;
 import org.adempiere.webui.part.WindowContainer;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutEvent;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.adempiere.webui.theme.ITheme;
 import org.adempiere.webui.theme.ThemeManager;
 import org.adempiere.webui.util.Icon;
@@ -63,7 +67,6 @@ import org.zkoss.zk.ui.event.AfterSizeEvent;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
-import org.zkoss.zk.ui.event.KeyEvent;
 import org.zkoss.zk.ui.event.OpenEvent;
 import org.zkoss.zk.ui.util.Clients;
 import org.zkoss.zul.A;
@@ -157,12 +160,8 @@ public class ADWindowToolbar extends ToolBar implements EventListener<Event>
 
     /** current ON_Click event that's being handle **/
     private Event event;
-    /** shortcut key map without ctrl and alt **/
-    private Map<Integer, ToolBarButton> keyMap = new HashMap<Integer, ToolBarButton>();
-    /** alt+key shortcut map **/
-    private Map<Integer, ToolBarButton> altKeyMap = new HashMap<Integer, ToolBarButton>();
-    /** ctrl+key shortcut map **/
-    private Map<Integer, ToolBarButton> ctrlKeyMap = new HashMap<Integer, ToolBarButton>();
+    /** shortcut action ID -> toolbar button map **/
+    private Map<String, ToolBarButton> shortcutButtonMap = new HashMap<String, ToolBarButton>();
     /** list of custom toolbar button (IsCustomization=Y) **/
     private List<ToolbarCustomButton> toolbarCustomButtons = new ArrayList<ToolbarCustomButton>();
     /** Restriction list for window, loaded from AD_ToolBarButtonRestrict **/
@@ -237,39 +236,25 @@ public class ADWindowToolbar extends ToolBar implements EventListener<Event>
         LayoutUtils.addSclass("toolbar-searchbox", fQueryName);
 				
         btnIgnore = createButton("Ignore", "Ignore", "Ignore");
-        btnIgnore.setTooltiptext(btnIgnore.getTooltiptext()+ "    Alt+Z");
         btnHelp = createButton("Help", "Help","Help");
-        btnHelp.setTooltiptext(btnHelp.getTooltiptext()+ "    Alt+H");
         btnNew = createButton("New", "New", "New");
-        btnNew.setTooltiptext(btnNew.getTooltiptext()+ "    Alt+N");
         btnCopy = createButton("Copy", "Copy", "Copy");
-        btnCopy.setTooltiptext(btnCopy.getTooltiptext()+ "    Alt+C");
         btnDelete = createButton("Delete", "Delete", "Delete");
-        btnDelete.setTooltiptext(btnDelete.getTooltiptext()+ "    Alt+D");
         btnSave = createButton("Save", "Save", "Save");
-        btnSave.setTooltiptext(btnSave.getTooltiptext()+ "    Alt+S");
         btnSaveAndCreate = createButton("SaveCreate", "SaveCreate", "SaveCreate");
-        btnSaveAndCreate.setTooltiptext(btnSaveAndCreate.getTooltiptext()+ "    Alt+A");
         btnRefresh = createButton("Refresh", "Refresh", "Refresh");
-        btnRefresh.setTooltiptext(btnRefresh.getTooltiptext()+ "    Alt+E");
         btnFind = createButton("Find", "Find", "Find");
-        btnFind.setTooltiptext(btnFind.getTooltiptext()+ "    Alt+F");
         btnAttachment = createButton("Attachment", "Attachment", "Attachment");
         btnPostIt = createButton("PostIt", "PostIt", "PostIt");
         btnChat = createButton("Chat", "Chat", "Chat");
         btnLabel = createButton("Label", "Label", "Label");
         btnGridToggle = createButton("Toggle", "Multi", "Toggle");
-        btnGridToggle.setTooltiptext(btnGridToggle.getTooltiptext()+ "    Alt+T");
         btnParentRecord = createButton("ParentRecord", "Parent", "ParentRecord");
-        btnParentRecord.setTooltiptext(btnParentRecord.getTooltiptext()+ "   Alt+Up");
         btnDetailRecord = createButton("DetailRecord", "Detail", "DetailRecord");
-        btnDetailRecord.setTooltiptext(btnDetailRecord.getTooltiptext()+ "   Alt+Down");
         if (MRole.getDefault().isCanReport()) {
             btnReport = createButton("Report", "Report", "Report");
-            btnReport.setTooltiptext(btnReport.getTooltiptext()+ "    Alt+R");
             btnArchive = createButton("Archive", "Archive", "Archive");
             btnPrint = createButton("Print", "Print", "Print");
-            btnPrint.setTooltiptext(btnPrint.getTooltiptext()+ "    Alt+P");
         }
         if (isPersonalLock) {
             btnLock = createButton("Lock", "Lock", "Lock"); // Elaine 2008/12/04
@@ -289,7 +274,6 @@ public class ADWindowToolbar extends ToolBar implements EventListener<Event>
         btnCustomize.setDisabled(false);
 
         btnProcess= createButton("Process", "Process", "Process");
-        btnProcess.setTooltiptext(btnProcess.getTooltiptext()+ "    Alt+O");
         btnProcess.setDisabled(false);
 
         btnQuickForm = createButton("QuickForm", "QuickForm", "QuickForm");
@@ -372,6 +356,14 @@ public class ADWindowToolbar extends ToolBar implements EventListener<Event>
 
         				ToolbarCustomButton toolbarCustomBtn = new ToolbarCustomButton(button, btn, actionId, windowNo);
         				toolbarCustomButtons.add(toolbarCustomBtn);
+        				if (!Util.isEmpty(button.getComponentName(), true)) {
+        					String customActionId = ShortcutRegistry.customToolbarActionId(button.getComponentName());
+        					shortcutButtonMap.put(customActionId, btn);
+        					ShortcutManager sm = ShortcutManager.getCurrent();
+        					if (sm != null) {
+        						sm.bindTooltip(btn, customActionId, btn.getTooltiptext());
+        					}
+        				}
 
         				if (ClientInfo.isMobile() && button.isShowMore()) 
         					mobileShowMoreButtons.add(btn);
@@ -382,12 +374,18 @@ public class ADWindowToolbar extends ToolBar implements EventListener<Event>
         			}
         		}
         		if (buttons.get(button.getComponentName()) != null) {
+        			ToolBarButton stdBtn = buttons.get(button.getComponentName());
+        			if (!button.isCustomization() && !Util.isEmpty(button.getShortcutKey(), true)
+        					&& ShortcutRegistry.getStandardWindowActionId(button.getComponentName()) == null) {
+        				String extraActionId = ShortcutRegistry.customToolbarActionId(button.getComponentName());
+        				bindShortcutButton(extraActionId, stdBtn);
+        			}
         			if (ClientInfo.isMobile() && button.isShowMore()) 
-    					mobileShowMoreButtons.add(buttons.get(button.getComponentName()));
+    					mobileShowMoreButtons.add(stdBtn);
     				else if (button.isShowMore())
-        				overflows.add(buttons.get(button.getComponentName()));
+        				overflows.add(stdBtn);
         			else {
-            			this.appendChild(buttons.get(button.getComponentName()));
+            			this.appendChild(stdBtn);
             			if (button.isAddSeparator()) {
             				this.appendChild(new Separator("vertical"));
             			}
@@ -501,30 +499,40 @@ public class ADWindowToolbar extends ToolBar implements EventListener<Event>
     public static final int VK_Z              = 0x5A;
 
     /**
-     * Configure shortcut key for each button
+     * Configure shortcut action bindings and dynamic tooltips for each button.
      */
     private void configureKeyMap()
     {
-    	//Alt + Key
-		altKeyMap.put(VK_H, btnHelp);
-		altKeyMap.put(VK_N, btnNew);
-		altKeyMap.put(VK_D, btnDelete);
-		altKeyMap.put(VK_S, btnSave);
-		altKeyMap.put(VK_A, btnSaveAndCreate);
-		altKeyMap.put(VK_C, btnCopy);
-		altKeyMap.put(VK_E, btnRefresh);
-		altKeyMap.put(VK_T, btnGridToggle);
-		altKeyMap.put(KeyEvent.UP, btnParentRecord);
-		altKeyMap.put(KeyEvent.DOWN, btnDetailRecord);
-		altKeyMap.put(VK_F, btnFind);
-		altKeyMap.put(VK_Z, btnIgnore);
-		if (btnReport != null)
-			altKeyMap.put(VK_R, btnReport);		
-		if (btnPrint != null)
-			altKeyMap.put(VK_P, btnPrint);
-		altKeyMap.put(VK_O, btnProcess);
-		altKeyMap.put(VK_L, btnCustomize);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_HELP, btnHelp);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_NEW, btnNew);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_DELETE, btnDelete);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_SAVE, btnSave);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_SAVE_AND_CREATE, btnSaveAndCreate);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_COPY, btnCopy);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_REFRESH, btnRefresh);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_GRID_TOGGLE, btnGridToggle);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_PARENT_RECORD, btnParentRecord);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_DETAIL_RECORD, btnDetailRecord);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_FIND, btnFind);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_IGNORE, btnIgnore);
+    	if (btnReport != null)
+    		bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_REPORT, btnReport);
+    	if (btnPrint != null)
+    		bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_PRINT, btnPrint);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_PROCESS, btnProcess);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_CUSTOMIZE, btnCustomize);
+    	bindShortcutButton(ShortcutRegistry.WINDOW_TOOLBAR_QUICK_FORM, btnQuickForm);
 	}
+
+    private void bindShortcutButton(String actionId, ToolBarButton btn) {
+    	if (btn == null)
+    		return;
+    	shortcutButtonMap.put(actionId, btn);
+    	ShortcutManager sm = ShortcutManager.getCurrent();
+    	if (sm != null) {
+    		sm.bindTooltip(btn, actionId, btn.getTooltiptext());
+    	}
+    }
 
     /**
      * Add separator/spacer between button
@@ -571,16 +579,6 @@ public class ADWindowToolbar extends ToolBar implements EventListener<Event>
             	else
             		onShowMore();
             }
-        } else if (eventName.equals(Events.ON_CTRL_KEY))
-        {
-			KeyEvent keyEvent = (KeyEvent) event;
-
-			// If Quick form is opened then prevent toolbar shortcut key events.
-			if (!(keyEvent.getKeyCode() == KeyEvent.F2) && windowContent != null && windowContent.getOpenQuickFormTabs().size() > 0)
-				return;
-
-		if (LayoutUtils.isReallyVisible(this))
-			this.onCtrlKeyEvent(keyEvent);
         } else if (Events.ON_SELECT.equals(eventName)) 
         {
         	int index = fQueryName.getSelectedIndex();
@@ -930,80 +928,62 @@ public class ADWindowToolbar extends ToolBar implements EventListener<Event>
     }
 
     /**
-     * Handle shortcut key event
-     * @param keyEvent
+     * Handle semantic shortcut event
+     * @param shortcutEvent
+     * @return true if handled
      */
-	private void onCtrlKeyEvent(KeyEvent keyEvent) {
+	private boolean onShortcutEvent(ShortcutEvent shortcutEvent) {
 		if (windowContent != null && windowContent.isBlock())
-			return;
-		
-		ToolBarButton btn = null;
-		if (keyEvent.isAltKey() && !keyEvent.isCtrlKey() && !keyEvent.isShiftKey())
-		{
-			if ((keyEvent.getKeyCode() == VK_X))
-			{
-				onCloseWithShortcut(keyEvent);
-			}
-			else
-			{
-				btn = altKeyMap.get(keyEvent.getKeyCode());
-			}
+			return false;
+
+		String actionId = shortcutEvent.getActionId();
+		boolean isQuickFormShortcut = ShortcutRegistry.WINDOW_TOOLBAR_QUICK_FORM.equals(actionId)
+				|| ShortcutRegistry.WINDOW_TOOLBAR_QUICK_FORM_DETAIL.equals(actionId);
+		if (!isQuickFormShortcut && windowContent != null && windowContent.getOpenQuickFormTabs().size() > 0)
+			return false;
+
+		if (ShortcutRegistry.WINDOW_CLOSE.equals(actionId)
+				|| (ShortcutRegistry.SYSTEM_ESCAPE.equals(actionId) && isUseEscForTabClosing)) {
+			onCloseWithShortcut(shortcutEvent);
+			return true;
 		}
-		else if (keyEvent.getKeyCode() == 0x1B && isUseEscForTabClosing) {	// ESC
-			onCloseWithShortcut(keyEvent);
-		}
-		else if (!keyEvent.isAltKey() && keyEvent.isCtrlKey() && !keyEvent.isShiftKey())
-		{
-			if (keyEvent.getKeyCode() == KeyEvent.F2)
-			{
-				quickFormTabHrchyLevel = quickFormTabHrchyLevel + 1;
-				fireButtonClickEvent(keyEvent, btnDetailRecord);
-				if (!btnQuickForm.isDisabled() && btnQuickForm.isVisible())
-				{
-					fireButtonClickEvent(keyEvent, btnQuickForm);
-				}
-				else if (!btnParentRecord.isDisabled() && btnParentRecord.isVisible())
-				{
-					fireButtonClickEvent(keyEvent, btnParentRecord);
-					quickFormTabHrchyLevel = quickFormTabHrchyLevel - 1;
-				}
-				return;
+		if (ShortcutRegistry.WINDOW_TOOLBAR_QUICK_FORM_DETAIL.equals(actionId)) {
+			quickFormTabHrchyLevel = quickFormTabHrchyLevel + 1;
+			fireButtonClickEvent(shortcutEvent, btnDetailRecord);
+			if (!btnQuickForm.isDisabled() && btnQuickForm.isVisible()) {
+				fireButtonClickEvent(shortcutEvent, btnQuickForm);
+			} else if (!btnParentRecord.isDisabled() && btnParentRecord.isVisible()) {
+				fireButtonClickEvent(shortcutEvent, btnParentRecord);
+				quickFormTabHrchyLevel = quickFormTabHrchyLevel - 1;
 			}
-			else
-			{
-				btn = ctrlKeyMap.get(keyEvent.getKeyCode());
-			}
+			return true;
 		}
-		else if (!keyEvent.isAltKey() && !keyEvent.isCtrlKey() && !keyEvent.isShiftKey())
-			btn = keyMap.get(keyEvent.getKeyCode());
-		else if (!keyEvent.isAltKey() && !keyEvent.isCtrlKey() && keyEvent.isShiftKey())
-		{
-			if (keyEvent.getKeyCode() == KeyEvent.F2)
-			{
-				btn = btnQuickForm;
-			}
+		ToolBarButton btn = shortcutButtonMap.get(actionId);
+		if (btn != null) {
+			fireButtonClickEvent(shortcutEvent, btn);
+			return true;
 		}
-		fireButtonClickEvent(keyEvent, btn);
+		return false;
 	}
 
 	/**
 	 * Close Window
-	 * @param keyEvent
+	 * @param evt
 	 */
-	private void onCloseWithShortcut(KeyEvent keyEvent) {
-		keyEvent.stopPropagation();
+	private void onCloseWithShortcut(Event evt) {
+		evt.stopPropagation();
 		Events.echoEvent(new Event(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this));
 	}
 	
 	/**
 	 * Fire ON_Click event for button, trigger by shortcut key event.
-	 * @param keyEvent source shortcut key event
+	 * @param sourceEvent source shortcut key event
 	 * @param btn
 	 */
-	private void fireButtonClickEvent(KeyEvent keyEvent, ToolBarButton btn)
+	private void fireButtonClickEvent(Event sourceEvent, ToolBarButton btn)
 	{
 		if (btn != null) {
-			keyEvent.stopPropagation();
+			sourceEvent.stopPropagation();
 			if (!btn.isDisabled() && btn.isVisible()) {
 				Events.sendEvent(btn, new Event(Events.ON_CLICK, btn));
 			}
@@ -1226,7 +1206,10 @@ public class ADWindowToolbar extends ToolBar implements EventListener<Event>
 	public void onPageDetached(Page page) {
 		super.onPageDetached(page);
 		try {
-			SessionManager.getSessionApplication().getKeylistener().removeEventListener(Events.ON_CTRL_KEY, this);
+			ShortcutManager sm = ShortcutManager.getCurrent();
+			if (sm != null) {
+				sm.unregisterHandler(this);
+			}
 			removeEventListener(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this);
 		} catch (Exception e) {}
 	}
@@ -1235,7 +1218,14 @@ public class ADWindowToolbar extends ToolBar implements EventListener<Event>
 	public void onPageAttached(Page newpage, Page oldpage) {
 		super.onPageAttached(newpage, oldpage);
 		if (newpage != null) {
-			SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, this);
+			ShortcutManager sm = ShortcutManager.getCurrent();
+			if (sm != null) {
+				java.util.Set<String> ids = new java.util.HashSet<>(shortcutButtonMap.keySet());
+				ids.add(ShortcutRegistry.WINDOW_CLOSE);
+				ids.add(ShortcutRegistry.WINDOW_TOOLBAR_QUICK_FORM_DETAIL);
+				ids.add(ShortcutRegistry.SYSTEM_ESCAPE);
+				sm.registerHandler(ShortcutScope.WINDOW, this, ids, this::onShortcutEvent);
+			}
 			addEventListener(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this);
 		}
 	}

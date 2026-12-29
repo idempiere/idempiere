@@ -1,16 +1,20 @@
 package org.adempiere.webui.apps.graph;
 
+import java.util.Set;
+
 import org.adempiere.webui.LayoutUtils;
 import org.adempiere.webui.component.Window;
 import org.adempiere.webui.desktop.IDesktop;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutEvent;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.compiere.model.MGoal;
 import org.compiere.model.MSysConfig;
 import org.compiere.util.Env;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
-import org.zkoss.zk.ui.event.Events;
-import org.zkoss.zk.ui.event.KeyEvent;
 
 /**
  * 	Window with Chart and Details for {@link MGoal}
@@ -47,30 +51,35 @@ public class WPerformanceDetail extends Window implements EventListener<Event>
 		graph.setStyle("height: 100%; width: 100%; position: absolute; overflow: visible");
 		m_windowNo = SessionManager.getAppDesktop().registerWindow(this);
 		setAttribute(IDesktop.WINDOWNO_ATTRIBUTE, m_windowNo);	// for closing the window with shortcut
-    	SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, this);
+		ShortcutManager sm = ShortcutManager.getCurrent();
+		if (sm != null) {
+			sm.registerHandler(ShortcutScope.WINDOW, this,
+					Set.of(ShortcutRegistry.WINDOW_CLOSE, ShortcutRegistry.SYSTEM_ESCAPE),
+					this::onShortcutEvent);
+		}
 		SessionManager.getAppDesktop().showWindow(this);
 	}	//	PerformanceDetail
 
 	@Override
 	public void onEvent(Event event) throws Exception {
-		if (event.getName().equals(Events.ON_CTRL_KEY)) {
-        	KeyEvent keyEvent = (KeyEvent) event;
-		if (LayoutUtils.isReallyVisible(this))
-			this.onCtrlKeyEvent(keyEvent);
-		}
 	}
 	
 	/**
-	 * Handle shortcut key event
-	 * @param keyEvent
+	 * Handle semantic shortcut event
+	 * @param event
+	 * @return true if handled
 	 */
-	private void onCtrlKeyEvent(KeyEvent keyEvent) {
-		if ((keyEvent.isAltKey() && keyEvent.getKeyCode() == 0x58)	// Alt-X
-				|| (keyEvent.getKeyCode() == 0x1B && isUseEscForTabClosing)) { 	// ESC
+	private boolean onShortcutEvent(ShortcutEvent event) {
+		if (!LayoutUtils.isReallyVisible(this))
+			return false;
+		String actionId = event.getActionId();
+		if (ShortcutRegistry.WINDOW_CLOSE.equals(actionId)
+				|| (ShortcutRegistry.SYSTEM_ESCAPE.equals(actionId) && isUseEscForTabClosing)) {
 			if (m_windowNo > 0) {
-				keyEvent.stopPropagation();
 				SessionManager.getAppDesktop().closeWindow(m_windowNo);
+				return true;
 			}
 		}
+		return false;
 	}
 }

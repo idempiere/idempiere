@@ -25,6 +25,9 @@ import org.adempiere.webui.apps.MenuSearchController;
 import org.adempiere.webui.component.Panel;
 import org.adempiere.webui.event.ZoomEvent;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.adempiere.webui.theme.ThemeManager;
 import org.adempiere.webui.util.Icon;
 import org.adempiere.webui.util.ZKUpdateUtil;
@@ -38,7 +41,6 @@ import org.zkoss.zk.ui.Page;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
-import org.zkoss.zk.ui.event.KeyEvent;
 import org.zkoss.zk.ui.event.OpenEvent;
 import org.zkoss.zk.ui.util.Clients;
 import org.zkoss.zul.Image;
@@ -100,13 +102,35 @@ public class HeaderPanel extends Panel implements EventListener<Event>
     	else
     		btnMenu.setImage(ThemeManager.getThemeResource("images/MenuTree16.png"));
 
-    	btnMenu.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(),"Menu")) + " Alt+M");
+    	String baseMenuTooltip = Util.cleanAmp(Msg.getMsg(Env.getCtx(),"Menu"));
+    	btnMenu.setTooltiptext(baseMenuTooltip);
     	btnMenu.addEventListener(Events.ON_CLICK, this);
     	if (ClientInfo.isMobile()) {
     		LayoutUtils.addSclass("mobile", this);
     		ClientInfo.onClientInfo(this, this::onClientInfo);
     	}
-    	SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, this);
+    	ShortcutManager sm = ShortcutManager.getCurrent();
+    	if (sm != null) {
+    		sm.bindTooltip(btnMenu, ShortcutRegistry.DESKTOP_MENU, baseMenuTooltip);
+    		sm.registerHandler(ShortcutScope.GLOBAL, this,
+    				java.util.Set.of(ShortcutRegistry.DESKTOP_MENU, ShortcutRegistry.DESKTOP_GLOBAL_SEARCH, ShortcutRegistry.SYSTEM_ESCAPE),
+    				evt -> {
+    					if (ShortcutRegistry.DESKTOP_MENU.equals(evt.getActionId())) {
+    						popMenu.open(btnMenu, "after_start");
+    						popMenu.setFocus(true);
+    						return true;
+    					} else if (ShortcutRegistry.DESKTOP_GLOBAL_SEARCH.equals(evt.getActionId())) {
+    						globalSearch.setFocus(true);
+    						return true;
+    					} else if (ShortcutRegistry.SYSTEM_ESCAPE.equals(evt.getActionId())) {
+    						if (popMenu != null && popMenu.getPage() != null && popMenu.isVisible()) {
+    							popMenu.close();
+    							return true;
+    						}
+    					}
+    					return false;
+    				});
+    	}
     }
 
     /**
@@ -136,8 +160,13 @@ public class HeaderPanel extends Panel implements EventListener<Event>
     	stub.getParent().insertBefore(globalSearch, stub);
     	stub.detach();
     	globalSearch.setId("menuLookup");
-    	globalSearch.setPlaceHolderText("Alt+G");
-    	globalSearch.setTooltipText("Alt+G");
+    	ShortcutManager sm = ShortcutManager.getCurrent();
+    	if (sm != null) {
+    		sm.bindPlaceholder(globalSearch, ShortcutRegistry.DESKTOP_GLOBAL_SEARCH);
+    	} else {
+    		globalSearch.setPlaceHolderText("Alt+G");
+    		globalSearch.setTooltipText("Alt+G");
+    	}
 	}
 
 	@Override
@@ -160,22 +189,6 @@ public class HeaderPanel extends Panel implements EventListener<Event>
 			}
 		} else if (Events.ON_CREATE.equals(event.getName())) {
 			onCreate();
-		}else if (event instanceof KeyEvent)
-		{			
-			KeyEvent ke = (KeyEvent) event;
-			if (ke.getKeyCode() == 77) // alt+m for the menu
-			{
-				popMenu.open(btnMenu, "after_start");
-				popMenu.setFocus(true);
-			}
-			else if (ke.getKeyCode() == 27) // esc to close menu 
-			{ 
-				popMenu.close();
-			}
-			else if (ke.getKeyCode() == 71) // alt+g for the search 
-			{ 
-				globalSearch.setFocus(true);
-			}
 		} else if(event.getName().equals(ZoomEvent.EVENT_NAME)) {
 			Clients.clearBusy();
 			ZoomEvent ze = (ZoomEvent) event;

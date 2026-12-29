@@ -30,7 +30,11 @@ import org.adempiere.webui.component.ToolBarButton;
 import org.adempiere.webui.component.Window;
 import org.adempiere.webui.desktop.TabbedDesktop;
 import org.adempiere.webui.panel.IHelpContext;
+import org.adempiere.webui.panel.InfoPanel;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.adempiere.webui.theme.ThemeManager;
 import org.adempiere.webui.util.Icon;
 import org.adempiere.webui.util.ZKUpdateUtil;
@@ -45,7 +49,6 @@ import org.zkoss.zk.ui.Page;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
-import org.zkoss.zk.ui.event.KeyEvent;
 import org.zkoss.zk.ui.event.OpenEvent;
 import org.zkoss.zk.ui.event.SelectEvent;
 import org.zkoss.zk.ui.event.SwipeEvent;
@@ -138,6 +141,7 @@ public class WindowContainer extends AbstractUIPart implements EventListener<Eve
         	if (isShowTabList()) {
         		updateTabListButton();
         	}
+        	syncShortcutTabScope(tabbox.getSelectedTab());
         });
         tabbox.addEventListener(Events.ON_SELECT, event -> {
         	if (event instanceof SelectEvent<?, ?> selectEvent) {
@@ -147,6 +151,7 @@ public class WindowContainer extends AbstractUIPart implements EventListener<Eve
         			}
         		}
         	}
+        	syncShortcutTabScope(tabbox.getSelectedTab());
         });
         
         Tabpanels tabpanels = new Tabpanels();
@@ -243,30 +248,62 @@ public class WindowContainer extends AbstractUIPart implements EventListener<Eve
         		tabListBtn.setImage(ThemeManager.getThemeResource("images/expand-header.png"));
         	}
         	tabListBtn.setSclass("window-container-toolbar-btn tab-list");
-        	tabListBtn.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "ShowAllWindow")) + "   Alt+W");
+        	String baseTabListTooltip = Util.cleanAmp(Msg.getMsg(Env.getCtx(), "ShowAllWindow"));
+        	tabListBtn.setTooltiptext(baseTabListTooltip);
         	tabListBtn.addEventListener(Events.ON_CLICK, evt -> showTabList());
         	tabListBtn.setVisible(false);
-        	toolbar.appendChild(tabListBtn);        	        	 
+        	toolbar.appendChild(tabListBtn);
+        	ShortcutManager smTip = ShortcutManager.getCurrent();
+        	if (smTip != null) {
+        		smTip.bindTooltip(tabListBtn, ShortcutRegistry.DESKTOP_WINDOW_LIST, baseTabListTooltip);
+        	}
         }
         
-        SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, (KeyEvent e) -> onCtrlKey(e));
+        ShortcutManager sm = ShortcutManager.getCurrent();
+        if (sm != null) {
+        	sm.registerHandler(ShortcutScope.GLOBAL, tabbox,
+        			java.util.Set.of(ShortcutRegistry.DESKTOP_WINDOW_LIST, ShortcutRegistry.DESKTOP_TAB_NEXT, ShortcutRegistry.DESKTOP_TAB_PREV),
+        			evt -> {
+        				if (ShortcutRegistry.DESKTOP_WINDOW_LIST.equals(evt.getActionId())) {
+        					if (tabListBtn != null && tabListBtn.isVisible()) {
+        						Events.postEvent(Events.ON_CLICK, tabListBtn, null);
+        						return true;
+        					}
+        				} else if (ShortcutRegistry.DESKTOP_TAB_NEXT.equals(evt.getActionId())) {
+        					if (tabbox.getSelectedTab() != null && tabbox.getSelectedTab().getNextSibling() != null) {
+        						setSelectedTab((org.zkoss.zul.Tab) tabbox.getSelectedTab().getNextSibling());
+        						return true;
+        					}
+        				} else if (ShortcutRegistry.DESKTOP_TAB_PREV.equals(evt.getActionId())) {
+        					if (tabbox.getSelectedTab() != null && tabbox.getSelectedTab().getPreviousSibling() != null) {
+        						setSelectedTab((org.zkoss.zul.Tab) tabbox.getSelectedTab().getPreviousSibling());
+        						return true;
+        					}
+        				}
+        				return false;
+        			});
+        }
         
         return tabbox;
     }
-    
+
     /**
-     * Handle ON_CTRL_KEY event
-     * @param e
+     * Synchronize the active desktop tab scope with {@link ShortcutManager}.
+     * @param tab currently selected tab
      */
-    private void onCtrlKey(KeyEvent e) {
-    	//alt+w
-		if (e.isAltKey() && !e.isCtrlKey() && !e.isShiftKey()) {
-			if (e.getKeyCode() == 87) {
-				if (tabListBtn != null && tabListBtn.isVisible())
-					Events.postEvent(Events.ON_CLICK, tabListBtn, null);
-			}
-		}
-	}
+    private void syncShortcutTabScope(org.zkoss.zul.Tab tab) {
+    	ShortcutManager sm = ShortcutManager.getCurrent();
+    	if (sm == null)
+    		return;
+    	org.zkoss.zul.Tabpanel panel = tab != null ? tab.getLinkedPanel() : null;
+    	if (tab == null || tab.getIndex() == 0) {
+    		sm.setActiveTabScope(null, panel);
+    		return;
+    	}
+    	Component first = panel != null ? panel.getFirstChild() : null;
+    	ShortcutScope scope = (first instanceof InfoPanel) ? ShortcutScope.INFO : ShortcutScope.WINDOW;
+    	sm.setActiveTabScope(scope, panel);
+    }
 
     /**
      * Is show home button
@@ -725,6 +762,7 @@ public class WindowContainer extends AbstractUIPart implements EventListener<Eve
     	tabbox.setSelectedTab(tab); 
     	if (prevTab != null && prevTab != tab)
     		notifyTabDeselected(prevTab);
+    	syncShortcutTabScope(tab);
     }
 
     /**
@@ -831,14 +869,8 @@ public class WindowContainer extends AbstractUIPart implements EventListener<Eve
 	@Override
 	public void onEvent(Event event) throws Exception {
 		
-		if (event.getTarget() == tabbox && "onPageDetached".equals(event.getName())) {
-			try {
-				SessionManager.getSessionApplication().getKeylistener().removeEventListener(Events.ON_CTRL_KEY, this);
-			} catch (Exception e) {}
-		}else if (event.getTarget() == tabbox && "onPageAttached".equals(event.getName())) {
-			try {
-				SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, this);
-			} catch (Exception e) {}
+		if (event.getTarget() == tabbox && ("onPageDetached".equals(event.getName()) || "onPageAttached".equals(event.getName()))) {
+			return;
 		}else if (event instanceof OpenEvent && event.getTarget() instanceof Menupopup) {
 			if (((OpenEvent)event).isOpen()) {
 				Menupopup popup = (Menupopup) event.getTarget();
@@ -869,17 +901,6 @@ public class WindowContainer extends AbstractUIPart implements EventListener<Eve
 						}
 					}
 				}
-			}
-		}else if (Events.ON_CTRL_KEY.equals(event.getName())) {
-			KeyEvent keyEvent = (KeyEvent) event;
-			if (keyEvent.isAltKey() && keyEvent.getKeyCode() == KeyEvent.PAGE_DOWN
-					&& tabbox.getSelectedTab() != null && tabbox.getSelectedTab().getNextSibling() != null) {
-				setSelectedTab((org.zkoss.zul.Tab)tabbox.getSelectedTab().getNextSibling());
-				keyEvent.stopPropagation();
-			}else if (keyEvent.isAltKey() && keyEvent.getKeyCode() == KeyEvent.PAGE_UP
-					&& tabbox.getSelectedTab() != null && tabbox.getSelectedTab().getPreviousSibling() != null) {
-				setSelectedTab((org.zkoss.zul.Tab)tabbox.getSelectedTab().getPreviousSibling());
-				keyEvent.stopPropagation();
 			}
 		}
 		

@@ -41,7 +41,7 @@ import org.compiere.model.GridTab;
 import org.compiere.model.MSysConfig;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
-import org.zkforge.keylistener.Keylistener;
+import org.adempiere.webui.shortcut.ShortcutManager;
 import org.zkoss.zk.ui.Component;
 import org.zkoss.zk.ui.Executions;
 import org.zkoss.zk.ui.event.Event;
@@ -439,14 +439,14 @@ public class WQuickForm extends Window implements IQuickForm
 		if (tabLevel > 0)
 		{
 			adWinContent.getToolbar().setQuickFormTabHrchyLevel(tabLevel - 1);
-			Keylistener keyListener = SessionManager.getSessionApplication().getKeylistener();
-			keyListener.setCtrlKeys(keyListener.getCtrlKeys() + QuickGridView.CNTRL_KEYS);
 
-			// Add Key-listener of parent Quick Form
+			// Restore Key-listener of parent Quick Form
 			if (prevQGV != null)
 			{
 				adWinContent.onParentRecord();
-				SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, prevQGV);
+				ShortcutManager sm = ShortcutManager.getCurrent();
+				if (sm != null)
+					sm.activateQuickGridScope(prevQGV, prevQGV::onShortcutEvent);
 				// need to set focus on last focused row of parent Form.
 				Events.echoEvent(QuickGridView.EVENT_ON_PAGE_NAVIGATE, prevQGV, null);
 			}

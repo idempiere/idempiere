@@ -164,7 +164,8 @@ public class MUserPreference extends X_AD_UserPreference {
 					|| "CreatedBy".equals(colName)
 					|| "Updated".equals(colName)
 					|| "UpdatedBy".equals(colName)
-					|| "IsActive".equals(colName))) {
+					|| "IsActive".equals(colName)
+					|| COLUMNNAME_ShortcutKeys.equals(colName))) {
 				Env.setContext(getCtx(), colName, getPreference(colName));
 				Env.setContext(getCtx(), "P|" + colName, getPreference(colName));
 			}

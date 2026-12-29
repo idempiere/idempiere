@@ -46,7 +46,11 @@ import org.adempiere.webui.desktop.FavouriteController;
 import org.adempiere.webui.desktop.IDesktop;
 import org.adempiere.webui.session.SessionContextListener;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.adempiere.webui.sso.filter.SSOWebUIFilter;
+import org.adempiere.webui.window.WKeyboardShortcuts;
 import org.adempiere.webui.theme.ITheme;
 import org.adempiere.webui.theme.ThemeManager;
 import org.adempiere.webui.util.BrowserToken;
@@ -136,6 +140,9 @@ public class AdempiereWebUI extends Window implements EventListener<Event>, IWeb
 
 	/** Global key listener */
 	private Keylistener keyListener;
+
+	/** Desktop keyboard shortcut manager */
+	private ShortcutManager shortcutManager;
 
 	private static final CLogger logger = CLogger.getCLogger(AdempiereWebUI.class);
 
@@ -342,12 +349,18 @@ public class AdempiereWebUI extends Window implements EventListener<Event>, IWeb
     	userPreferences = MUserPreference.getUserPreference(Env.getAD_User_ID(ctx), Env.getAD_Client_ID(ctx));
     	userPreferences.fillPreferences();
 
-    	// Setup global key listener
+    	// Setup global key listener and shortcut manager
 		keyListener = new Keylistener();
 		keyListener.setPage(this.getPage());
-		// do not listen for Q because Alt+Q is used by Mac for other purposes
+		// Keep legacy ctrlKeys populated for backward compatibility with third-party ON_CTRL_KEY plugins
+		// (dormant on the client unless a legacy ON_CTRL_KEY listener is attached)
 		keyListener.setCtrlKeys("@a@c@d@e@f@g@h@j@l@m@n@o@p@r@s@t@w@x@z@#left@#right@#up@#down@#home@#end#enter^u@u@#pgdn@#pgup$#f2^#f2");
 		keyListener.setAutoBlur(false);
+		shortcutManager = new ShortcutManager(keyListener);
+		shortcutManager.registerHandler(ShortcutScope.GLOBAL, this, ShortcutRegistry.DESKTOP_SHORTCUTS_HELP, evt -> {
+			WKeyboardShortcuts.openDialog();
+			return true;
+		});
 		
 		//create IDesktop instance
 		IDesktop appDesktop = createDesktop();
@@ -473,10 +486,17 @@ public class AdempiereWebUI extends Window implements EventListener<Event>, IWeb
 
 	/**
      * @return key listener
+     * @deprecated Use {@link #getShortcutManager()} instead.
      */
+    @Deprecated(since = "14", forRemoval = false)
     @Override
 	public Keylistener getKeylistener() {
     	return keyListener;
+    }
+
+    @Override
+    public ShortcutManager getShortcutManager() {
+    	return shortcutManager;
     }
 
     /**
