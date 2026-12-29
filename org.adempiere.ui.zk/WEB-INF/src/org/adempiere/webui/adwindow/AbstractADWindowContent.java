@@ -85,6 +85,7 @@ import org.adempiere.webui.panel.action.ReportAction;
 import org.adempiere.webui.part.AbstractUIPart;
 import org.adempiere.webui.part.ITabOnSelectHandler;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutManager;
 import org.adempiere.webui.util.ZKUpdateUtil;
 import org.adempiere.webui.window.CustomizeGridViewDialog;
 import org.adempiere.webui.window.Dialog;
@@ -1590,11 +1591,13 @@ public abstract class AbstractADWindowContent extends AbstractUIPart implements 
 			return;
 
 		statusBarQF = new StatusBar();
-		// Remove Key-listener of parent Quick Form
+		// Deactivate key-listener of parent Quick Form
 		int tabLevel = getToolbar().getQuickFormTabHrchyLevel();
 		if (tabLevel > 0 && getCurrQGV() != null)
 		{
-			SessionManager.getSessionApplication().getKeylistener().removeEventListener(Events.ON_CTRL_KEY, getCurrQGV());
+			ShortcutManager sm = ShortcutManager.getCurrent();
+			if (sm != null)
+				sm.deactivateQuickGridScope(getCurrQGV());
 		}
 
 		WQuickForm form = new WQuickForm(this, m_onlyCurrentRows, m_onlyCurrentDays);

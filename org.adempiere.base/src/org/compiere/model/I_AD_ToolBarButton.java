@@ -22,7 +22,7 @@ import org.compiere.util.KeyNamePair;
 
 /** Generated Interface for AD_ToolBarButton
  *  @author iDempiere (generated) 
- *  @version Release 13
+ *  @version Release 14
  */
 public interface I_AD_ToolBarButton 
 {
@@ -336,6 +336,19 @@ public interface I_AD_ToolBarButton
  lowest number comes first
 	  */
 	public int getSeqNo();
+
+    /** Column name ShortcutKey */
+    public static final String COLUMNNAME_ShortcutKey = "ShortcutKey";
+
+	/** Set Shortcut Key.
+	  * Default keyboard shortcut combination (e.g. alt+s, ctrl+shift+k)
+	  */
+	public void setShortcutKey (String ShortcutKey);
+
+	/** Get Shortcut Key.
+	  * Default keyboard shortcut combination (e.g. alt+s, ctrl+shift+k)
+	  */
+	public String getShortcutKey();
 
     /** Column name Updated */
     public static final String COLUMNNAME_Updated = "Updated";

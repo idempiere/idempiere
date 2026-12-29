@@ -78,6 +78,10 @@ import org.adempiere.webui.event.ZoomEvent;
 import org.adempiere.webui.panel.ADForm;
 import org.adempiere.webui.panel.StatusBarPanel;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutEvent;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.adempiere.webui.theme.ThemeManager;
 import org.adempiere.webui.util.IServerPushCallback;
 import org.adempiere.webui.util.Icon;
@@ -140,7 +144,6 @@ import org.zkoss.zk.ui.Page;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
-import org.zkoss.zk.ui.event.KeyEvent;
 import org.zkoss.zk.ui.ext.render.DynamicMedia;
 import org.zkoss.zk.ui.util.Clients;
 import org.zkoss.zul.Borderlayout;
@@ -338,7 +341,12 @@ public class ZkReportViewer extends Window implements EventListener<Event>, IRep
 				m_ctx = m_reportEngine.getCtx();
 				init();
 				dynInit();
-				SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, this);
+				ShortcutManager sm = ShortcutManager.getCurrent();
+				if (sm != null) {
+					sm.registerHandler(ShortcutScope.WINDOW, this,
+							java.util.Set.of(ShortcutRegistry.WINDOW_CLOSE, ShortcutRegistry.SYSTEM_ESCAPE),
+							this::onShortcutEvent);
+				}
 				addEventListener(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this);
 			}
 			catch(Exception e)
@@ -354,7 +362,10 @@ public class ZkReportViewer extends Window implements EventListener<Event>, IRep
 	public void onPageDetached(Page page) {
 		super.onPageDetached(page);
 		try {
-			SessionManager.getSessionApplication().getKeylistener().removeEventListener(Events.ON_CTRL_KEY, this);
+			ShortcutManager sm = ShortcutManager.getCurrent();
+			if (sm != null) {
+				sm.unregisterHandler(this);
+			}
 			removeEventListener(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this);
 		} catch (Exception e) {}
 		cleanUp();
@@ -1147,11 +1158,7 @@ public class ZkReportViewer extends Window implements EventListener<Event>, IRep
 		else if (event.getName().equals(ON_RENDER_REPORT_EVENT))
 		{
 			onRenderReportEvent();
-        } else if (event.getName().equals(Events.ON_CTRL_KEY)) {
-        	KeyEvent keyEvent = (KeyEvent) event;
-        	if (LayoutUtils.isReallyVisible(this))
-	        	this.onCtrlKeyEvent(keyEvent);
-		}
+        }
         else if (event.getTarget() instanceof ProcessModalDialog)
         {
 			if(DialogEvents.ON_WINDOW_CLOSE.equals(event.getName()))
@@ -1194,14 +1201,18 @@ public class ZkReportViewer extends Window implements EventListener<Event>, IRep
 	 * Handle key event
 	 * @param keyEvent
 	 */
-	private void onCtrlKeyEvent(KeyEvent keyEvent) {
-		if ((keyEvent.isAltKey() && keyEvent.getKeyCode() == 0x58)	// Alt-X
-				|| (keyEvent.getKeyCode() == 0x1B && isUseEscForTabClosing)) {	// ESC
+	private boolean onShortcutEvent(ShortcutEvent event) {
+		if (!LayoutUtils.isReallyVisible(this))
+			return false;
+		String actionId = event.getActionId();
+		if (ShortcutRegistry.WINDOW_CLOSE.equals(actionId)
+				|| (ShortcutRegistry.SYSTEM_ESCAPE.equals(actionId) && isUseEscForTabClosing)) {
 			if (m_WindowNo > 0) {
-				keyEvent.stopPropagation();
 				SessionManager.getAppDesktop().closeWindow(m_WindowNo);
+				return true;
 			}
 		}
+		return false;
 	}
 
 	/**

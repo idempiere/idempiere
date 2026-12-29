@@ -13,6 +13,7 @@
 package org.adempiere.webui;
 
 import org.adempiere.webui.desktop.IDesktop;
+import org.adempiere.webui.shortcut.ShortcutManager;
 import org.adempiere.webui.util.UserPreference;
 import org.compiere.model.MUser;
 import org.zkforge.keylistener.Keylistener;
@@ -66,8 +67,18 @@ public interface IWebClient {
 	/**
 	 * Get global key listener
 	 * @return {@link Keylistener}
+	 * @deprecated Use {@link #getShortcutManager()} instead.
 	 */
+	@Deprecated(since = "14", forRemoval = false)
 	public abstract Keylistener getKeylistener();
+
+	/**
+	 * Get desktop keyboard shortcut manager
+	 * @return {@link ShortcutManager}
+	 */
+	default ShortcutManager getShortcutManager() {
+		return null;
+	}
 	
 	/**
 	 * Get current ClientInfo

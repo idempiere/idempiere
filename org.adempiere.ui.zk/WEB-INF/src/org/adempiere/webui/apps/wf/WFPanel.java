@@ -24,6 +24,10 @@ import org.adempiere.webui.desktop.IDesktop;
 import org.adempiere.webui.panel.IHelpContext;
 import org.adempiere.webui.part.WindowContainer;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutEvent;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.adempiere.webui.util.ZKUpdateUtil;
 import org.compiere.apps.wf.WFGraphLayout;
 import org.compiere.apps.wf.WFNodeWidget;
@@ -40,7 +44,6 @@ import org.zkoss.zhtml.Tr;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
-import org.zkoss.zk.ui.event.KeyEvent;
 import org.zkoss.zul.Borderlayout;
 import org.zkoss.zul.Center;
 import org.zkoss.zul.Div;
@@ -80,7 +83,12 @@ public class WFPanel extends Borderlayout implements EventListener<Event>, IHelp
 		}
 		m_WindowNo = SessionManager.getAppDesktop().registerWindow(this);
 		setAttribute(IDesktop.WINDOWNO_ATTRIBUTE, m_WindowNo);	// for closing the window with shortcut
-		SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, this);
+		ShortcutManager sm = ShortcutManager.getCurrent();
+		if (sm != null) {
+			sm.registerHandler(ShortcutScope.WINDOW, this,
+					java.util.Set.of(ShortcutRegistry.WINDOW_CLOSE, ShortcutRegistry.SYSTEM_ESCAPE),
+					this::onShortcutEvent);
+		}
 		addEventListener(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this);
 	}	//	WFPanel
 
@@ -294,11 +302,6 @@ public class WFPanel extends Borderlayout implements EventListener<Event>, IHelp
 		else if (event.getName().equals(WindowContainer.ON_WINDOW_CONTAINER_SELECTION_CHANGED_EVENT)) {
     		SessionManager.getAppDesktop().updateHelpContext(X_AD_CtxHelp.CTXTYPE_Workflow, m_wf.getAD_Workflow_ID());
 		}
-		else if (event.getName().equals(Events.ON_CTRL_KEY)) {
-        	KeyEvent keyEvent = (KeyEvent) event;
-        	if (LayoutUtils.isReallyVisible(this))
-	        	this.onCtrlKeyEvent(keyEvent);
-		}
 		else if(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT.equals(event.getName())) {
         	IDesktop desktop = SessionManager.getAppDesktop();
         	if (m_WindowNo > 0 && desktop.isCloseTabWithShortcut())
@@ -333,11 +336,15 @@ public class WFPanel extends Borderlayout implements EventListener<Event>, IHelp
 	 * Handle shortcut key event
 	 * @param keyEvent
 	 */
-	private void onCtrlKeyEvent(KeyEvent keyEvent) {
-		if ((keyEvent.isAltKey() && keyEvent.getKeyCode() == 0x58)	// Alt-X
-				|| (keyEvent.getKeyCode() == 0x1B && isUseEscForTabClosing)) {	// ESC
-			keyEvent.stopPropagation();
+	private boolean onShortcutEvent(ShortcutEvent event) {
+		if (!LayoutUtils.isReallyVisible(this))
+			return false;
+		String actionId = event.getActionId();
+		if (ShortcutRegistry.WINDOW_CLOSE.equals(actionId)
+				|| (ShortcutRegistry.SYSTEM_ESCAPE.equals(actionId) && isUseEscForTabClosing)) {
 			Events.echoEvent(new Event(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this));
+			return true;
 		}
+		return false;
 	}
 }	//	WFPanel

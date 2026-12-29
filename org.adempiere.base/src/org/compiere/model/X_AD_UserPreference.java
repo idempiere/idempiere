@@ -30,7 +30,7 @@ public class X_AD_UserPreference extends PO implements I_AD_UserPreference, I_Pe
 	/**
 	 *
 	 */
-	private static final long serialVersionUID = 20261027L;
+	private static final long serialVersionUID = 20261229L;
 
     /** Standard Constructor */
     public X_AD_UserPreference (Properties ctx, int AD_UserPreference_ID, String trxName)
@@ -400,6 +400,22 @@ public class X_AD_UserPreference extends PO implements I_AD_UserPreference, I_Pe
 	public String getMigrationScriptComment()
 	{
 		return (String)get_Value(COLUMNNAME_MigrationScriptComment);
+	}
+
+	/** Set Keyboard Shortcuts.
+		@param ShortcutKeys JSON map of customized keyboard shortcut overrides
+	*/
+	public void setShortcutKeys (String ShortcutKeys)
+	{
+		set_Value (COLUMNNAME_ShortcutKeys, ShortcutKeys);
+	}
+
+	/** Get Keyboard Shortcuts.
+		@return JSON map of customized keyboard shortcut overrides
+	  */
+	public String getShortcutKeys()
+	{
+		return (String)get_Value(COLUMNNAME_ShortcutKeys);
 	}
 
 	/** Set Toggle on Double Click.

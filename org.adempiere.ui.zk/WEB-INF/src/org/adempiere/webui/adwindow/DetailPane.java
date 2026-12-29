@@ -46,6 +46,10 @@ import org.adempiere.webui.component.ToolBar;
 import org.adempiere.webui.component.ToolBarButton;
 import org.adempiere.webui.component.Window;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutEvent;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.adempiere.webui.theme.ThemeManager;
 import org.adempiere.webui.util.Icon;
 import org.adempiere.webui.util.ZKUpdateUtil;
@@ -69,7 +73,6 @@ import org.zkoss.zk.ui.Page;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
-import org.zkoss.zk.ui.event.KeyEvent;
 import org.zkoss.zk.ui.sys.ExecutionCtrl;
 import org.zkoss.zk.ui.util.Clients;
 import org.zkoss.zul.A;
@@ -356,7 +359,7 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 					onNew();
 			}
 		});
-		button.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "SaveCreate")) + "    Shift+Alt+N");
+		bindDetailTooltip(button, ShortcutRegistry.WINDOW_DETAIL_NEW, Util.cleanAmp(Msg.getMsg(Env.getCtx(), "SaveCreate")));
 		buttons.put(BTN_NEW_ID.substring(3, BTN_NEW_ID.length()), button);
 		
 		button = new ToolBarButton();
@@ -372,7 +375,7 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 					onEdit(true);	
 			}
 		});
-		button.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "EditRecord")) + "    Shift+Alt+E");
+		bindDetailTooltip(button, ShortcutRegistry.WINDOW_DETAIL_EDIT, Util.cleanAmp(Msg.getMsg(Env.getCtx(), "EditRecord")));
         buttons.put(BTN_EDIT_ID.substring(3, BTN_EDIT_ID.length()), button);
 
 		button = new ToolBarButton();
@@ -390,7 +393,7 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 				}
 			}
 		});
-		button.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "Delete")) + "    Shift+Alt+D");
+		bindDetailTooltip(button, ShortcutRegistry.WINDOW_DETAIL_DELETE, Util.cleanAmp(Msg.getMsg(Env.getCtx(), "Delete")));
         buttons.put(BTN_DELETE_ID.substring(3, BTN_DELETE_ID.length()), button);
 
 		button = new ToolBarButton();
@@ -408,7 +411,7 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 				}
 			}
 		});
-		button.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "Save")) + "    Shift+Alt+S");
+		bindDetailTooltip(button, ShortcutRegistry.WINDOW_DETAIL_SAVE, Util.cleanAmp(Msg.getMsg(Env.getCtx(), "Save")));
         buttons.put(BTN_SAVE_ID.substring(3, BTN_SAVE_ID.length()), button);
 		
 		if (!tabPanel.getGridTab().isSortTab()) {
@@ -425,7 +428,7 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 						onProcess(event.getTarget());
 				}
 			});
-			button.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "Process")) + "    Shift+Alt+O");
+			bindDetailTooltip(button, ShortcutRegistry.WINDOW_DETAIL_PROCESS, Util.cleanAmp(Msg.getMsg(Env.getCtx(), "Process")));
 	        buttons.put(BTN_PROCESS_ID.substring(3, BTN_PROCESS_ID.length()), button);
 		}
 		
@@ -446,7 +449,7 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 				}
 			}
 		});
-		button.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "QuickForm")) + "    Shift+Alt+F");
+		bindDetailTooltip(button, ShortcutRegistry.WINDOW_DETAIL_QUICK_FORM, Util.cleanAmp(Msg.getMsg(Env.getCtx(), "QuickForm")));
 		buttons.put(BTN_QUICK_FORM_ID.substring(3, BTN_QUICK_FORM_ID.length()), button);
 		
 		// ADD Customize grid button
@@ -468,7 +471,7 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 			button.setImage(ThemeManager.getThemeResource(TOGGLE_IMAGE));
 		button.setId(BTN_TOGGLE_ID);
 		button.addEventListener(Events.ON_CLICK, e -> { if(e.getTarget().isVisible()) onToggle(e); });
-		button.setTooltiptext(Util.cleanAmp(Msg.getMsg(Env.getCtx(), "Toggle")) + "    Shift+Alt+T");
+		bindDetailTooltip(button, ShortcutRegistry.WINDOW_DETAIL_TOGGLE, Util.cleanAmp(Msg.getMsg(Env.getCtx(), "Toggle")));
 		buttons.put(BTN_TOGGLE_ID.substring(3, BTN_TOGGLE_ID.length()), button);
 
 		//Detail toolbar button configure at AD_ToolBarButton
@@ -519,12 +522,20 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 
 						ToolbarCustomButton toolbarCustomBtn = new ToolbarCustomButton(toolbarButton, btn, actionId, tabPanel.getGridTab().getWindowNo(), tabPanel.getGridTab().getTabNo());
 						tp.toolbarCustomButtons.put(btn, toolbarCustomBtn);
+						if (!Util.isEmpty(toolbarButton.getComponentName(), true)) {
+							bindDetailTooltip(btn, ShortcutRegistry.customDetailToolbarActionId(toolbarButton.getComponentName()), tooltiptext);
+						}
 
 						toolbar.appendChild(btn);
 					}
 				} else {
 					if (buttons.get(toolbarButton.getComponentName()) != null) {
-						toolbar.appendChild(buttons.get(toolbarButton.getComponentName()));
+						ToolBarButton stdBtn = buttons.get(toolbarButton.getComponentName());
+						if (!Util.isEmpty(toolbarButton.getShortcutKey(), true)
+								&& ShortcutRegistry.getStandardDetailActionId(toolbarButton.getComponentName()) == null) {
+							bindDetailTooltip(stdBtn, ShortcutRegistry.customDetailToolbarActionId(toolbarButton.getComponentName()), stdBtn.getTooltiptext());
+						}
+						toolbar.appendChild(stdBtn);
 						if (toolbarButton.isAddSeparator()) {
 							toolbar.appendChild(new Separator("vertical"));
 						}
@@ -843,10 +854,6 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 				return;
 			}
 			LayoutUtils.redraw(this);
-        } else if (event.getName().equals(Events.ON_CTRL_KEY)) {
-        	KeyEvent keyEvent = (KeyEvent) event;
-		if (LayoutUtils.isReallyVisible(this))
-	        	this.onCtrlKeyEvent(keyEvent);
 		}
 	}
 	
@@ -894,7 +901,10 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 		if (msgPopup != null)
 			msgPopup.detach();
 		try {
-			SessionManager.getSessionApplication().getKeylistener().removeEventListener(Events.ON_CTRL_KEY, this);
+			ShortcutManager sm = ShortcutManager.getCurrent();
+			if (sm != null) {
+				sm.unregisterHandler(this);
+			}
 		} catch (Exception e){}
 	}
 
@@ -902,7 +912,27 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 	public void onPageAttached(Page newpage, Page oldpage) {
 		super.onPageAttached(newpage, oldpage);
 		if (newpage != null) {
-			SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, this);
+			ShortcutManager sm = ShortcutManager.getCurrent();
+			if (sm != null) {
+				java.util.Set<String> ids = new java.util.HashSet<>(java.util.Set.of(
+						ShortcutRegistry.WINDOW_DETAIL_NEW,
+						ShortcutRegistry.WINDOW_DETAIL_TOGGLE,
+						ShortcutRegistry.WINDOW_DETAIL_EDIT,
+						ShortcutRegistry.WINDOW_DETAIL_SAVE,
+						ShortcutRegistry.WINDOW_DETAIL_DELETE,
+						ShortcutRegistry.WINDOW_DETAIL_PROCESS,
+						ShortcutRegistry.WINDOW_DETAIL_QUICK_FORM,
+						ShortcutRegistry.WINDOW_DETAIL_FIRST,
+						ShortcutRegistry.WINDOW_DETAIL_PREVIOUS,
+						ShortcutRegistry.WINDOW_DETAIL_NEXT,
+						ShortcutRegistry.WINDOW_DETAIL_LAST));
+				for (org.adempiere.webui.shortcut.ShortcutAction action : sm.getActions()) {
+					if (action.getActionId().startsWith(ShortcutRegistry.WINDOW_DETAIL_CUSTOM_PREFIX)) {
+						ids.add(action.getActionId());
+					}
+				}
+				sm.registerHandler(ShortcutScope.WINDOW, this, ids, this::onShortcutEvent);
+			}
 		}
 	}
 
@@ -1146,40 +1176,46 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 	}
 
     /**
-     * Handle shortcut key event
-     * @param keyEvent
+     * Handle semantic shortcut key event
+     * @param event
+     * @return true if handled
      */
-	private void onCtrlKeyEvent(KeyEvent keyEvent) {
+	private boolean onShortcutEvent(ShortcutEvent event) {
+		if (!LayoutUtils.isReallyVisible(this))
+			return false;
+		Tabpanel selected = getSelectedPanel();
+		if (selected == null)
+			return false;
+
 		ToolBarButton btn = null;
-		if (keyEvent.isAltKey() && !keyEvent.isCtrlKey() && keyEvent.isShiftKey()) { // Shift+Alt key
-			if (keyEvent.getKeyCode() == ADWindowToolbar.VK_N) { // Shift+Alt+N
-				btn = getSelectedPanel().getToolbarButton(BTN_NEW_ID);
-			} else if (keyEvent.getKeyCode() == ADWindowToolbar.VK_T) {
-				btn = getSelectedPanel().getToolbarButton(BTN_TOGGLE_ID);
-			} else if (keyEvent.getKeyCode() == KeyEvent.HOME) {
-				btn = getSelectedPanel().getRecordToolbar().btnFirst;
-			} else if (keyEvent.getKeyCode() == KeyEvent.END) {
-				btn = getSelectedPanel().getRecordToolbar().btnLast;
-			} else if (keyEvent.getKeyCode() == KeyEvent.LEFT) {
-				btn = getSelectedPanel().getRecordToolbar().btnPrevious;
-			} else if (keyEvent.getKeyCode() == KeyEvent.RIGHT) {
-				btn = getSelectedPanel().getRecordToolbar().btnNext;
-			} else if (keyEvent.getKeyCode() == KeyEvent.HOME) {
-				btn = getSelectedPanel().getRecordToolbar().btnFirst;
-			} else if (keyEvent.getKeyCode() == ADWindowToolbar.VK_E) {
-				btn = getSelectedPanel().getToolbarButton(BTN_EDIT_ID);
-			} else if (keyEvent.getKeyCode() == ADWindowToolbar.VK_S) {
-				btn = getSelectedPanel().getToolbarButton(BTN_SAVE_ID);
-			} else if (keyEvent.getKeyCode() == ADWindowToolbar.VK_D) {
-				btn = getSelectedPanel().getToolbarButton(BTN_DELETE_ID);
-			} else if (keyEvent.getKeyCode() == ADWindowToolbar.VK_O) {
-				btn = getSelectedPanel().getToolbarButton(BTN_PROCESS_ID);
-			} else if (keyEvent.getKeyCode() == ADWindowToolbar.VK_F) {
-				btn = getSelectedPanel().getToolbarButton(BTN_QUICK_FORM_ID);
-			}
-		} 
+		String actionId = event.getActionId();
+		if (ShortcutRegistry.WINDOW_DETAIL_NEW.equals(actionId)) {
+			btn = selected.getToolbarButton(BTN_NEW_ID);
+		} else if (ShortcutRegistry.WINDOW_DETAIL_TOGGLE.equals(actionId)) {
+			btn = selected.getToolbarButton(BTN_TOGGLE_ID);
+		} else if (ShortcutRegistry.WINDOW_DETAIL_FIRST.equals(actionId)) {
+			btn = selected.getRecordToolbar().btnFirst;
+		} else if (ShortcutRegistry.WINDOW_DETAIL_LAST.equals(actionId)) {
+			btn = selected.getRecordToolbar().btnLast;
+		} else if (ShortcutRegistry.WINDOW_DETAIL_PREVIOUS.equals(actionId)) {
+			btn = selected.getRecordToolbar().btnPrevious;
+		} else if (ShortcutRegistry.WINDOW_DETAIL_NEXT.equals(actionId)) {
+			btn = selected.getRecordToolbar().btnNext;
+		} else if (ShortcutRegistry.WINDOW_DETAIL_EDIT.equals(actionId)) {
+			btn = selected.getToolbarButton(BTN_EDIT_ID);
+		} else if (ShortcutRegistry.WINDOW_DETAIL_SAVE.equals(actionId)) {
+			btn = selected.getToolbarButton(BTN_SAVE_ID);
+		} else if (ShortcutRegistry.WINDOW_DETAIL_DELETE.equals(actionId)) {
+			btn = selected.getToolbarButton(BTN_DELETE_ID);
+		} else if (ShortcutRegistry.WINDOW_DETAIL_PROCESS.equals(actionId)) {
+			btn = selected.getToolbarButton(BTN_PROCESS_ID);
+		} else if (ShortcutRegistry.WINDOW_DETAIL_QUICK_FORM.equals(actionId)) {
+			btn = selected.getToolbarButton(BTN_QUICK_FORM_ID);
+		} else if (actionId != null && actionId.startsWith(ShortcutRegistry.WINDOW_DETAIL_CUSTOM_PREFIX)) {
+			String compName = actionId.substring(ShortcutRegistry.WINDOW_DETAIL_CUSTOM_PREFIX.length());
+			btn = selected.getToolbarButton("Btn" + compName);
+		}
 		if (btn != null) {
-			keyEvent.stopPropagation();
 			if (!btn.isDisabled() && btn.isVisible()) {
 				Events.sendEvent(btn, new Event(Events.ON_CLICK, btn));
 				//client side script to close combobox popup
@@ -1187,6 +1223,16 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 						"zWatch.fire('onFloatUp', w);})()";
 				Clients.response(new AuScript(script));
 			}
+			return true;
+		}
+		return false;
+	}
+
+	private static void bindDetailTooltip(HtmlBasedComponent comp, String actionId, String baseTooltip) {
+		comp.setTooltiptext(baseTooltip);
+		ShortcutManager sm = ShortcutManager.getCurrent();
+		if (sm != null) {
+			sm.bindTooltip(comp, actionId, baseTooltip);
 		}
 	}
 
@@ -1409,14 +1455,14 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 		private RecordToolbar(GridTab gridTab) {
 			this.gridTab = gridTab;
 			btnFirst = createButton("First", "First", "First");
-			btnFirst.setTooltiptext(btnFirst.getTooltiptext()+"    Shift+Alt+Home");
+			bindDetailTooltip(btnFirst, ShortcutRegistry.WINDOW_DETAIL_FIRST, btnFirst.getTooltiptext());
 			appendChild(btnFirst);
 			btnFirst.addEventListener(Events.ON_CLICK, e -> {
 				Event ne = new Event(DetailPane.ON_RECORD_NAVIGATE_EVENT, this, "first");
 				Events.sendEvent(this, ne);
 			});
 	        btnPrevious = createButton("Previous", "Previous", "Previous");
-	        btnPrevious.setTooltiptext(btnPrevious.getTooltiptext()+"    Shift+Alt+Left");
+	        bindDetailTooltip(btnPrevious, ShortcutRegistry.WINDOW_DETAIL_PREVIOUS, btnPrevious.getTooltiptext());
 	        appendChild(btnPrevious);
 	        btnPrevious.addEventListener(Events.ON_CLICK, e -> {
 				Event ne = new Event(DetailPane.ON_RECORD_NAVIGATE_EVENT, this, "previous");
@@ -1440,14 +1486,14 @@ public class DetailPane extends Panel implements EventListener<Event>, IdSpace {
 	        btnRecordInfo.setStyle("float: none; display: inline-flex; width: auto;");
 	        appendChild(btnRecordInfo);
 	        btnNext = createButton("Next", "Next", "Next");
-	        btnNext.setTooltiptext(btnNext.getTooltiptext()+"    Shift+Alt+Right");
+	        bindDetailTooltip(btnNext, ShortcutRegistry.WINDOW_DETAIL_NEXT, btnNext.getTooltiptext());
 	        btnNext.addEventListener(Events.ON_CLICK, e -> {
 				Event ne = new Event(DetailPane.ON_RECORD_NAVIGATE_EVENT, this, "next");
 				Events.sendEvent(this, ne);
 			});
 	        appendChild(btnNext);
 	        btnLast = createButton("Last", "Last", "Last");
-	        btnLast.setTooltiptext(btnLast.getTooltiptext()+"    Shift+Alt+End");
+	        bindDetailTooltip(btnLast, ShortcutRegistry.WINDOW_DETAIL_LAST, btnLast.getTooltiptext());
 	        btnLast.addEventListener(Events.ON_CLICK, e -> {
 				Event ne = new Event(DetailPane.ON_RECORD_NAVIGATE_EVENT, this, "last");
 				Events.sendEvent(this, ne);

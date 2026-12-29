@@ -179,6 +179,23 @@ public class ClientInfo implements Serializable {
 	}
 	
 	/**
+	 * Is client browser running on macOS
+	 * @return true if userAgent indicates macOS desktop
+	 */
+	public static boolean isMac() {
+		if (SessionManager.getSessionApplication() == null) {
+			return false;
+		}
+		ClientInfo info = get();
+		if (info == null || info.userAgent == null) {
+			return false;
+		}
+		String ua = info.userAgent;
+		return (ua.contains("Macintosh") || ua.contains("Mac OS X"))
+				&& !ua.contains("iPhone") && !ua.contains("iPad") && !ua.contains("iPod");
+	}
+
+	/**
 	 * Is screen orientation portrait
 	 * @return true if screen orientation is portrait, false otherwise
 	 */

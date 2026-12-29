@@ -64,6 +64,7 @@ public class WPreference extends WQuickEntry implements EventListener<Event>, Va
 	private WYesNoEditor 	logMigrationScript;
 	private WGadgets 		gadgets;
 	private A 				addgadgets;
+	private A 				keyboardShortcuts;
 	private A 				morePreferences;
 	private A 				myProfile;
 	private MUserPreference preferences = null;
@@ -127,6 +128,7 @@ public class WPreference extends WQuickEntry implements EventListener<Event>, Va
 		this.appendChild(getMorePreferences());
 		this.appendChild(getMyProfile());
 		this.appendChild(getGadgets());
+		this.appendChild(getKeyboardShortcuts());
 
 		if (Env.getAD_Client_ID(Env.getCtx()) <= 20 && Env.getAD_User_ID(Env.getCtx()) <= 102) {
 			this.appendChild(new Space());
@@ -202,6 +204,9 @@ public class WPreference extends WQuickEntry implements EventListener<Event>, Va
 				gadgets.setAttribute(Window.MODE_KEY, Mode.HIGHLIGHTED);
 				AEnv.showWindow(gadgets);
 				gadgets.focus();
+			} else if (com == keyboardShortcuts) {
+				WKeyboardShortcuts.openDialog();
+				this.detach();
 			} else if (com == morePreferences) {
 				AEnv.zoom(MUserPreference.Table_ID, recordId);
 				this.detach();
@@ -294,6 +299,19 @@ public class WPreference extends WQuickEntry implements EventListener<Event>, Va
 				div.appendChild(myProfile);
 		}
 
+		return div;
+	}
+
+	/**
+	 * @return the Div which allow to open the Keyboard Shortcuts dialog
+	 */
+	protected Div getKeyboardShortcuts() {
+		Div div = new Div();
+		div.setStyle(LINE_DIV_STYLE);
+		keyboardShortcuts = new A();
+		keyboardShortcuts.setLabel(Msg.translate(Env.getCtx(), "KeyboardShortcuts"));
+		keyboardShortcuts.addEventListener(Events.ON_CLICK, this);
+		div.appendChild(keyboardShortcuts);
 		return div;
 	}
 

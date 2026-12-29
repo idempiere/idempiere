@@ -37,6 +37,10 @@ import org.adempiere.webui.util.Icon;
 import org.adempiere.webui.window.WRecordInfo;
 import org.compiere.model.DataStatusEvent;
 import org.compiere.model.GridTab;
+import org.adempiere.webui.shortcut.ShortcutEvent;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.compiere.model.MRole;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
@@ -48,7 +52,6 @@ import org.zkoss.zk.ui.Page;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
-import org.zkoss.zk.ui.event.KeyEvent;
 import org.zkoss.zk.ui.event.OpenEvent;
 import org.zkoss.zk.ui.util.Clients;
 import org.zkoss.zul.A;
@@ -174,10 +177,8 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 		ToolBar toolbar = new ToolBar();
 		toolbarContainer.appendChild(toolbar);		
 		btnFirst = createButton("First", "First", "First");
-		btnFirst.setTooltiptext(btnFirst.getTooltiptext()+"    Alt+Home");
 		toolbar.appendChild(btnFirst);
         btnPrevious = createButton("Previous", "Previous", "Previous");
-        btnPrevious.setTooltiptext(btnPrevious.getTooltiptext()+"    Alt+Left");
         toolbar.appendChild(btnPrevious);
         btnRecordInfo = new ToolBarButton();
         btnRecordInfo.setLabel("");
@@ -193,17 +194,24 @@ public class BreadCrumb extends Div implements EventListener<Event> {
         String switcherLabel = Msg.getMsg(Env.getCtx(), "JumpToRecord");
         if (Util.isEmpty(switcherLabel, true) || "JumpToRecord".equals(switcherLabel))
         	switcherLabel = "Jump to Record";
-        btnRecordSwitcher.setTooltiptext(Util.cleanAmp(switcherLabel) + "    Alt+J");
+        String baseSwitcherTip = Util.cleanAmp(switcherLabel);
+        btnRecordSwitcher.setTooltiptext(baseSwitcherTip);
         btnRecordSwitcher.setTabindex(0);
         btnRecordSwitcher.setDisabled(true);
         btnRecordSwitcher.addEventListener(Events.ON_CLICK, this);
         toolbar.appendChild(btnRecordSwitcher);
         btnNext = createButton("Next", "Next", "Next");
-        btnNext.setTooltiptext(btnNext.getTooltiptext()+"    Alt+Right");
         toolbar.appendChild(btnNext);
         btnLast = createButton("Last", "Last", "Last");
-        btnLast.setTooltiptext(btnLast.getTooltiptext()+"    Alt+End");
         toolbar.appendChild(btnLast);
+        ShortcutManager sm = ShortcutManager.getCurrent();
+        if (sm != null) {
+        	sm.bindTooltip(btnFirst, ShortcutRegistry.WINDOW_NAV_FIRST, btnFirst.getTooltiptext());
+        	sm.bindTooltip(btnPrevious, ShortcutRegistry.WINDOW_NAV_PREVIOUS, btnPrevious.getTooltiptext());
+        	sm.bindTooltip(btnRecordSwitcher, ShortcutRegistry.WINDOW_NAV_RECORD_SWITCHER, baseSwitcherTip);
+        	sm.bindTooltip(btnNext, ShortcutRegistry.WINDOW_NAV_NEXT, btnNext.getTooltiptext());
+        	sm.bindTooltip(btnLast, ShortcutRegistry.WINDOW_NAV_LAST, btnLast.getTooltiptext());
+        }
 
 		setClientAttribute(AdempiereWebUI.WIDGET_INSTANCE_NAME, "breadcrumb");
 		
@@ -550,41 +558,6 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 					closeParentContextPopup();
 				}
 			}
-		} else if (event.getName().equals(Events.ON_CTRL_KEY)) {
-			if (!LayoutUtils.isReallyVisible(this)) return;
-
-			// If Quick form is opened then prevent navigation keyEvent
-			if (windowContent != null && windowContent.getOpenQuickFormTabs().size() > 0)
-				return;
-
-			if (windowContent != null && windowContent.isBlock())
-				return;
-			
-			KeyEvent keyEvent = (KeyEvent) event;
-			if (keyEvent.isAltKey()) {
-				if (keyEvent.getKeyCode() == KeyEvent.LEFT) {
-					if (toolbarListener != null) {
-						toolbarListener.onPrevious();
-					}
-				} else if (keyEvent.getKeyCode() == KeyEvent.RIGHT) {
-					if (toolbarListener != null) {
-						toolbarListener.onNext();
-					}
-				} else if (keyEvent.getKeyCode() == KeyEvent.HOME) {
-					if (toolbarListener != null) {
-						toolbarListener.onFirst();
-					}
-				} else if (keyEvent.getKeyCode() == KeyEvent.END) {
-					if (toolbarListener != null) {
-						toolbarListener.onLast();
-					}
-				} else if (!keyEvent.isCtrlKey() && !keyEvent.isShiftKey() && keyEvent.getKeyCode() == ADWindowToolbar.VK_J) {
-					if (toolbarContainer.isVisible() && btnRecordSwitcher != null && !btnRecordSwitcher.isDisabled()) {
-						keyEvent.stopPropagation();
-						openRecordSwitcher();
-					}
-				}
-			}
 		} else {
 			if (event.getTarget() instanceof BreadCrumbLink) {
 				parentHoverSeq++;
@@ -920,7 +893,10 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 		closeParentContextPopup();
 		
 		try {
-			SessionManager.getSessionApplication().getKeylistener().removeEventListener(Events.ON_CTRL_KEY, this);
+			ShortcutManager sm = ShortcutManager.getCurrent();
+			if (sm != null) {
+				sm.unregisterHandler(this);
+			}
 		} catch (Exception e){}
 	}
 
@@ -954,8 +930,56 @@ public class BreadCrumb extends Div implements EventListener<Event> {
 	public void onPageAttached(Page newpage, Page oldpage) {
 		super.onPageAttached(newpage, oldpage);
 		if (newpage != null) {
-			SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, this);
+			ShortcutManager sm = ShortcutManager.getCurrent();
+			if (sm != null) {
+				sm.registerHandler(ShortcutScope.WINDOW, this,
+						java.util.Set.of(
+								ShortcutRegistry.WINDOW_NAV_PREVIOUS,
+								ShortcutRegistry.WINDOW_NAV_NEXT,
+								ShortcutRegistry.WINDOW_NAV_FIRST,
+								ShortcutRegistry.WINDOW_NAV_LAST,
+								ShortcutRegistry.WINDOW_NAV_RECORD_SWITCHER),
+						this::onShortcutEvent);
+			}
 		}
+	}
+
+	private boolean onShortcutEvent(ShortcutEvent event) {
+		if (!LayoutUtils.isReallyVisible(this))
+			return false;
+		if (windowContent != null && windowContent.getOpenQuickFormTabs().size() > 0)
+			return false;
+		if (windowContent != null && windowContent.isBlock())
+			return false;
+
+		String actionId = event.getActionId();
+		if (ShortcutRegistry.WINDOW_NAV_PREVIOUS.equals(actionId)) {
+			if (toolbarListener != null) {
+				toolbarListener.onPrevious();
+				return true;
+			}
+		} else if (ShortcutRegistry.WINDOW_NAV_NEXT.equals(actionId)) {
+			if (toolbarListener != null) {
+				toolbarListener.onNext();
+				return true;
+			}
+		} else if (ShortcutRegistry.WINDOW_NAV_FIRST.equals(actionId)) {
+			if (toolbarListener != null) {
+				toolbarListener.onFirst();
+				return true;
+			}
+		} else if (ShortcutRegistry.WINDOW_NAV_LAST.equals(actionId)) {
+			if (toolbarListener != null) {
+				toolbarListener.onLast();
+				return true;
+			}
+		} else if (ShortcutRegistry.WINDOW_NAV_RECORD_SWITCHER.equals(actionId)) {
+			if (toolbarContainer.isVisible() && btnRecordSwitcher != null && !btnRecordSwitcher.isDisabled()) {
+				openRecordSwitcher();
+				return true;
+			}
+		}
+		return false;
 	}
 	
 	/**

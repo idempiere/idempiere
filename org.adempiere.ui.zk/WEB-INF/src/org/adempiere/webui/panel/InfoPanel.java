@@ -72,6 +72,10 @@ import org.adempiere.webui.info.InfoWindow;
 import org.adempiere.webui.part.ITabOnSelectHandler;
 import org.adempiere.webui.part.WindowContainer;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutEvent;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.adempiere.webui.util.ZKUpdateUtil;
 import org.adempiere.webui.window.Dialog;
 import org.compiere.minigrid.ColumnInfo;
@@ -115,7 +119,6 @@ import org.zkoss.zk.ui.Page;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
-import org.zkoss.zk.ui.event.KeyEvent;
 import org.zkoss.zk.ui.event.SelectEvent;
 import org.zkoss.zk.ui.util.Clients;
 import org.zkoss.zul.Comboitem;
@@ -2541,12 +2544,7 @@ public abstract class InfoPanel extends Window implements EventListener<Event>, 
 			else
 				SessionManager.getAppDesktop().updateHelpContext(X_AD_CtxHelp.CTXTYPE_Home, 0);
     	}
-        else if (event.getName().equals(Events.ON_CTRL_KEY))
-        {
-    		KeyEvent keyEvent = (KeyEvent) event;
-    		if (LayoutUtils.isReallyVisible(this))
-    			this.onCtrlKeyEvent(keyEvent);
-    	}else if (event.getName().equals(Events.ON_OK)){// on ok when focus at non parameter component. example grid result
+    	else if (event.getName().equals(Events.ON_OK)){// on ok when focus at non parameter component. example grid result
         	if (m_lookup && contentPanel.getSelectedIndex() >= 0){
     			// do nothing when parameter not change and at window mode, or at dialog mode but select no record    			
     			onOk();
@@ -2587,25 +2585,33 @@ public abstract class InfoPanel extends Window implements EventListener<Event>, 
     public static final int VK_ESCAPE         = 0x1B;
     
     /**
-     * Handle ON_CTRL_KEY event
-     * @param keyEvent
+     * Handle semantic shortcut event
+     * @param event
+     * @return true if handled
      */
-	private void onCtrlKeyEvent(KeyEvent keyEvent) {
-		if (keyEvent.isAltKey() && !keyEvent.isCtrlKey() && keyEvent.isShiftKey()) { // Shift+Alt
-			if (keyEvent.getKeyCode() == KeyEvent.DOWN) { // Shift+Alt+Down
-				// navigate to results
-				if (contentPanel.getRowCount() > 0) {
-					contentPanel.setFocus(true);
-					contentPanel.setSelectedIndex(0);
-				}
+	private boolean onShortcutEvent(ShortcutEvent event) {
+		if (!LayoutUtils.isReallyVisible(this))
+			return false;
+		String actionId = event.getActionId();
+		boolean isModalDialog = isLookup() || inModal() || inHighlighted();
+		if (ShortcutRegistry.INFO_FOCUS_RESULTS.equals(actionId)) {
+			if (contentPanel.getRowCount() > 0) {
+				contentPanel.setFocus(true);
+				contentPanel.setSelectedIndex(0);
 			}
-		} else if (keyEvent.getKeyCode() == VK_ENTER) { // Enter
-			// do nothing, let on_ok at infoWindo do, at this is too soon to get value from control, it's not bind
-		} else if ((keyEvent.isAltKey() && keyEvent.getKeyCode() == 0x58)	// Alt-X
-				|| (keyEvent.getKeyCode() == 0x1B && isUseEscForTabClosing)) {	// ESC
-			keyEvent.stopPropagation();
+			return true;
+		} else if (ShortcutRegistry.WINDOW_CLOSE.equals(actionId)) {
+			if (isModalDialog) {
+				onCancel();
+			} else {
+				Events.echoEvent(new Event(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this));
+			}
+			return true;
+		} else if (ShortcutRegistry.SYSTEM_ESCAPE.equals(actionId) && isUseEscForTabClosing && !isModalDialog) {
 			Events.echoEvent(new Event(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this));
+			return true;
 		}
+		return false;
 	}
 
     /**
@@ -3512,7 +3518,21 @@ public abstract class InfoPanel extends Window implements EventListener<Event>, 
 			else
 				SessionManager.getAppDesktop().updateHelpContext(X_AD_CtxHelp.CTXTYPE_Home, 0, this);
 		}
-		SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, this);
+		if (newpage != null) {
+			ShortcutManager sm = ShortcutManager.getCurrent();
+			if (sm != null) {
+				java.util.Set<String> ids = java.util.Set.of(
+						ShortcutRegistry.INFO_FOCUS_RESULTS,
+						ShortcutRegistry.WINDOW_CLOSE,
+						ShortcutRegistry.SYSTEM_ESCAPE);
+				if (isLookup() || inModal() || inHighlighted()) {
+					sm.pushModalScope(this);
+					sm.registerHandler(ShortcutScope.MODAL, this, ids, this::onShortcutEvent);
+				} else {
+					sm.registerHandler(ShortcutScope.INFO, this, ids, this::onShortcutEvent);
+				}
+			}
+		}
 		addEventListener(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this);
 	}
 
@@ -3522,9 +3542,11 @@ public abstract class InfoPanel extends Window implements EventListener<Event>, 
 		try {
 			removeEventListener(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this);
 
-			if (SessionManager.getSessionApplication() != null &&
-				SessionManager.getSessionApplication().getKeylistener() != null)
-				SessionManager.getSessionApplication().getKeylistener().removeEventListener(Events.ON_CTRL_KEY, this);
+			ShortcutManager sm = ShortcutManager.getCurrent();
+			if (sm != null) {
+				sm.popModalScope(this);
+				sm.unregisterHandler(this);
+			}
 			if (getFirstChild() != null)
 				saveWlistBoxColumnWidth(getFirstChild());
 			if (registerWindowNo && SessionManager.getAppDesktop() != null)

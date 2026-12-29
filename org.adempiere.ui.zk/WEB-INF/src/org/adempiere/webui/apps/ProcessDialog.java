@@ -39,6 +39,10 @@ import org.adempiere.webui.panel.ITabOnCloseHandler;
 import org.adempiere.webui.part.WindowContainer;
 import org.adempiere.webui.process.WProcessInfo;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutEvent;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.adempiere.webui.theme.ThemeManager;
 import org.adempiere.webui.util.Icon;
 import org.adempiere.webui.util.ZKUpdateUtil;
@@ -72,7 +76,6 @@ import org.zkoss.zk.ui.Page;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
-import org.zkoss.zk.ui.event.KeyEvent;
 import org.zkoss.zk.ui.util.Clients;
 import org.zkoss.zul.A;
 import org.zkoss.zul.Div;
@@ -184,7 +187,12 @@ public class ProcessDialog extends AbstractProcessDialog implements EventListene
 	public void onPageAttached(Page newpage, Page oldpage) {
 		super.onPageAttached(newpage, oldpage);
 		try {
-			SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, this);
+			ShortcutManager sm = ShortcutManager.getCurrent();
+			if (sm != null) {
+				sm.registerHandler(ShortcutScope.WINDOW, this,
+						java.util.Set.of(ShortcutRegistry.WINDOW_CLOSE, ShortcutRegistry.SYSTEM_ESCAPE),
+						this::onShortcutEvent);
+			}
 			addEventListener(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this);
 			
 			Component parentTab = this.getParent();
@@ -198,7 +206,10 @@ public class ProcessDialog extends AbstractProcessDialog implements EventListene
 	public void onPageDetached(Page page) {
 		super.onPageDetached(page);
 		try {
-			SessionManager.getSessionApplication().getKeylistener().removeEventListener(Events.ON_CTRL_KEY, this);
+			ShortcutManager sm = ShortcutManager.getCurrent();
+			if (sm != null) {
+				sm.unregisterHandler(this);
+			}
 			removeEventListener(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this);
 			SessionManager.getAppDesktop().unregisterWindow(m_WindowNo);
 		} catch (Exception e) {}
@@ -242,12 +253,7 @@ public class ProcessDialog extends AbstractProcessDialog implements EventListene
 					bOK.focus();
 				}
 			}
-        } else if (event.getName().equals(Events.ON_CTRL_KEY)) {
-        	KeyEvent keyEvent = (KeyEvent) event;
-        	if (LayoutUtils.isReallyVisible(this))
-	        	this.onCtrlKeyEvent(keyEvent);
-		} 
-        else if(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT.equals(event.getName())) {
+        } else if(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT.equals(event.getName())) {
         	IDesktop desktop = SessionManager.getAppDesktop();
         	if (m_WindowNo > 0 && desktop.isCloseTabWithShortcut())
         		desktop.closeWindow(m_WindowNo);
@@ -280,12 +286,16 @@ public class ProcessDialog extends AbstractProcessDialog implements EventListene
 	 * Handle shortcut key event
 	 * @param keyEvent
 	 */
-	private void onCtrlKeyEvent(KeyEvent keyEvent) {
-		if ((keyEvent.isAltKey() && keyEvent.getKeyCode() == 0x58)	// Alt-X
-				|| (keyEvent.getKeyCode() == 0x1B && isUseEscForTabClosing)) {	// ESC
-			keyEvent.stopPropagation();
+	private boolean onShortcutEvent(ShortcutEvent event) {
+		if (!LayoutUtils.isReallyVisible(this))
+			return false;
+		String actionId = event.getActionId();
+		if (ShortcutRegistry.WINDOW_CLOSE.equals(actionId)
+				|| (ShortcutRegistry.SYSTEM_ESCAPE.equals(actionId) && isUseEscForTabClosing)) {
 			Events.echoEvent(new Event(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this));
+			return true;
 		}
+		return false;
 	}
 
 	/**

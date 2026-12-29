@@ -26,6 +26,10 @@ import org.adempiere.webui.desktop.IDesktop;
 import org.adempiere.webui.exception.ApplicationException;
 import org.adempiere.webui.part.WindowContainer;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutEvent;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.adempiere.webui.util.ZKUpdateUtil;
 import org.compiere.model.GridTab;
 import org.compiere.model.MForm;
@@ -39,7 +43,6 @@ import org.zkoss.zk.ui.Page;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zk.ui.event.Events;
-import org.zkoss.zk.ui.event.KeyEvent;
 
 /**
  * Abstract base class for iDempiere Web UI custom form (AD_Form).
@@ -233,7 +236,12 @@ public abstract class ADForm extends Window implements EventListener<Event>, IHe
         		Env.setContext(Env.getCtx(), form.getWindowNo(), "IsSOTrx", isSOTrx);
 				form.init(adFormID, name);
 		    	form.setAttribute(IDesktop.WINDOWNO_ATTRIBUTE, form.getWindowNo());	// for closing the window with shortcut
-		    	SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, form);
+		    	ShortcutManager sm = ShortcutManager.getCurrent();
+		    	if (sm != null) {
+		    		sm.registerHandler(ShortcutScope.WINDOW, form,
+		    				java.util.Set.of(ShortcutRegistry.WINDOW_CLOSE, ShortcutRegistry.SYSTEM_ESCAPE),
+		    				form::onShortcutEvent);
+		    	}
 		    	form.addEventListener(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, form);
 				return form;
     		}
@@ -249,11 +257,6 @@ public abstract class ADForm extends Window implements EventListener<Event>, IHe
     {
 		if (event.getName().equals(WindowContainer.ON_WINDOW_CONTAINER_SELECTION_CHANGED_EVENT)) {
     		SessionManager.getAppDesktop().updateHelpContext(X_AD_CtxHelp.CTXTYPE_Form, getAdFormId());
-		}
-		else if (event.getName().equals(Events.ON_CTRL_KEY)) {
-        	KeyEvent keyEvent = (KeyEvent) event;
-        	if (LayoutUtils.isReallyVisible(this))
-	        	this.onCtrlKeyEvent(keyEvent);
 		}
 		else if(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT.equals(event.getName())) {
         	IDesktop desktop = SessionManager.getAppDesktop();
@@ -319,17 +322,25 @@ public abstract class ADForm extends Window implements EventListener<Event>, IHe
 	 * Handle shortcut key event
 	 * @param keyEvent
 	 */
-	private void onCtrlKeyEvent(KeyEvent keyEvent) {
-		if ((keyEvent.isAltKey() && keyEvent.getKeyCode() == 0x58)	// Alt-X
-				|| (keyEvent.getKeyCode() == 0x1B && isUseEscForTabClosing)) { 	// ESC
-			keyEvent.stopPropagation();
+	private boolean onShortcutEvent(ShortcutEvent event) {
+		if (!LayoutUtils.isReallyVisible(this))
+			return false;
+		String actionId = event.getActionId();
+		if (ShortcutRegistry.WINDOW_CLOSE.equals(actionId)
+				|| (ShortcutRegistry.SYSTEM_ESCAPE.equals(actionId) && isUseEscForTabClosing)) {
 			Events.echoEvent(new Event(IDesktop.ON_CLOSE_WINDOW_SHORTCUT_EVENT, this));
+			return true;
 		}
+		return false;
 	}
 
 	@Override
 	public void onPageDetached(Page page) {
 		super.onPageDetached(page);
+		ShortcutManager sm = ShortcutManager.getCurrent();
+		if (sm != null) {
+			sm.unregisterHandler(this);
+		}
 		if (m_WindowNo > 0)
 			Env.clearWinContext(m_WindowNo);
 	}

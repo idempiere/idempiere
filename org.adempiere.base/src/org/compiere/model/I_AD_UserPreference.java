@@ -231,6 +231,19 @@ public interface I_AD_UserPreference
 	/** Get Migration Script Comment	  */
 	public String getMigrationScriptComment();
 
+    /** Column name ShortcutKeys */
+    public static final String COLUMNNAME_ShortcutKeys = "ShortcutKeys";
+
+	/** Set Keyboard Shortcuts.
+	  * JSON map of customized keyboard shortcut overrides
+	  */
+	public void setShortcutKeys (String ShortcutKeys);
+
+	/** Get Keyboard Shortcuts.
+	  * JSON map of customized keyboard shortcut overrides
+	  */
+	public String getShortcutKeys();
+
     /** Column name ToggleOnDoubleClick */
     public static final String COLUMNNAME_ToggleOnDoubleClick = "ToggleOnDoubleClick";
 

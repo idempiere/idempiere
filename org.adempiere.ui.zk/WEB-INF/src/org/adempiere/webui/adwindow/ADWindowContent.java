@@ -32,14 +32,15 @@ import org.adempiere.webui.panel.IHelpContext;
 import org.adempiere.webui.panel.ITabOnCloseHandler;
 import org.adempiere.webui.part.WindowContainer;
 import org.adempiere.webui.session.SessionManager;
+import org.adempiere.webui.shortcut.ShortcutManager;
+import org.adempiere.webui.shortcut.ShortcutRegistry;
+import org.adempiere.webui.shortcut.ShortcutScope;
 import org.adempiere.webui.util.ZKUpdateUtil;
 import org.compiere.model.X_AD_CtxHelp;
 import org.compiere.util.CLogger;
 import org.zkoss.zk.ui.Component;
 import org.zkoss.zk.ui.Page;
 import org.zkoss.zk.ui.event.Event;
-import org.zkoss.zk.ui.event.Events;
-import org.zkoss.zk.ui.event.KeyEvent;
 import org.zkoss.zul.Div;
 import org.zkoss.zul.Tab;
 import org.zkoss.zul.Vlayout;
@@ -120,7 +121,18 @@ public class ADWindowContent extends AbstractADWindowContent
         	((Tabpanel)parent).setOnCloseHandler(handler);
         }
 
-        SessionManager.getSessionApplication().getKeylistener().addEventListener(Events.ON_CTRL_KEY, this);
+        ShortcutManager sm = ShortcutManager.getCurrent();
+        if (sm != null) {
+        	sm.registerHandler(ShortcutScope.WINDOW, layout, ShortcutRegistry.WINDOW_ENTER, evt -> {
+        		if (this.getComponent().getParent() != null && this.getComponent().getParent().isVisible()) {
+        			IADTabpanel panel = adTabbox.getSelectedTabpanel();
+        			if (panel != null && panel.onEnterKey()) {
+        				return true;
+        			}
+        		}
+        		return false;
+        	});
+        }
         
         layout.addEventListener(WindowContainer.ON_WINDOW_CONTAINER_SELECTION_CHANGED_EVENT, this);
         
@@ -148,19 +160,7 @@ public class ADWindowContent extends AbstractADWindowContent
 
 	@Override
     public void onEvent(Event event) {
-    	if (Events.ON_CTRL_KEY.equals(event.getName())) {
-    		KeyEvent keyEvent = (KeyEvent) event;
-    		//enter == 13
-    		if (keyEvent.getKeyCode() == 13 && this.getComponent().getParent().isVisible()) {
-    			IADTabpanel panel = adTabbox.getSelectedTabpanel();
-    			if (panel != null) {
-    				if (panel.onEnterKey()) {
-    					keyEvent.stopPropagation();
-    				}
-    			}
-    		}
-    	}
-    	else if (event.getName().equals(WindowContainer.ON_WINDOW_CONTAINER_SELECTION_CHANGED_EVENT)) {
+    	if (event.getName().equals(WindowContainer.ON_WINDOW_CONTAINER_SELECTION_CHANGED_EVENT)) {
     		SessionManager.getAppDesktop().updateHelpContext(X_AD_CtxHelp.CTXTYPE_Tab, adTabbox.getSelectedGridTab().getAD_Tab_ID());
     	}
     	else {
@@ -219,7 +219,10 @@ public class ADWindowContent extends AbstractADWindowContent
 		public void onPageDetached(Page page) {
 			super.onPageDetached(page);
 			try {
-				SessionManager.getSessionApplication().getKeylistener().removeEventListener(Events.ON_CTRL_KEY, content);
+				ShortcutManager sm = ShortcutManager.getCurrent();
+				if (sm != null) {
+					sm.unregisterHandler(content.layout);
+				}
 			} catch (Exception e){}
 			content.layout.removeEventListener(WindowContainer.ON_WINDOW_CONTAINER_SELECTION_CHANGED_EVENT, content);
 		}
