@@ -48,7 +48,14 @@ import org.junit.jupiter.api.Test;
 public class ComponentBlackListServiceTest {
 
 	private static final String TEST_COMPONENT = "org.idempiere.test.event.MyComponent";
-	private static final String PROTECTED_COMPONENT = "org.adempiere.base.event.EventManager";
+	private static final String[] PROTECTED_COMPONENTS = {
+			"org.adempiere.base.event.EventManager",
+			"org.adempiere.base.ds.DynamicServiceLocator",
+			"org.compiere.db.DB_PostgreSQL",
+			"org.compiere.db.DB_Oracle",
+			"org.idempiere.felix.webconsole.security.provider",
+			"org.idempiere.model.RequiredPluginValidator"
+	};
 
 	private File blacklistFile;
 	private boolean fileExistedBefore;
@@ -166,10 +173,13 @@ public class ComponentBlackListServiceTest {
 
 	@Test
 	void testGuardrailsForProtectedAndUnknownComponents() {
-		assertTrue(ComponentBlackListService.isProtectedComponent(PROTECTED_COMPONENT));
-		assertThrows(IllegalArgumentException.class,
-				() -> ComponentBlackListService.disableComponent(PROTECTED_COMPONENT, false),
-				"Protected EventManager component must not be disableable");
+		for (String protectedComponent : PROTECTED_COMPONENTS) {
+			assertTrue(ComponentBlackListService.isProtectedComponent(protectedComponent),
+					"Expected component to be protected: " + protectedComponent);
+			assertThrows(IllegalArgumentException.class,
+					() -> ComponentBlackListService.disableComponent(protectedComponent, false),
+					"Protected component must not be disableable: " + protectedComponent);
+		}
 
 		IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
 				() -> ComponentBlackListService.disableComponent("org.idempiere.test.event.MyComponet", false));

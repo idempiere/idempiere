@@ -68,7 +68,12 @@ public class ComponentBlackListService implements ServiceListener, BundleListene
 	private static final long PROMISE_TIMEOUT_MS = 5000L;
 
 	private static final Set<String> PROTECTED_COMPONENTS = Set.of(
-			"org.adempiere.base.event.EventManager"
+			"org.adempiere.base.event.EventManager",
+			"org.adempiere.base.ds.DynamicServiceLocator",
+			"org.compiere.db.DB_PostgreSQL",
+			"org.compiere.db.DB_Oracle",
+			"org.idempiere.felix.webconsole.security.provider",
+			"org.idempiere.model.RequiredPluginValidator"
 	);
 
 	private static final List<String> DEFAULT_FILE_HEADER = List.of(
