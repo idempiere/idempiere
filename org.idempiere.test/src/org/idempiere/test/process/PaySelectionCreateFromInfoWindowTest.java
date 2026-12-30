@@ -152,6 +152,112 @@ public class PaySelectionCreateFromInfoWindowTest extends AbstractTestCase {
 	}
 
 	/**
+	 * When multiple payment schedule installments of the same invoice are selected alongside a nonzero
+	 * custom invoice write-off, the write-off is applied once per invoice in lines and generated checks,
+	 * while write-off on another invoice is still retained.
+	 */
+	@Test
+	public void testWriteOffAppliedOncePerInvoiceAcrossSchedules() {
+		String writeOffSysConfigName = "PAYSELECTION_CUSTOM_INVOICEWRITEOFF_FUNCTION";
+		MSysConfig writeOffConfig = new Query(Env.getCtx(), MSysConfig.Table_Name,
+				"Name=? AND AD_Client_ID=? AND AD_Org_ID=0", getTrxName())
+				.setParameters(writeOffSysConfigName, getAD_Client_ID())
+				.setOnlyActiveRecords(true)
+				.first();
+		if (writeOffConfig == null) {
+			writeOffConfig = new MSysConfig(Env.getCtx(), 0, getTrxName());
+			writeOffConfig.setAD_Org_ID(0);
+			writeOffConfig.setName(writeOffSysConfigName);
+			writeOffConfig.setEntityType("U");
+			writeOffConfig.setConfigurationLevel(MSysConfig.CONFIGURATIONLEVEL_Client);
+		}
+		// SIGN(C_Invoice_ID) returns 1 on both PostgreSQL and Oracle without requiring DDL
+		writeOffConfig.setValue("SIGN");
+		writeOffConfig.saveEx();
+
+		MInvoice invoice1 = createCompletedVendorInvoice(new BigDecimal("100"), DictionaryIDs.C_PaymentTerm.FIFTY_IMMEDIATE_FIFTY_30DAYS.id);
+		List<MInvoicePaySchedule> schedules = new Query(Env.getCtx(), MInvoicePaySchedule.Table_Name,
+				"C_Invoice_ID=?", getTrxName())
+				.setParameters(invoice1.getC_Invoice_ID())
+				.setOrderBy(MInvoicePaySchedule.COLUMNNAME_C_InvoicePaySchedule_ID)
+				.list();
+		assertEquals(2, schedules.size(), "Expected 2 invoice pay schedule lines");
+		MInvoicePaySchedule schedule1 = schedules.get(0);
+		MInvoicePaySchedule schedule2 = schedules.get(1);
+
+		MInvoice invoice2 = createCompletedVendorInvoice(new BigDecimal("40"));
+
+		ProcessInfo pi = runProcess(
+				List.of(schedule1.getC_InvoicePaySchedule_ID(), schedule2.getC_InvoicePaySchedule_ID(), -invoice2.getC_Invoice_ID()),
+				MInvoice.PAYMENTRULE_Check, "Y", "Y");
+		assertFalse(pi.isError(), pi.getSummary());
+
+		int paySelectionID = DB.getSQLValueEx(getTrxName(),
+				"SELECT MAX(C_PaySelection_ID) FROM C_PaySelectionLine WHERE C_Invoice_ID=?", invoice1.getC_Invoice_ID());
+		assertTrue(paySelectionID > 0, "Payment selection lines not created");
+
+		List<MPaySelectionLine> lines = new Query(Env.getCtx(), MPaySelectionLine.Table_Name,
+				MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
+				.setParameters(paySelectionID)
+				.setOrderBy(MPaySelectionLine.COLUMNNAME_Line)
+				.list();
+		assertEquals(3, lines.size(), "Expected 3 payment selection lines (2 schedules + 1 second invoice)");
+
+		List<MPaySelectionCheck> checks = new Query(Env.getCtx(), MPaySelectionCheck.Table_Name,
+				MPaySelection.COLUMNNAME_C_PaySelection_ID + "=?", getTrxName())
+				.setParameters(paySelectionID)
+				.setOrderBy(MPaySelectionCheck.COLUMNNAME_C_PaySelectionCheck_ID)
+				.list();
+		assertEquals(3, checks.size(), "Expected 3 payment selection checks when IsOnePaymentPerInvoice=Y");
+
+		BigDecimal expectedOneWriteOff = new BigDecimal("1.00");
+		int inv1Count = 0;
+		int inv1NonZeroWriteOffCount = 0;
+		int inv1ZeroWriteOffCount = 0;
+		BigDecimal inv1LineWriteOffTotal = BigDecimal.ZERO;
+		BigDecimal inv1CheckWriteOffTotal = BigDecimal.ZERO;
+
+		int inv2Count = 0;
+		for (MPaySelectionLine line : lines) {
+			assertTrue(line.getC_PaySelectionCheck_ID() > 0, "Selection line must link to a generated check");
+			MPaySelectionCheck check = new MPaySelectionCheck(Env.getCtx(), line.getC_PaySelectionCheck_ID(), getTrxName());
+			assertTrue(check.get_ID() > 0, "Generated check must exist");
+
+			if (line.getC_Invoice_ID() == invoice1.getC_Invoice_ID()) {
+				inv1Count++;
+				assertEquals(0, new BigDecimal("50.00").compareTo(line.getPayAmt()), "Schedule PayAmt must remain 50.00");
+				inv1LineWriteOffTotal = inv1LineWriteOffTotal.add(line.getWriteOffAmt());
+				inv1CheckWriteOffTotal = inv1CheckWriteOffTotal.add(check.getWriteOffAmt());
+				if (line.getWriteOffAmt().compareTo(expectedOneWriteOff) == 0) {
+					inv1NonZeroWriteOffCount++;
+					assertEquals(0, expectedOneWriteOff.compareTo(check.getWriteOffAmt()),
+							"First check for invoice1 must carry the 1.00 write-off");
+				} else if (line.getWriteOffAmt().compareTo(BigDecimal.ZERO) == 0) {
+					inv1ZeroWriteOffCount++;
+					assertEquals(0, BigDecimal.ZERO.compareTo(check.getWriteOffAmt()),
+							"Subsequent check for invoice1 must have 0.00 write-off");
+				}
+			} else if (line.getC_Invoice_ID() == invoice2.getC_Invoice_ID()) {
+				inv2Count++;
+				assertEquals(0, new BigDecimal("40.00").compareTo(line.getPayAmt()), "Invoice2 PayAmt must remain 40.00");
+				assertEquals(0, expectedOneWriteOff.compareTo(line.getWriteOffAmt()),
+						"Invoice2 line must retain its 1.00 write-off");
+				assertEquals(0, expectedOneWriteOff.compareTo(check.getWriteOffAmt()),
+						"Invoice2 check must retain its 1.00 write-off");
+			}
+		}
+
+		assertEquals(2, inv1Count, "Expected 2 lines for invoice1");
+		assertEquals(1, inv1NonZeroWriteOffCount, "Expected exactly 1 line with 1.00 write-off for invoice1");
+		assertEquals(1, inv1ZeroWriteOffCount, "Expected exactly 1 line with 0.00 write-off for invoice1");
+		assertEquals(0, expectedOneWriteOff.compareTo(inv1LineWriteOffTotal),
+				"Total line write-off for invoice1 must equal 1.00");
+		assertEquals(0, expectedOneWriteOff.compareTo(inv1CheckWriteOffTotal),
+				"Total check write-off for invoice1 must equal 1.00");
+		assertEquals(1, inv2Count, "Expected 1 line for invoice2");
+	}
+
+	/**
 	 * Creating payments immediately for Check assigns bank account check numbers,
 	 * advances CurrentNext, and creates a C_Payment.
 	 */
