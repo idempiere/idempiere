@@ -246,6 +246,8 @@ public class GridTable extends AbstractTableModel
 	/** Vetoable Change Bean support    */
 	private VetoableChangeSupport   m_vetoableChangeSupport = new VetoableChangeSupport(this);
 	private Future<?> m_loaderFuture;
+	/** Identifies the current load; invalidated before cancellation or a new load. */
+	private volatile long queryId;
 	/** Property of Vetoable Bean support "RowChange" */
 	public static final String  PROPERTY = "MTable-RowSave";
 
@@ -644,6 +646,7 @@ public class GridTable extends AbstractTableModel
 		}
 
 		//	Start Loading
+		queryId++;
 		m_loader = new Loader();
 		m_loaderFuture = null;
 		m_rowCount = m_loader.open(maxRows);
@@ -783,6 +786,16 @@ public class GridTable extends AbstractTableModel
 	}	//	isOpen
 
 	/**
+	 * Check whether a background query event still belongs to this table's active load.
+	 * @param event data status event
+	 * @return true if the producing query has not been closed or replaced
+	 */
+	public boolean isCurrentQuery(DataStatusEvent event)
+	{
+		return event.getSource() == this && event.getQueryId() != 0 && event.getQueryId() == queryId;
+	}
+
+	/**
 	 *	Close Resultset
 	 *  @param finalCall true for final call and perform clean up
 	 */
@@ -790,6 +803,8 @@ public class GridTable extends AbstractTableModel
 	{
 		if (!m_open)
 			return;
+		// Invalidate queued events even if the cancelled loader is still dispatching them.
+		queryId++;
 		if (log.isLoggable(Level.FINE)) log.fine("final=" + finalCall);
 
 		//  remove listeners
@@ -3064,6 +3079,7 @@ public class GridTable extends AbstractTableModel
 		private Properties m_context = null;
 		private int maxRows;
 		private int rows;
+		private final long producingQueryId = GridTable.this.queryId;
 		
 		public void setContext(Properties context)
 		{
@@ -3290,7 +3306,10 @@ public class GridTable extends AbstractTableModel
 				DataStatusEvent evt = createDSE();
 				evt.setLoading(m_sort.size());
 				if (isFindOverMax)
+				{
+					evt.setQueryId(producingQueryId);
 					evt.setInfo(FIND_OVER_MAX_ERROR_MESSAGE, " > " + m_sort.size(), false, true);
+				}
 				else
 					evt.setInfo(BACKGROUND_LOAD_FINISHED_INFO_MESSAGE, null, false, false);
 				fireDataStatusChanged(evt);
@@ -3303,6 +3322,7 @@ public class GridTable extends AbstractTableModel
 			} else if (isFindOverMax)
 			{
 				DataStatusEvent evt = createDSE();
+				evt.setQueryId(producingQueryId);
 				evt.setLoading(m_sort.size());
 				evt.setInfo(FIND_OVER_MAX_ERROR_MESSAGE, " > " + m_sort.size(), false, true);
 				fireDataStatusChanged(evt);

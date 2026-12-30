@@ -23,6 +23,7 @@
 package org.idempiere.test.form;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.doReturn;
@@ -30,9 +31,13 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
 import static org.mockito.Mockito.spy;
 
+import java.util.concurrent.CopyOnWriteArrayList;
+
 import org.compiere.apps.IStatusBar;
 import org.compiere.apps.form.TrxMaterial;
+import org.compiere.model.DataStatusEvent;
 import org.compiere.model.GridTab;
+import org.compiere.model.GridTable;
 import org.compiere.model.MRole;
 import org.compiere.util.Env;
 import org.idempiere.test.AbstractTestCase;
@@ -65,13 +70,38 @@ public class TrxMaterialTest extends AbstractTestCase {
 			assertBoundedQuery(form, limit);
 			assertEquals(0, form.m_mTab.getRowCount());
 
+			GridTable table = form.m_mTab.getTableModel();
+			var warnings = new CopyOnWriteArrayList<DataStatusEvent>();
+			table.addDataStatusListener(event -> {
+				if (GridTable.FIND_OVER_MAX_ERROR_MESSAGE.equals(event.getAD_Message()))
+					warnings.add(event);
+			});
+
 			// Refresh without filters, then narrow the search and clear the filter again.
 			form.refresh(null, null, null, null, null, null, statusBar);
 			assertBoundedQuery(form, limit);
+			assertEquals(1, warnings.size());
+			DataStatusEvent firstWarning = warnings.get(0);
+			assertTrue(table.isCurrentQuery(firstWarning));
 			form.refresh(null, null, DictionaryIDs.M_Product.HOLLY_BUSH.id, null, null, null, statusBar);
 			assertBoundedQuery(form, limit);
+			assertFalse(table.isCurrentQuery(firstWarning));
+			assertEquals(1, warnings.size());
 			form.refresh(null, null, null, null, null, null, statusBar);
 			assertBoundedQuery(form, limit);
+			assertEquals(2, warnings.size());
+			DataStatusEvent secondWarning = warnings.get(1);
+			assertTrue(table.isCurrentQuery(secondWarning));
+
+			// Identical search criteria still produce a distinct query.
+			form.refresh(null, null, null, null, null, null, statusBar);
+			assertBoundedQuery(form, limit);
+			assertEquals(3, warnings.size());
+			assertFalse(table.isCurrentQuery(secondWarning));
+			assertTrue(table.isCurrentQuery(warnings.get(2)));
+			form.m_mWindow.dispose();
+			form.m_mWindow = null;
+			assertFalse(table.isCurrentQuery(warnings.get(2)));
 		} finally {
 			if (form.m_mWindow != null)
 				form.m_mWindow.dispose();
