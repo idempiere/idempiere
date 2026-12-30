@@ -44,13 +44,19 @@ import org.adempiere.webui.panel.StatusBarPanel;
 import org.adempiere.webui.session.SessionManager;
 import org.adempiere.webui.util.ZKUpdateUtil;
 import org.adempiere.webui.window.DateRangeButton;
+import org.adempiere.webui.window.Dialog;
 import org.compiere.apps.form.TrxMaterial;
+import org.compiere.model.DataStatusListener;
+import org.compiere.model.GridTable;
 import org.compiere.model.MLocatorLookup;
 import org.compiere.model.MLookup;
 import org.compiere.model.MLookupFactory;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
+import org.zkoss.zk.ui.Desktop;
+import org.zkoss.zk.ui.DesktopUnavailableException;
+import org.zkoss.zk.ui.Executions;
 import org.zkoss.zk.ui.event.Event;
 import org.zkoss.zk.ui.event.EventListener;
 import org.zkoss.zul.Borderlayout;
@@ -71,6 +77,10 @@ public class WTrxMaterial extends TrxMaterial
 
 	/** Center of {@link #mainLayout} */
 	private ADTabpanel  m_gridController = null;
+	/** Listener for query limit warnings from the background grid loader. */
+	private DataStatusListener queryLimitListener;
+	/** Prevent queued warnings from appearing after the form has been closed. */
+	private volatile boolean disposed;
 
 	/** Main panel of {@link #form} */
 	private Panel mainPanel = new Panel();
@@ -280,6 +290,7 @@ public class WTrxMaterial extends TrxMaterial
 		}
 		m_gridController = new ADTabpanel();
 		m_gridController.init(null, m_mTab);
+		registerQueryLimitListener(m_mTab.getTableModel(), Executions.getCurrent().getDesktop());
 		if (!m_gridController.isGridView())
 			m_gridController.switchRowPresentation();
 		Center center = new Center();
@@ -289,11 +300,36 @@ public class WTrxMaterial extends TrxMaterial
 		ZKUpdateUtil.setHflex(m_gridController, "1");
 	}   //  dynInit
 
+	private void registerQueryLimitListener(GridTable table, Desktop desktop)
+	{
+		queryLimitListener = e -> {
+			if (disposed || !GridTable.FIND_OVER_MAX_ERROR_MESSAGE.equals(e.getAD_Message())
+					|| !desktop.isAlive() || !table.isCurrentQuery(e))
+				return;
+			// The producing load can be superseded while the ZK callback is queued.
+			String info = e.getInfo();
+			try {
+				Executions.schedule(desktop, event -> {
+					if (!disposed && getForm().getDesktop() == desktop && table.isCurrentQuery(e))
+						Dialog.warn(m_WindowNo, GridTable.FIND_OVER_MAX_ERROR_MESSAGE, info, null);
+				}, new Event("onMaterialQueryLimit"));
+			} catch (DesktopUnavailableException ex) {
+				log.log(Level.FINE, ex.getLocalizedMessage(), ex);
+			}
+		};
+		table.addDataStatusListener(queryLimitListener);
+	}
+
 	/**
 	 * Close form.
 	 */
 	public void dispose()
 	{
+		disposed = true;
+		if (m_mTab != null && queryLimitListener != null) {
+			m_mTab.getTableModel().removeDataStatusListener(queryLimitListener);
+			queryLimitListener = null;
+		}
 		SessionManager.getAppDesktop().closeActiveWindow();
 	}	//	dispose
 	

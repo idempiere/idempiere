@@ -66,6 +66,8 @@ public final class DataStatusEvent extends EventObject implements Serializable
 	private boolean			m_isError = false;
 	private boolean			m_isWarning = false;
 	private boolean         m_confirmed = false;
+	/** Identifier of the grid load that produced this event, or zero if not associated with a load. */
+	private long queryId;
 	//
 	private boolean			m_allLoaded = true;
 	private int				m_loadedRows = -1;
@@ -94,6 +96,23 @@ public final class DataStatusEvent extends EventObject implements Serializable
 	public Object			Record_ID = null;
 	/** Value					*/
 	private Object 			Value = null;
+
+	/**
+	 * Associate a background loading event with the query that produced it.
+	 * @param queryId query identifier
+	 */
+	void setQueryId(long queryId)
+	{
+		this.queryId = queryId;
+	}
+
+	/**
+	 * @return producing query identifier (zero for other events)
+	 */
+	long getQueryId()
+	{
+		return queryId;
+	}
 
 	/**
 	 *	Set Loading Info
