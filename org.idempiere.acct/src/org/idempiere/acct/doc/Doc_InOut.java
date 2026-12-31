@@ -207,10 +207,8 @@ public class Doc_InOut extends Doc
 				Map<String, BigDecimal> batchLotCostMap = null;
 				DocLine_InOut line = (DocLine_InOut) p_lines[i];				
 				MProduct product = line.getProduct();
-				//If expense type stocked product, no impact on COGS as it not deducting inventory
-	            if(product.isExpenseTypeStockedProduct()) {
+				if (skipSalesCosting(product))
 	                continue;
-	            }
 
 				BigDecimal costs = null;
 				ManualCost[] manualCosts = new ManualCost[0];
@@ -267,6 +265,9 @@ public class Doc_InOut extends Doc
 					// end MZ
 					if (costs == null || costs.signum() == 0)	//	zero costs OK
 					{
+						// IDEMPIERE-5836: Filtering out all non-stocked products earlier would skip
+						// standard costing for non-stocked expenses. Keep this check so a missing
+						// or zero cost skips those lines without triggering a stocked item error.
 						if (product.isStocked())
 						{
 							if (DocCostHelper.isWithZeroCost(this, product, as, line.getAD_Org_ID()))
@@ -563,10 +564,8 @@ public class Doc_InOut extends Doc
 			{
 				DocLine_InOut line = (DocLine_InOut) p_lines[i];
 				MProduct product = line.getProduct();
-				//If expense type stocked product, no impact on COGS as it not deducting inventory
-	            if(product.isExpenseTypeStockedProduct()) {
+				if (skipSalesCosting(product))
 	                continue;
-	            }
 				
 				BigDecimal costs = null;
 				Map<String, BigDecimal> batchLotCostMap = null;
@@ -796,10 +795,10 @@ public class Doc_InOut extends Doc
 				DocLine_InOut line = (DocLine_InOut) p_lines[i];
 				BigDecimal costs = null;
 				MProduct product = line.getProduct();
-				//If expense type stocked product, no impact on inventory
-	            if(product.isExpenseTypeStockedProduct()) {
+				// Non-stocked purchases still need expense or outside processing entries.
+				if (product.isExpenseTypeStockedProduct())
 	                continue;
-	            }
+
 				MOrderLine orderLine = null;
 				BigDecimal landedCost = BigDecimal.ZERO;
 				String costingMethod = product.getCostingMethod(as);
@@ -1052,10 +1051,9 @@ public class Doc_InOut extends Doc
 				DocLine_InOut line = (DocLine_InOut) p_lines[i];
 				BigDecimal costs = null;
 				MProduct product = line.getProduct();
-				//If expense type stocked product, no impact on inventory
-	            if(product.isExpenseTypeStockedProduct()) {
+				// Non-stocked purchases still need expense or outside processing entries.
+				if (product.isExpenseTypeStockedProduct())
 	                continue;
-	            }
 	            
 				if (!isReversal(line))
 				{
@@ -1392,4 +1390,18 @@ public class Doc_InOut extends Doc
 		}
 		return super.getC_ConversionType_ID();
 	}
+
+	/**
+	 * Non-stocked expenses can carry standard costs on shipments and returns.
+	 * Stocked expenses track only physical quantities.
+	 * @param product product on the shipment or customer return
+	 * @return true when sales costing should be skipped
+	 */
+	private boolean skipSalesCosting(MProduct product)
+	{
+		if (product.isExpenseTypeProduct())
+			return product.isStocked();
+		return !product.isStocked();
+	}
+
 }   //  Doc_InOut

@@ -56,7 +56,6 @@ import org.compiere.model.MMatchInv;
 import org.compiere.model.MOrder;
 import org.compiere.model.MOrderLandedCost;
 import org.compiere.model.MOrderLandedCostAllocation;
-import org.compiere.model.MProduct;
 import org.compiere.model.MOrderLine;
 import org.compiere.model.MProduct;
 import org.compiere.model.MTax;
@@ -188,10 +187,9 @@ public class Doc_MatchInv extends Doc
 			return facts;
 		}
 		
-		//If expense type stocked product, no impact on inventory
-        if(isExpenseTypeStockedProduct(getM_Product_ID())) {
+		// Stocked expenses release commitments without inventory valuation.
+		if (isExpenseTypeStockedProduct(getM_Product_ID()))
         	return createCommitmentFacts(as,facts);
-        }
 		
 		if (m_receiptLine.getM_InOutLine_ID() == 0)
 		{
@@ -431,8 +429,14 @@ public class Doc_MatchInv extends Doc
 		return createCommitmentFacts(as,facts);
 	}   //  createFact
 
-    private ArrayList<Fact> createCommitmentFacts (MAcctSchema as,ArrayList<Fact> facts){
-    	/** Commitment release										****/
+	/**
+	 * Add the purchase order commitment release when the accounting schema requires it.
+	 * @param as accounting schema
+	 * @param facts accounting facts created so far
+	 * @return the facts with any commitment release, or null if the release fails
+	 */
+	private ArrayList<Fact> createCommitmentFacts(MAcctSchema as, ArrayList<Fact> facts)
+	{
 		if (as.isAccrual() && as.isCreatePOCommitment())
 		{
 			Fact fact = Doc_Order.getCommitmentRelease(as, this,
@@ -610,10 +614,8 @@ public class Doc_MatchInv extends Doc
 			&& m_receiptLine != null && m_receiptLine.get_ID() > 0)
 		{
 			MMatchInv matchInv = (MMatchInv)getPO();
-			//If expense type stocked product, don't create cost
-			if(isExpenseTypeStockedProduct(matchInv.getM_Product_ID())) {
+			if (isExpenseTypeStockedProduct(matchInv.getM_Product_ID()))
 				 return "";
-			 }
 			
 			BigDecimal LineNetAmt = m_invoiceLine.getLineNetAmt();
 			BigDecimal multiplier = getQty()

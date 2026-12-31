@@ -23,18 +23,20 @@ public class CalloutProduct extends CalloutEngine
 {
 
 	/**
-	 * Set Stocked=N when  Product type set to Expense Type
+	 * Default Stocked to No when the user selects Expense Type.
 	 * @param ctx
 	 * @param WindowNo
 	 * @param mTab
 	 * @param mField
 	 * @param value
-	 * @return
+	 * @return an empty string on success
 	 */
-	public String productType (Properties ctx, int WindowNo, GridTab mTab, GridField mField, Object value) {
+	public String productType (Properties ctx, int WindowNo, GridTab mTab, GridField mField, Object value)
+	{
 		String productType = (String)value;
 		
-		if(MProduct.PRODUCTTYPE_ExpenseType.equalsIgnoreCase(productType)) {
+		if (MProduct.PRODUCTTYPE_ExpenseType.equalsIgnoreCase(productType))
+		{
 			mTab.setValue(MProduct.COLUMNNAME_IsStocked, "N");
 		}
 		

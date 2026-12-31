@@ -235,10 +235,8 @@ public class Doc_Inventory extends Doc
 			boolean doPosting = true;
 			String costingLevel = null;
 			MProduct product = line.getProduct();
-			//if product type expense and stocked, then no needs to do posting
-            if(product.isExpenseTypeStockedProduct()) {
+			if (product.isExpenseTypeStockedProduct())
                 continue;
-            }
             
 			if (costAdjustment)
 			{				

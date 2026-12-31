@@ -139,12 +139,10 @@ public class Doc_Movement extends Doc
 		{
 			DocLine line = p_lines[i];
 			BigDecimal costs = null;
-			MProduct product = (MProduct) line.getProduct();
+			MProduct product = line.getProduct();
 
-            //If expense type stocked product, no accounting impacted
-            if(product.isExpenseTypeStockedProduct()) {
+			if (product.isExpenseTypeStockedProduct())
                 continue;
-            }
 
 			if (!isReversal(line))
 			{

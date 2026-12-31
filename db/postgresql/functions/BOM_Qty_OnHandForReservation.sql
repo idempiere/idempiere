@@ -37,8 +37,8 @@ BEGIN
 		WHEN OTHERS THEN
 			RETURN 0;
 	END;
-	--	Unlimited capacity if no item
-	IF (v_IsBOM='N' AND (v_ProductType<>'I' OR v_IsStocked='N')) THEN
+	--	Unlimited capacity for non-stocked products
+	IF (v_IsBOM='N' AND (v_ProductType NOT IN ('I','E') OR v_IsStocked='N')) THEN
 		RETURN v_Quantity;
 	--	Stocked item
 	ELSIF (v_IsStocked='Y') THEN
@@ -64,7 +64,7 @@ BEGIN
 		  AND b.IsActive='Y'
 	LOOP
 		--	Stocked Items "leaf node"
-		IF (bom.ProductType = 'I' AND bom.IsStocked = 'Y') THEN
+		IF (bom.ProductType IN ('I','E') AND bom.IsStocked = 'Y') THEN
 			--	Get v_ProductQty
 			SELECT 	COALESCE(SUM(QtyOnHand), 0)
 			  INTO	v_ProductQty

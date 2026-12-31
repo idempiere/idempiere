@@ -58,8 +58,8 @@ BEGIN
 		WHEN OTHERS THEN
 			RETURN 0;
 	END;
-	--	Unlimited capacity if no item
-	IF (IsBOM='N' AND (ProductType<>'I' OR IsStocked='N')) THEN
+	--	Unlimited capacity for non-stocked products
+	IF (IsBOM='N' AND (ProductType NOT IN ('I','E') OR IsStocked='N')) THEN
 		RETURN Quantity;
 	--	Stocked item
 	ELSIF (IsStocked='Y') THEN
@@ -78,7 +78,7 @@ BEGIN
 --	DBMS_OUTPUT.PUT_LINE('BOM');
 	FOR bom IN CUR_BOM LOOP
 		--	Stocked Items "leaf node"
-		IF (bom.ProductType = 'I' AND bom.IsStocked = 'Y') THEN
+		IF (bom.ProductType IN ('I','E') AND bom.IsStocked = 'Y') THEN
 			--	Get ProductQty
 			SELECT 	NVL(SUM(QtyOnHand), 0)
 			  INTO	ProductQty

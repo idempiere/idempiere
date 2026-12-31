@@ -94,7 +94,7 @@ public class MCostDetail extends X_M_CostDetail
 	/**
 	 * 	Create New Cost Detail record for Purchase Orders.
 	 * Note:
-	 *  - Expense-type products do NOT generate cost detail records.
+	 *  - Stocked expense products do not generate cost detail records.
 	 *  - In such cases, this method returns true to indicate successful processing, even though no record is created.
 	 * 	Called from Doc_MatchPO.
 	 *	@param as accounting schema
@@ -117,9 +117,8 @@ public class MCostDetail extends X_M_CostDetail
 		BigDecimal Amt, BigDecimal Qty,
 		String Description, Timestamp DateAcct, int Ref_CostDetail_ID, String trxName)
 	{
-		// If Expense type product, then don't create cost detail record
-		MProduct product = MProduct.get(as.getCtx(), M_Product_ID);
-		if (product.isExpenseTypeProduct())
+		MProduct product = MProduct.get(as.getCtx(), M_Product_ID, trxName);
+		if (product != null && product.isExpenseTypeStockedProduct())
 			return true;
 
 		MCostDetail cd = getOrder (as, M_Product_ID, M_AttributeSetInstance_ID, C_OrderLine_ID, M_CostElement_ID, DateAcct, trxName);
@@ -220,10 +219,8 @@ public class MCostDetail extends X_M_CostDetail
 		BigDecimal Amt, BigDecimal Qty,
 		String Description, Timestamp DateAcct, int Ref_CostDetail_ID, String trxName)
 	{
-
-	  //If Expense type product, then don't create cost detail record
-		MProduct product = MProduct.get(as.getCtx(), M_Product_ID);
-		if(product.isExpenseTypeProduct())
+		MProduct product = MProduct.get(as.getCtx(), M_Product_ID, trxName);
+		if (product != null && product.isExpenseTypeStockedProduct())
 			return true;
 
 		MCostDetail cd = getInvoice (as, M_Product_ID, M_AttributeSetInstance_ID, C_InvoiceLine_ID, M_CostElement_ID, DateAcct, trxName);
@@ -326,10 +323,8 @@ public class MCostDetail extends X_M_CostDetail
 		BigDecimal Amt, BigDecimal Qty,
 		String Description, boolean IsSOTrx, Timestamp DateAcct, int Ref_CostDetail_ID, String trxName)
 	{
-		
-		// If Expense type product, then don't create cost detail record
-		MProduct product = MProduct.get(as.getCtx(), M_Product_ID);
-		if (product.isExpenseTypeProduct())
+		MProduct product = MProduct.get(as.getCtx(), M_Product_ID, trxName);
+		if (product != null && product.isExpenseTypeStockedProduct())
 			return true;
 				
 		MCostDetail cd = getShipment(as, M_Product_ID, M_AttributeSetInstance_ID, M_InOutLine_ID, M_CostElement_ID, trxName);
@@ -616,9 +611,8 @@ public class MCostDetail extends X_M_CostDetail
 		BigDecimal Amt, BigDecimal Qty,
 		String Description, Timestamp DateAcct, int Ref_CostDetail_ID, String trxName)
 	{
-		// If Expense type product, then don't create cost detail record
-		MProduct product = MProduct.get(as.getCtx(), M_Product_ID);
-		if (product.isExpenseTypeProduct())
+		MProduct product = MProduct.get(as.getCtx(), M_Product_ID, trxName);
+		if (product != null && product.isExpenseTypeStockedProduct())
 			return true;
 	  
     MCostDetail cd = getProduction (as, M_Product_ID, M_AttributeSetInstance_ID, M_ProductionLine_ID, M_CostElement_ID, trxName);

@@ -24,8 +24,6 @@ import java.util.List;
 import java.util.Properties;
 import java.util.logging.Level;
 
-import javax.management.Query;
-
 import org.adempiere.exceptions.AdempiereException;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
@@ -58,7 +56,7 @@ public class MProduct extends X_M_Product implements ImmutablePOSupport
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = 5086571475777568115L;
+	private static final long serialVersionUID = -7139435815266369288L;
 
 	/**
 	 * 	Get MProduct from Cache (immutable)
@@ -291,6 +289,7 @@ public class MProduct extends X_M_Product implements ImmutablePOSupport
 	{
 		this (et.getCtx(), 0, et.get_TrxName());
 		setProductType(X_M_Product.PRODUCTTYPE_ExpenseType);
+		setIsStocked(false);
 		setExpenseType(et);
 	}	//	MProduct
 	
@@ -328,6 +327,8 @@ public class MProduct extends X_M_Product implements ImmutablePOSupport
 		setC_UOM_ID(impP.getC_UOM_ID());
 		setM_Product_Category_ID(impP.getM_Product_Category_ID());
 		setProductType(impP.getProductType());
+		if (isExpenseTypeProduct())
+			setIsStocked(false);
 		setImageURL(impP.getImageURL());
 		setDescriptionURL(impP.getDescriptionURL());
 		setVolume(impP.getVolume());
@@ -674,10 +675,10 @@ public class MProduct extends X_M_Product implements ImmutablePOSupport
 		if (!newRecord && 	//	
 			((is_ValueChanged("IsActive") && !isActive())		//	now not active 
 			|| (is_ValueChanged("IsStocked") && !isStocked())	//	now not stocked
-			|| (is_ValueChanged("ProductType") 					//	from Item to non-Item
-				&& PRODUCTTYPE_Item.equals(get_ValueOld("ProductType"))) //	from Item to non-Item
 				|| (is_ValueChanged("ProductType") 					
-						&& PRODUCTTYPE_ExpenseType.equals(get_ValueOld("ProductType")) &&  (Boolean)get_ValueOld("IsStocked")))) //	from stocked Expense type to any other type
+				&& (PRODUCTTYPE_Item.equals(get_ValueOld("ProductType"))
+					|| (PRODUCTTYPE_ExpenseType.equals(get_ValueOld("ProductType"))
+						&& Boolean.TRUE.equals(get_ValueOld("IsStocked")))))))
 		{
 			// Disallow change if there are on hand, ordered or reserved quantity
 			String errMsg = verifyStorage();
@@ -719,7 +720,7 @@ public class MProduct extends X_M_Product implements ImmutablePOSupport
 			}
 		}
 
-		// Reset IsStocked to false if product type is neither Item or Expense
+		// Only items and expenses can track stock.
 		if (!PRODUCTTYPE_Item.equals(getProductType()) && !PRODUCTTYPE_ExpenseType.equals(getProductType()))
 			setIsStocked(false);
 		
