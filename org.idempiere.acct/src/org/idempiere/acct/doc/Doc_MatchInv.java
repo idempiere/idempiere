@@ -187,6 +187,10 @@ public class Doc_MatchInv extends Doc
 			return facts;
 		}
 		
+		// Stocked expenses release commitments without inventory valuation.
+		if (isExpenseTypeStockedProduct(getM_Product_ID()))
+        	return createCommitmentFacts(as,facts);
+		
 		if (m_receiptLine.getM_InOutLine_ID() == 0)
 		{
 			MInvoice m_invoice = new MInvoice(getCtx(),  m_invoiceLine.getC_Invoice_ID(), getTrxName());
@@ -422,10 +426,20 @@ public class Doc_MatchInv extends Doc
 		//
 		facts.add(fact);
 
-		/** Commitment release										****/
+		return createCommitmentFacts(as,facts);
+	}   //  createFact
+
+	/**
+	 * Add the purchase order commitment release when the accounting schema requires it.
+	 * @param as accounting schema
+	 * @param facts accounting facts created so far
+	 * @return the facts with any commitment release, or null if the release fails
+	 */
+	private ArrayList<Fact> createCommitmentFacts(MAcctSchema as, ArrayList<Fact> facts)
+	{
 		if (as.isAccrual() && as.isCreatePOCommitment())
 		{
-			fact = Doc_Order.getCommitmentRelease(as, this,
+			Fact fact = Doc_Order.getCommitmentRelease(as, this,
 				getQty(), m_invoiceLine.getC_InvoiceLine_ID(), Env.ONE);
 			if (fact == null)
 				return null;
@@ -600,6 +614,8 @@ public class Doc_MatchInv extends Doc
 			&& m_receiptLine != null && m_receiptLine.get_ID() > 0)
 		{
 			MMatchInv matchInv = (MMatchInv)getPO();
+			if (isExpenseTypeStockedProduct(matchInv.getM_Product_ID()))
+				 return "";
 			
 			BigDecimal LineNetAmt = m_invoiceLine.getLineNetAmt();
 			BigDecimal multiplier = getQty()
@@ -1028,17 +1044,7 @@ public class Doc_MatchInv extends Doc
 		//
 		facts.add(fact);
 
-		/** Commitment release										****/
-		if (as.isAccrual() && as.isCreatePOCommitment())
-		{
-			fact = Doc_Order.getCommitmentRelease(as, this,
-				getQty(), m_invoiceLine.getC_InvoiceLine_ID(), Env.ONE);
-			if (fact == null)
-				return null;
-			facts.add(fact);
-		}	//	Commitment
-			
-		return facts;
+		return createCommitmentFacts(as, facts);
 	}
 	
 	/**
@@ -1348,17 +1354,7 @@ public class Doc_MatchInv extends Doc
 		//
 		facts.add(fact);
 
-		/** Commitment release										****/
-		if (as.isAccrual() && as.isCreatePOCommitment())
-		{
-			fact = Doc_Order.getCommitmentRelease(as, this,
-				getQty(), m_invoiceLine.getC_InvoiceLine_ID(), Env.ONE);
-			if (fact == null)
-				return null;
-			facts.add(fact);
-		}	//	Commitment
-		
-		return facts;
+		return createCommitmentFacts(as, facts);
 	}
 	
 	/**
@@ -2837,7 +2833,20 @@ public class Doc_MatchInv extends Doc
 		
 		return isLineFullyMatched;
 	}
-	
+
+	/**
+	 * Check if product is expense-type stocked (excluded from costing)
+	 * 
+	 * @param productId
+	 *            product ID
+	 * @return true if expense-type stocked product
+	 */
+	private boolean isExpenseTypeStockedProduct(int productId)
+	{
+		MProduct product = MProduct.get(getCtx(), productId);
+		return product != null && product.isExpenseTypeStockedProduct();
+	}
+
 	/**
 	 * Resolves the current stock quantity to use for the Average PO coverage check, 
 	 * looking it up from the match invoice cost detail (for reversals), 

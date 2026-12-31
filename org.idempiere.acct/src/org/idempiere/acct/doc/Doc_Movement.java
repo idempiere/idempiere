@@ -139,10 +139,13 @@ public class Doc_Movement extends Doc
 		{
 			DocLine line = p_lines[i];
 			BigDecimal costs = null;
-			
+			MProduct product = line.getProduct();
+
+			if (product.isExpenseTypeStockedProduct())
+                continue;
+
 			if (!isReversal(line))
 			{
-				MProduct product = (MProduct) line.getProduct();
 				String costingLevel = product.getCostingLevel(as);
 				if (MAcctSchema.COSTINGLEVEL_BatchLot.equals(costingLevel) )
 				{

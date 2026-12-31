@@ -38,7 +38,7 @@ BEGIN
 	END;
 
 	--	No reservation for non-stocked
-	IF (v_IsBOM='N' AND (v_ProductType<>'I' OR v_IsStocked='N')) THEN
+	IF (v_IsBOM='N' AND (v_ProductType NOT IN ('I','E') OR v_IsStocked='N')) THEN
 		RETURN 0;
 	--	Stocked item
 	ELSIF (v_IsStocked='Y') THEN
@@ -65,7 +65,7 @@ BEGIN
 		  AND b.IsActive='Y'
 	LOOP
 		--	Stocked Items "leaf node"
-		IF (bom.ProductType = 'I' AND bom.IsStocked = 'Y') THEN
+		IF (bom.ProductType IN ('I','E') AND bom.IsStocked = 'Y') THEN
 			--	Get ProductQty
 			SELECT 	COALESCE(SUM(Qty), 0)
 			  INTO	v_ProductQty
