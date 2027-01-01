@@ -54,11 +54,11 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = -6477844604059539239L;
+	private static final long serialVersionUID = 7444214117769531789L;
 
 	/**
 	 * Cache for resolved product-specific UOM conversion rates.
-	 * Key: String (client + product + fromUOM + toUOM)
+	 * Key: String (client + product + prodUOM + toUOM + to)
 	 * Value: BigDecimal (conversion rate)
 	 */
 	private static CCache<String, BigDecimal>	s_prodUOMConversionCache	= new CCache<String, BigDecimal>(Table_Name, "ProductUOMConversion", 10);
@@ -412,11 +412,12 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 		//
 		BigDecimal retValue = null;
 		int precision = 2;
+		int AD_Client_ID = Env.getAD_Client_ID(Env.getCtx());
 		String sql = "SELECT c.MultiplyRate, uomTo.StdPrecision, uomTo.CostingPrecision "
 			+ "FROM	C_UOM_Conversion c"
 			+ " INNER JOIN C_UOM uomTo ON (c.C_UOM_TO_ID=uomTo.C_UOM_ID) "
 			+ "WHERE c.IsActive='Y' AND c.C_UOM_ID=? AND c.C_UOM_TO_ID=? "		//	#1/2
-			+ " AND c.M_Product_ID IS NULL"
+			+ " AND c.M_Product_ID IS NULL AND c.AD_Client_ID IN (0, ?)"		//	#3
 			+ " ORDER BY c.AD_Client_ID DESC, c.AD_Org_ID DESC";
 		PreparedStatement pstmt = null;
 		ResultSet rs = null;
@@ -425,6 +426,7 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 			pstmt = DB.prepareStatement(sql, null);
 			pstmt.setInt(1, C_UOM_From_ID);
 			pstmt.setInt(2, C_UOM_To_ID);
+			pstmt.setInt(3, AD_Client_ID);
 			rs = pstmt.executeQuery();
 			if (rs.next())
 			{
@@ -446,13 +448,14 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 			sql = "SELECT c.DivideRate, uom.StdPrecision, uom.CostingPrecision "
 					+ " FROM C_UOM_Conversion c "
 					+ " INNER JOIN C_UOM uom ON (c.C_UOM_ID=uom.C_UOM_ID) "
-					+ " WHERE c.IsActive='Y' AND c.C_UOM_ID=? AND c.C_UOM_TO_ID=? AND c.M_Product_ID IS NULL AND c.DivideRate IS NOT NULL AND c.DivideRate <> 0 "
+					+ " WHERE c.IsActive='Y' AND c.C_UOM_ID=? AND c.C_UOM_TO_ID=? AND c.M_Product_ID IS NULL AND c.DivideRate IS NOT NULL AND c.DivideRate <> 0 AND c.AD_Client_ID IN (0, ?) "
 					+ " ORDER BY c.AD_Client_ID DESC, c.AD_Org_ID DESC ";
 			try
 			{
 				pstmt = DB.prepareStatement(sql, null);
 				pstmt.setInt(1, C_UOM_To_ID);
 				pstmt.setInt(2, C_UOM_From_ID);
+				pstmt.setInt(3, AD_Client_ID);
 				rs = pstmt.executeQuery();
 				if (rs.next())
 				{
@@ -475,6 +478,12 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 		if (retValue == null)
 		{
 			retValue = getRateUsingCommonUOM(Env.getCtx(), C_UOM_From_ID, C_UOM_To_ID, -1);
+			if (retValue != null)
+			{
+				MUOM uomTo = MUOM.get(Env.getCtx(), C_UOM_To_ID);
+				if (uomTo != null)
+					precision = StdPrecision ? uomTo.getStdPrecision() : uomTo.getCostingPrecision();
+			}
 		}
 
 		if (retValue == null)
@@ -663,20 +672,22 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 		if (M_Product_ID == 0)
 			return null;
 
+		MProduct product = MProduct.get(ctx, M_Product_ID);
+		if (product == null)
+			return null;
+
+		int prodUOMID = product.getC_UOM_ID();
 		int AD_Client_ID = Env.getAD_Client_ID(ctx);
-		String cacheKey = AD_Client_ID + "_" + M_Product_ID + "_" + C_UOM_To_ID + "_" + to;
+		String cacheKey = AD_Client_ID + "_" + M_Product_ID + "_" + prodUOMID + "_" + C_UOM_To_ID + "_" + to;
 		BigDecimal cachedRate = s_prodUOMConversionCache.get(cacheKey);
 		if (cachedRate != null)
 		{
 			return cachedRate;
 		}
 
-		// Compute rate as before
-		MProduct product = MProduct.get(ctx, M_Product_ID);
-		if (product == null)
-			return null;
+		long resetGeneration = s_prodUOMConversionCache.getResetGeneration();
 
-		int prodUOMID = product.getC_UOM_ID();
+		// Compute rate as before
 		if (prodUOMID == C_UOM_To_ID)
 		{
 			cachedRate = Env.ONE;
@@ -735,7 +746,7 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 
 		if (cachedRate != null)
 		{
-			s_prodUOMConversionCache.put(cacheKey, cachedRate);
+			s_prodUOMConversionCache.putIfNotReset(cacheKey, cachedRate, resetGeneration);
 		}
 
 		return cachedRate;
@@ -973,12 +984,12 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 
 	public void resetCache()
 	{
-		StringBuffer key = new StringBuffer("")	.append(Env.getAD_Client_ID(getCtx()))
-												.append("_")
-												.append(getM_Product_ID() > 0 ? getM_Product_ID() : "");
+		String keyPrefix = getM_Product_ID() > 0
+				? Env.getAD_Client_ID(getCtx()) + "_" + getM_Product_ID() + "_"
+				: Env.getAD_Client_ID(getCtx()) + "_";
 
 		s_prodUOMConversionCache.keySet().stream()
-								.filter(k -> k.startsWith(key.toString()))
+								.filter(k -> k.startsWith(keyPrefix))
 								.forEach(k -> s_prodUOMConversionCache.remove(k));
 	} // resetCache
 
@@ -1100,7 +1111,10 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 				// if direct conversion is available between From UOM and To UOM then return MultiplyRate
 				if (conversion.getC_UOM_To_ID() == C_UOM_To_ID)
 				{
-					return conversion.getMultiplyRate();
+					BigDecimal multiplyRate = conversion.getMultiplyRate();
+					if (multiplyRate != null && multiplyRate.signum() != 0)
+						return multiplyRate;
+					continue;
 				}
 
 				if (!fromUOMRelatedUOMsWithRate.containsKey(conversion.getC_UOM_To_ID()))
@@ -1111,7 +1125,10 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 				// if direct conversion is available between To UOM and From UOM then return DivideRate
 				if (conversion.getC_UOM_ID() == C_UOM_To_ID)
 				{
-					return conversion.getDivideRate();
+					BigDecimal divideRate = conversion.getDivideRate();
+					if (divideRate != null && divideRate.signum() != 0)
+						return divideRate;
+					continue;
 				}
 
 				if (!fromUOMRelatedUOMsWithRate.containsKey(conversion.getC_UOM_ID()))

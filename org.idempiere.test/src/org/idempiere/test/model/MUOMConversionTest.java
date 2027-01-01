@@ -34,16 +34,16 @@ import static org.mockito.Mockito.mockStatic;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Properties;
 
 import org.compiere.model.MProduct;
-import org.compiere.model.MSysConfig;
 import org.compiere.model.MUOM;
 import org.compiere.model.MUOMConversion;
 import org.compiere.util.CacheMgt;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
-import org.compiere.util.Util;
 import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
 import org.junit.jupiter.api.Test;
@@ -52,9 +52,11 @@ import org.junit.jupiter.api.parallel.Isolated;
 
 /**
  * @author hengsin
+ * @author Sachin Bhimani @ Logilite Technologies
  */
 @Isolated
-public class MUOMConversionTest extends AbstractTestCase {
+public class MUOMConversionTest extends AbstractTestCase
+{
 
 	public MUOMConversionTest()
 	{
@@ -192,6 +194,7 @@ public class MUOMConversionTest extends AbstractTestCase {
 
 		MUOMConversion convDayToHour = null;
 		MUOMConversion convHourToMin = null;
+		Throwable testFailure = null;
 		try (MockedStatic<MProduct> mockedProduct = mockStatic(MProduct.class))
 		{
 			// Product is saved in the test transaction and rolled back automatically.
@@ -223,9 +226,23 @@ public class MUOMConversionTest extends AbstractTestCase {
 			// 1 Day = 10 Hours, 1 Hour = 55 Minutes, so 1 Day = 550 Minutes.
 			assertIntermediateConversion("Custom Conversion Rates", product, UOM_DAY_ID, UOM_HOUR_ID, UOM_MINUTE_ID, 10, 55, 550);
 		}
+		catch (Throwable t)
+		{
+			testFailure = t;
+			throw t;
+		}
 		finally
 		{
-			rollback();
+			List<Throwable> cleanupErrors = new ArrayList<>();
+			try
+			{
+				rollback();
+			}
+			catch (Exception ex)
+			{
+				cleanupErrors.add(new RuntimeException("Failed to rollback test transaction: " + ex.getMessage(), ex));
+			}
+
 			try
 			{
 				if (convDayToHour != null)
@@ -233,7 +250,7 @@ public class MUOMConversionTest extends AbstractTestCase {
 			}
 			catch (Exception ex)
 			{
-				System.err.println("Failed to delete convDayToHour: " + ex.getMessage());
+				cleanupErrors.add(new RuntimeException("Failed to delete convDayToHour: " + ex.getMessage(), ex));
 			}
 
 			try
@@ -243,8 +260,10 @@ public class MUOMConversionTest extends AbstractTestCase {
 			}
 			catch (Exception ex)
 			{
-				System.err.println("Failed to delete convHourToMin: " + ex.getMessage());
+				cleanupErrors.add(new RuntimeException("Failed to delete convHourToMin: " + ex.getMessage(), ex));
 			}
+
+			handleCleanupErrors(testFailure, cleanupErrors);
 		}
 	} // testIntermediateConversionWithDerivedAndCustomRates_DayHourMinutes
 
@@ -376,29 +395,10 @@ public class MUOMConversionTest extends AbstractTestCase {
 		MUOMConversion convEaToBoxPen = null;
 		MUOMConversion convEaToCartonPen = null;
 
-		MSysConfig sysConfig = null;
-		boolean isSysConfigUpdated = false;
+		Throwable testFailure = null;
 
 		try
 		{
-			String sysValue = MSysConfig.getValue(MSysConfig.ProductUOMConversionRateValidate, GARDEN_WORLD_CLIENT);
-			if (Util.isEmpty(sysValue, true))
-			{
-				sysConfig = new MSysConfig(Env.getCtx(), 0, null);
-				sysConfig.setConfigurationLevel(MSysConfig.CONFIGURATIONLEVEL_Client);
-				sysConfig.setName(MSysConfig.ProductUOMConversionRateValidate);
-				sysConfig.setEntityType(MSysConfig.ENTITYTYPE_UserMaintained);
-				sysConfig.setAD_Org_ID(0);
-				sysConfig.setValue("N");
-				sysConfig.saveEx();
-			}
-			else if (sysValue.equals("Y"))
-			{
-				isSysConfigUpdated = true;
-				DB.executeUpdateEx(	"UPDATE AD_SysConfig SET Value = 'N' WHERE Name=? AND AD_Client_ID=?",
-									new Object[] { MSysConfig.ProductUOMConversionRateValidate, GARDEN_WORLD_CLIENT }, null);
-			}
-
 			// Create UOMs
 			uomBox = createUOM("TestBox", "TstB", 6);
 			uomCarton = createUOM("TestCarton", "TstC", 6);
@@ -608,37 +608,21 @@ public class MUOMConversionTest extends AbstractTestCase {
 			assertNotEquals(0, ratePenBoxToCarton.setScale(6, RoundingMode.HALF_UP).compareTo(rateScrewBoxToCarton.setScale(6, RoundingMode.HALF_UP)),
 							"Pen and Screw should now resolve to DIFFERENT Box -> Carton rates: Pen uses its own product-specific data (20:1) while Screw falls back to the generic direct conversion (10:1).");
 		}
+		catch (Throwable t)
+		{
+			testFailure = t;
+			throw t;
+		}
 		finally
 		{
-			try
-			{
-				// Step 1: Restore system config before deletion
-				if (isSysConfigUpdated)
-				{
-					DB.executeUpdateEx(
-										"UPDATE AD_SysConfig SET Value = 'Y' WHERE Name=? AND AD_Client_ID=?",
-										new Object[] { MSysConfig.ProductUOMConversionRateValidate, GARDEN_WORLD_CLIENT },
-										null);
-				}
-				else if (sysConfig != null)
-				{
-					sysConfig.deleteEx(true);
-				}
-			}
-			catch (Exception ex)
-			{
-				System.err.println("Failed to restore ProductUOMConversionRateValidate: " + ex.getMessage());
-				ex.printStackTrace();
-			}
-
+			List<Throwable> cleanupErrors = new ArrayList<>();
 			try
 			{
 				CacheMgt.get().reset();
 			}
 			catch (Exception ex)
 			{
-				System.err.println("Failed to reset CacheMgt: " + ex.getMessage());
-				ex.printStackTrace();
+				cleanupErrors.add(new RuntimeException("Failed to reset CacheMgt: " + ex.getMessage(), ex));
 			}
 
 			// Step 2: Delete conversions (depend on UOMs and Products)
@@ -649,8 +633,7 @@ public class MUOMConversionTest extends AbstractTestCase {
 			}
 			catch (Exception ex)
 			{
-				System.err.println("Failed to delete convEaToBox: " + ex.getMessage());
-				ex.printStackTrace();
+				cleanupErrors.add(new RuntimeException("Failed to delete convEaToBox: " + ex.getMessage(), ex));
 			}
 
 			try
@@ -660,8 +643,7 @@ public class MUOMConversionTest extends AbstractTestCase {
 			}
 			catch (Exception ex)
 			{
-				System.err.println("Failed to delete convBoxToCarton: " + ex.getMessage());
-				ex.printStackTrace();
+				cleanupErrors.add(new RuntimeException("Failed to delete convBoxToCarton: " + ex.getMessage(), ex));
 			}
 
 			try
@@ -671,8 +653,7 @@ public class MUOMConversionTest extends AbstractTestCase {
 			}
 			catch (Exception ex)
 			{
-				System.err.println("Failed to delete convEaToBoxPen: " + ex.getMessage());
-				ex.printStackTrace();
+				cleanupErrors.add(new RuntimeException("Failed to delete convEaToBoxPen: " + ex.getMessage(), ex));
 			}
 
 			try
@@ -682,8 +663,7 @@ public class MUOMConversionTest extends AbstractTestCase {
 			}
 			catch (Exception ex)
 			{
-				System.err.println("Failed to delete convEaToCartonPen: " + ex.getMessage());
-				ex.printStackTrace();
+				cleanupErrors.add(new RuntimeException("Failed to delete convEaToCartonPen: " + ex.getMessage(), ex));
 			}
 
 			// Step 3: Delete products
@@ -694,8 +674,7 @@ public class MUOMConversionTest extends AbstractTestCase {
 			}
 			catch (Exception ex)
 			{
-				System.err.println("Failed to delete pen product: " + ex.getMessage());
-				ex.printStackTrace();
+				cleanupErrors.add(new RuntimeException("Failed to delete pen product: " + ex.getMessage(), ex));
 			}
 
 			try
@@ -705,8 +684,7 @@ public class MUOMConversionTest extends AbstractTestCase {
 			}
 			catch (Exception ex)
 			{
-				System.err.println("Failed to delete screw product: " + ex.getMessage());
-				ex.printStackTrace();
+				cleanupErrors.add(new RuntimeException("Failed to delete screw product: " + ex.getMessage(), ex));
 			}
 
 			// Step 4: Delete UOMs
@@ -717,8 +695,7 @@ public class MUOMConversionTest extends AbstractTestCase {
 			}
 			catch (Exception ex)
 			{
-				System.err.println("Failed to delete uomBox: " + ex.getMessage());
-				ex.printStackTrace();
+				cleanupErrors.add(new RuntimeException("Failed to delete uomBox: " + ex.getMessage(), ex));
 			}
 
 			try
@@ -728,11 +705,41 @@ public class MUOMConversionTest extends AbstractTestCase {
 			}
 			catch (Exception ex)
 			{
-				System.err.println("Failed to delete uomCarton: " + ex.getMessage());
-				ex.printStackTrace();
+				cleanupErrors.add(new RuntimeException("Failed to delete uomCarton: " + ex.getMessage(), ex));
 			}
+
+			handleCleanupErrors(testFailure, cleanupErrors);
 		}
 	} // testProductPenUOMConversionSteps
+
+	/**
+	 * Attach collected cleanup errors to an active test failure, or fail the test with all cleanup
+	 * errors so JUnit cannot report success when committed test state remains.
+	 *
+	 * @param testFailure   exception thrown by the test body, or null if the body passed
+	 * @param cleanupErrors exceptions collected during finally cleanup
+	 */
+	private void handleCleanupErrors(Throwable testFailure, List<Throwable> cleanupErrors)
+	{
+		if (cleanupErrors.isEmpty())
+			return;
+		if (testFailure != null)
+		{
+			cleanupErrors.forEach(testFailure::addSuppressed);
+			return;
+		}
+		StringBuilder message = new StringBuilder("Test cleanup failed (").append(cleanupErrors.size()).append(" error(s)):");
+		for (Throwable err : cleanupErrors)
+		{
+			message.append("\n- ").append(err.getMessage());
+		}
+		AssertionError failure = new AssertionError(message.toString(), cleanupErrors.get(0));
+		for (int i = 1; i < cleanupErrors.size(); i++)
+		{
+			failure.addSuppressed(cleanupErrors.get(i));
+		}
+		throw failure;
+	} // handleCleanupErrors
 
 	/**
 	 * Create Product with given name and UOM, and save it to the database.
