@@ -50,6 +50,7 @@ import org.compiere.model.DataStatusEvent;
 import org.compiere.model.DataStatusListener;
 import org.compiere.model.GridField;
 import org.compiere.model.GridTab;
+import org.compiere.model.GridTable;
 import org.compiere.model.GridWindow;
 import org.compiere.model.GridWindowVO;
 import org.compiere.model.MAccount;
@@ -62,6 +63,8 @@ import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
+import org.zkoss.zk.ui.Desktop;
+import org.zkoss.zk.ui.DesktopUnavailableException;
 import org.zkoss.zk.ui.Executions;
 import org.zkoss.zk.ui.Page;
 import org.zkoss.zk.ui.event.Event;
@@ -166,6 +169,7 @@ public final class WAccountDialog extends Window
 	private int                 m_AD_Client_ID;
 	/** Where clause for combination search */
 	private MQuery				m_query;
+	private transient DataStatusListener queryLimitListener;
 	/** Current combination */
 	private int IDvalue = 0;
 	/**	Logger			*/
@@ -373,7 +377,7 @@ public final class WAccountDialog extends Window
 			query.addRestriction("C_ValidCombination_ID", MQuery.EQUAL, m_mAccount.C_ValidCombination_ID);
 			m_mTab.setQuery(query);
 		}
-		m_mTab.query(false);
+		queryAccounts();
 		m_adTabPanel.getGridTab().addDataStatusListener(this);
 		m_adTabPanel.activate(true);
 		if (!m_adTabPanel.isGridView())
@@ -833,9 +837,8 @@ public final class WAccountDialog extends Window
 	public void dataStatusChanged (DataStatusEvent e)
 	{
 		if (log.isLoggable(Level.CONFIG)) log.config(e.toString());
-		String info = (String)m_mTab.getValue("Description");
-		if (Executions.getCurrent() != null)
-			f_Description.setValue (info);
+		if (Executions.getCurrent() != null && m_mTab != null)
+			f_Description.setValue((String)m_mTab.getValue("Description"));
 	}	//	statusChanged
 
 
@@ -914,7 +917,9 @@ public final class WAccountDialog extends Window
 
 		//	Query
 		m_mTab.setQuery(query);
-		m_mTab.query(false);
+		// A refresh after Save must not raise another search warning.
+		listenForQueryLimit(includeAliasCombination ? query : null);
+		queryAccounts();
 		statusBar.setStatusDB(String.valueOf(m_mTab.getRowCount()));
 
 		//auto collapse parameter region
@@ -922,6 +927,47 @@ public final class WAccountDialog extends Window
 			northRegion.setOpen(false);
 
 	}	//	action_Find
+
+	/** Requeries reuse the maximum supplied when the table was first opened. */
+	private void queryAccounts()
+	{
+		m_mTab.query(false, 0, m_mTab.getMaxQueryRecords());
+	}
+
+	/** The grid loader runs outside the ZK execution. Warn once for the current search. */
+	private void listenForQueryLimit(MQuery query)
+	{
+		GridTable table = m_mTab.getTableModel();
+		if (queryLimitListener != null)
+		{
+			table.removeDataStatusListener(queryLimitListener);
+			queryLimitListener = null;
+		}
+		if (query == null)
+			return;
+		Desktop desktop = getDesktop();
+		queryLimitListener = new DataStatusListener() {
+			@Override
+			public void dataStatusChanged(DataStatusEvent e)
+			{
+				if (!GridTable.FIND_OVER_MAX_ERROR_MESSAGE.equals(e.getAD_Message()))
+					return;
+				table.removeDataStatusListener(this);
+				if (desktop == null || !desktop.isAlive())
+					return;
+				String info = e.getInfo();
+				try {
+					Executions.schedule(desktop, event -> {
+						if (getDesktop() == desktop && m_mTab != null && m_mTab.getQuery() == query)
+							Dialog.warn(m_WindowNo, GridTable.FIND_OVER_MAX_ERROR_MESSAGE, info, null);
+					}, new Event("onAccountQueryLimit"));
+				} catch (DesktopUnavailableException ex) {
+					log.log(Level.FINE, ex.getLocalizedMessage(), ex);
+				}
+			}
+		};
+		table.addDataStatusListener(queryLimitListener);
+	}
 
 	private boolean isAutoCollapseParameterPane() {
 		if (ClientInfo.isMobile())
