@@ -24,6 +24,7 @@
  **********************************************************************/
 package org.adempiere.webui.info;
 
+import java.util.Properties;
 import java.util.logging.Level;
 
 import org.adempiere.webui.panel.InvoiceHistory;
@@ -152,6 +153,27 @@ public class InfoBPartnerWindow extends InfoWindow {
 			int AD_InfoWindow_ID, boolean lookup, GridField field, String predefinedContextVariables, SQLFragment sqlFilter) {
 		super(WindowNo, tableName, keyColumn, queryValue, multipleSelection,
 				AD_InfoWindow_ID, lookup, field, predefinedContextVariables, sqlFilter);
+	}
+
+	/**
+	 * @param WindowNo
+	 * @param tableName
+	 * @param keyColumn
+	 * @param queryValue
+	 * @param multipleSelection
+	 * @param AD_InfoWindow_ID
+	 * @param lookup
+	 * @param field
+	 * @param predefinedContextVariables
+	 * @param sqlFilter
+	 * @param contextProperties optional context overrides scoped to this info window
+	 */
+	public InfoBPartnerWindow(int WindowNo, String tableName, String keyColumn,
+			String queryValue, boolean multipleSelection,
+			int AD_InfoWindow_ID, boolean lookup, GridField field, String predefinedContextVariables, SQLFragment sqlFilter,
+			Properties contextProperties) {
+		super(WindowNo, tableName, keyColumn, queryValue, multipleSelection,
+				AD_InfoWindow_ID, lookup, field, predefinedContextVariables, sqlFilter, contextProperties);
 	}
 	
 	/**

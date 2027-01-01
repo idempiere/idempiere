@@ -314,11 +314,8 @@ public class MBPartner extends X_C_BPartner implements ImmutablePOSupport
 		setUpdatedBy(impBP.getUpdatedBy());
 		//
 		String value = impBP.getValue();
-		if (value == null || value.length() == 0)
-			value = impBP.getEMail();
-		if (value == null || value.length() == 0)
-			value = impBP.getContactName();
-		setValue(value);
+		if (!Util.isEmpty(value))
+			setValue(value);
 		String name = impBP.getName();
 		if (name == null || name.length() == 0)
 			name = impBP.getContactName();

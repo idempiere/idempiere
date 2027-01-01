@@ -346,7 +346,7 @@ public class AdempiereWebUI extends Window implements EventListener<Event>, IWeb
 		keyListener = new Keylistener();
 		keyListener.setPage(this.getPage());
 		// do not listen for Q because Alt+Q is used by Mac for other purposes
-		keyListener.setCtrlKeys("@a@c@d@e@f@g@h@l@m@n@o@p@r@s@t@w@x@z@#left@#right@#up@#down@#home@#end#enter^u@u@#pgdn@#pgup$#f2^#f2");
+		keyListener.setCtrlKeys("@a@c@d@e@f@g@h@j@l@m@n@o@p@r@s@t@w@x@z@#left@#right@#up@#down@#home@#end#enter^u@u@#pgdn@#pgup$#f2^#f2");
 		keyListener.setAutoBlur(false);
 		
 		//create IDesktop instance
@@ -809,8 +809,10 @@ public class AdempiereWebUI extends Window implements EventListener<Event>, IWeb
     	while(attributes.hasMoreElements()) {
     		String attribute = attributes.nextElement();
     		
-    		//need to keep zk and sso session attributes
-    		if (attribute.contains("zkoss.") || attribute.startsWith("sso.") || attribute.equals(SSOWebUIFilter.TENANT_PREFIX_PARAMETER))
+    		//need to keep zk, sso and websocket session attributes
+    		if (attribute.contains("zkoss.") || attribute.startsWith("sso.")
+    				|| attribute.startsWith("ws-") || attribute.equals("websocket.event.cookie.store")
+    				|| attribute.equals(SSOWebUIFilter.TENANT_PREFIX_PARAMETER))
     			continue;
     		
     		httpSession.removeAttribute(attribute);

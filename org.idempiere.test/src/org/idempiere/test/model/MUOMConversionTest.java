@@ -48,12 +48,13 @@ import org.idempiere.test.AbstractTestCase;
 import org.idempiere.test.DictionaryIDs;
 import org.junit.jupiter.api.Test;
 import org.mockito.MockedStatic;
+import org.junit.jupiter.api.parallel.Isolated;
 
 /**
  * @author hengsin
  */
-public class MUOMConversionTest extends AbstractTestCase
-{
+@Isolated
+public class MUOMConversionTest extends AbstractTestCase {
 
 	public MUOMConversionTest()
 	{

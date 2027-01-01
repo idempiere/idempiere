@@ -192,6 +192,10 @@ public class CompositeADTabbox extends AbstractADTabbox
 					} else {
 						tabPanel.getGridTab().dataRefreshAll(true, true);
 						tabPanel.getGridTab().refreshParentTabs(true);
+						BreadCrumb breadCrumb = getBreadCrumb();
+						if (breadCrumb != null && breadCrumb.hasParentLink()) {
+							breadCrumb.refreshParentContext();
+						}
 					}
 				}
 				else if (DetailPane.ON_DELETE_EVENT.equals(event.getName())) {
@@ -806,7 +810,9 @@ public class CompositeADTabbox extends AbstractADTabbox
 			Collections.reverse(parentIndex);
 			for(ADTabLabel tabLabel : parents) {
 				int index = parentIndex.remove(0);
-				breadCrumb.addPath(tabLabel.label, Integer.toString(index), true);
+				IADTabpanel parentPanel = tabPanelList.get(index);
+				GridTab parentGridTab = parentPanel != null ? parentPanel.getGridTab() : null;
+				breadCrumb.addPath(tabLabel.label, Integer.toString(index), true, parentGridTab);
 			}
 		}
 		ADTabLabel tabLabel = tabLabelList.get(selectedIndex);
@@ -1083,10 +1089,12 @@ public class CompositeADTabbox extends AbstractADTabbox
 			invalidateTabPanel(tabPanel);
 		}
 		boolean wasForm = false;
+
 		if (!tabPanel.isGridView()) {
 			tabPanel.switchRowPresentation(); // required to avoid NPE on GridTabRowRenderer.getCurrentRow below
 			wasForm = true;
 		}
+
 		tabPanel.setDetailPaneMode(true);
 		headerTab.getDetailPane().setVflex("true");
 		if (tabPanel instanceof ADSortTab) {
@@ -1103,24 +1111,33 @@ public class CompositeADTabbox extends AbstractADTabbox
 				}
 			}
 		}
-		if (wasForm) {
-			// maintain form on header when zooming to a detail tab
-			if (tabPanel.getTabLevel() == 0 && headerTab.getTabLevel() != 0) { 
-				tabPanel.switchRowPresentation();
-			} else {
-				Component parent = tabPanel.getParent();
-				while (parent != null) {
-					if (parent instanceof DetailPane.Tabpanel) {
-						DetailPane.Tabpanel dtp = (Tabpanel) parent;
-						if (dtp.isToggleToFormView()) {
-							tabPanel.switchRowPresentation();
-							dtp.afterToggle();
-						}
-						break;
-					}
-					parent = parent.getParent();
-				}
-			}
+
+		DetailPane.Tabpanel dtpToToggle = null;
+
+		// Find enclosing DetailPane.Tabpanel
+		Component parent = tabPanel.getParent();
+		while (parent != null) {
+		    if (parent instanceof DetailPane.Tabpanel) {
+		        dtpToToggle = (DetailPane.Tabpanel) parent;
+		        break;
+		    }
+		    parent = parent.getParent();
+		}
+
+		boolean targetIsForm = dtpToToggle != null && dtpToToggle.isToggleToFormView();
+
+		// Maintain form on header when zooming to a detail tab
+		if (wasForm && tabPanel.getTabLevel() == 0 && headerTab.getTabLevel() != 0) {
+		    targetIsForm = true;
+		}
+
+		if (targetIsForm) {
+		    tabPanel.switchRowPresentation();
+		}
+
+		if (dtpToToggle != null) {
+		    dtpToToggle.setToggleToFormView(targetIsForm);
+		    dtpToToggle.afterToggle();
 		}
 	}
 

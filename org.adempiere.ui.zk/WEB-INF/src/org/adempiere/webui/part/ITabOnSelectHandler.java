@@ -27,4 +27,9 @@ public interface ITabOnSelectHandler {
 	 */
 	public void onSelect();
 
+	/**
+	 * Handle tab deselection when another tab is selected
+	 */
+	public default void onDeselect() {}
+
 }

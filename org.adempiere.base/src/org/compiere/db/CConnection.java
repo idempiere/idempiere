@@ -1142,7 +1142,7 @@ public class CConnection implements Serializable, Cloneable
 
 		try
 		{
-			conn = m_db.getCachedConnection(this, autoCommit, transactionIsolation);
+			conn = m_db.getCachedConnection(this);
 			//	Verify Connection
 			if (conn != null)
 			{
@@ -1185,11 +1185,37 @@ public class CConnection implements Serializable, Cloneable
 							+ " - " + ex.getMessage());
 				}
 			}
+			// the state of this connection is unknown: do not hand it to the caller
+			if (conn != null)
+			{
+				try
+				{
+					conn.close();
+				}
+				catch (Exception e)
+				{
+					// ignore, the original exception is kept in m_dbException
+				}
+				conn = null;
+			}
 		}
 		catch (Exception ex)
 		{
 			m_dbException = ex;
 			System.err.println(getConnectionURL() + " - " + ex.getLocalizedMessage());
+			// the state of this connection is unknown: do not hand it to the caller
+			if (conn != null)
+			{
+				try
+				{
+					conn.close();
+				}
+				catch (Exception e)
+				{
+					// ignore, the original exception is kept in m_dbException
+				}
+				conn = null;
+			}
 		}
 		return conn;
 	}	//  getConnection

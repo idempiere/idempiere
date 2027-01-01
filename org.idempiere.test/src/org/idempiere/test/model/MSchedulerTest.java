@@ -45,6 +45,7 @@ import org.compiere.util.Env;
 import org.compiere.util.Util;
 import org.idempiere.test.AbstractTestCase;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.mockito.MockedStatic;
 import org.mockito.Mockito;
 
@@ -52,6 +53,7 @@ import org.mockito.Mockito;
  * @author hengsin
  *
  */
+@Isolated
 public class MSchedulerTest extends AbstractTestCase {
 
 	/**

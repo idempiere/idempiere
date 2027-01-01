@@ -23,6 +23,7 @@ import java.util.logging.Level;
 
 import javax.print.attribute.standard.MediaSizeName;
 
+import org.adempiere.impexp.AbstractExcelExporter;
 import org.adempiere.impexp.AbstractXLSXExporter;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -69,6 +70,9 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 	private int m_firstFooterRow = -1;
 	private int m_previousFormCol = -1;
 	private String m_previousAreaType = null;
+	
+	private PrintDataExcelFunctionHelper m_functionHelper = null;
+	private boolean m_summary;
 		
 	/**
 	 * @param printData
@@ -104,6 +108,8 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 		this.colSuppressRepeats = colSuppressRepeats;
 		this.childPrintFormatDetails = childPrintFormatDetails;
 		this.m_query = query;
+		if (printData != null)
+			this.m_summary = printData.isSummary();
 	}
 
 	@Override
@@ -289,6 +295,17 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 	}
 
 	@Override
+	public boolean isFunctionRow(int row)
+	{
+		return getFunctionHelper().isFunctionRow(row);
+	}
+
+	@Override
+	public Character getFunctionType(int row) {
+		return getFunctionHelper().getFunctionType(row);
+	}
+	
+	@Override
 	protected void formatPage(Sheet sheet)
 	{
 		super.formatPage(sheet);
@@ -365,7 +382,10 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 			String formatPattern = pde.getM_formatPattern();
 			int displayType = pde.getDisplayType();
 			if (DisplayType.isDate(displayType)) {
-				cellFormat = DisplayType.getDateFormat(displayType, getLanguage(), formatPattern).toPattern();
+				String pattern = DisplayType.getDateFormat(displayType, getLanguage(), formatPattern).toPattern();
+				cellFormat = AbstractExcelExporter.toExcelDatePattern(pattern);
+				if (Util.isEmpty(cellFormat, true))
+					cellFormat = super.getCellFormat(row, col);
 			} else if (DisplayType.isNumeric(displayType)) {
 				cellFormat = DisplayType.getNumberFormat(displayType, getLanguage(), formatPattern).toPattern();
 			}
@@ -637,5 +657,33 @@ public class PrintDataXLSXExporter extends AbstractXLSXExporter
 			}
 		}
 		return super.isVisible(row, col);
+	}
+
+	/**
+	 * Get if this is a summary report
+	 * @return true if it is a summary report, false otherwise
+	 */
+	public boolean isSummary() {
+		return m_summary;
+	}
+
+	/**
+	 * @return helper to resolve Excel function of function rows
+	 */
+	private PrintDataExcelFunctionHelper getFunctionHelper() {
+		if (m_functionHelper == null)
+			m_functionHelper = new PrintDataExcelFunctionHelper(m_printData, m_printFormat);
+		return m_functionHelper;
+	}
+
+	@Override
+	public boolean isTotalRow(int row) {
+		return getFunctionHelper().isTotalRow(row);
+	}
+
+	@Override
+	public int getFunction(int row, int col) {
+		Object colObj = columns != null && col >= 0 && col < columns.size() ? columns.get(col) : null;
+		return getFunctionHelper().getFunction(row, colObj, isSummary());
 	}
 }

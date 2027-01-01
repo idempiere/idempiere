@@ -1123,6 +1123,9 @@ public class MInventory extends X_M_Inventory implements DocAction
 			rLine.setQtyBook (oLine.getQtyCount());		//	switch
 			rLine.setQtyCount (oLine.getQtyBook());
 			rLine.setQtyInternalUse (oLine.getQtyInternalUse().negate());		
+			// IDEMPIERE-7211 clear the copied QtyEntered, beforeSave sets it from the reversed stock quantity (in product UOM)
+			rLine.setC_UOM_ID(rLine.getProduct().getC_UOM_ID());
+			rLine.setQtyEntered(Env.ZERO);
 			rLine.setNewCostPrice(oLine.getCurrentCostPrice());
 			rLine.setCurrentCostPrice(oLine.getNewCostPrice());
 			
@@ -1315,16 +1318,11 @@ public class MInventory extends X_M_Inventory implements DocAction
 		for (MInventoryLine iLine : iLines) {
 			int AD_Org_ID = iLine.getAD_Org_ID();
 			int M_AttributeSetInstance_ID = iLine.getM_AttributeSetInstance_ID();
-
-			if (MAcctSchema.COSTINGLEVEL_Client.equals(as.getCostingLevel()))
-			{
-				AD_Org_ID = 0;
-				M_AttributeSetInstance_ID = 0;
-			}
-			else if (MAcctSchema.COSTINGLEVEL_Organization.equals(as.getCostingLevel()))
-				M_AttributeSetInstance_ID = 0;
-			else if (MAcctSchema.COSTINGLEVEL_BatchLot.equals(as.getCostingLevel()))
-				AD_Org_ID = 0;
+			MProduct product = new MProduct(iLine.getCtx(), iLine.getM_Product_ID(), iLine.get_TrxName());
+			String costingLevel = product.getCostingLevel(as);
+			MCost.CostingKey costKey = MCost.CostingKey.resolve(AD_Org_ID, M_AttributeSetInstance_ID, costingLevel);
+			AD_Org_ID = costKey.AD_Org_ID();
+			M_AttributeSetInstance_ID = costKey.M_AttributeSetInstance_ID();
 			
 			MCostElement ce = MCostElement.getMaterialCostElement(getCtx(), as.getCostingMethod(), AD_Org_ID);
 			

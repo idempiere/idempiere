@@ -74,6 +74,7 @@ public final class ImpFormat
 	private String		m_tablePK;
 	private String 		m_tableUnique1;
 	private String 		m_tableUnique2;
+	private String 		m_tableUnique3;
 	private String 		m_tableUniqueParent;
 	private String 		m_tableUniqueChild;
 	//
@@ -163,6 +164,7 @@ public final class ImpFormat
 		//	Set Additional Table Info
 		m_tableUnique1 = "";
 		m_tableUnique2 = "";
+		m_tableUnique3 = "";
 		m_tableUniqueParent = "";
 		m_tableUniqueChild = "";
 
@@ -170,6 +172,7 @@ public final class ImpFormat
 		{
 			m_tableUnique1 = "UPC";						//	UPC = unique
 			m_tableUnique2 = "Value";
+			m_tableUnique3 = "Name";
 			m_tableUniqueChild = "VendorProductNo";		//	Vendor No may not be unique !
 			m_tableUniqueParent = "BPartner_Value";		//			Makes it unique
 		}
@@ -548,17 +551,29 @@ public final class ImpFormat
 	 */
 	public boolean updateDB (Properties ctx, String line, String trxName)
 	{
+		return updateDBWithError(ctx, line, trxName) == null;
+	}	//	updateDB
+
+	/**
+	 *	Insert/Update Database.
+	 *  @param ctx context
+	 *  @param line line
+	 *  @param trxName transaction
+	 *	@return null if inserted/updated, otherwise error message
+	 */
+	public String updateDBWithError (Properties ctx, String line, String trxName)
+	{
 		if (line == null || line.trim().length() == 0)
 		{
 			if (log.isLoggable(Level.FINEST))
 				log.finest("No Line");
-			return false;
+			return "No Line";
 		}
 		String[] nodes = parseLine (line, true, false, true);	//	with label, no trace, ignore empty
 		if (nodes.length == 0)
 		{
 			if (log.isLoggable(Level.FINEST)) log.finest("Nothing parsed from: " + line);
-			return false;
+			return "Nothing parsed from: " + line;
 		}
 
 		//  Standard Fields
@@ -575,6 +590,7 @@ public final class ImpFormat
 		//
 		String where1 = null;
 		String where2 = null;
+		String where3 = null;
 		String whereParentChild = null;
 		for (int i = 0; i < nodes.length; i++)
 		{
@@ -584,6 +600,8 @@ public final class ImpFormat
 				where1 = nodes[i];
 			else if (nodes[i].startsWith(m_tableUnique2 + "="))
 				where2 = nodes[i];
+			else if (nodes[i].startsWith(m_tableUnique3 + "="))
+				where3 = nodes[i];
 			else if (nodes[i].startsWith(m_tableUniqueParent + "=") || nodes[i].startsWith(m_tableUniqueChild + "="))
 			{
 				if (whereParentChild == null)
@@ -600,6 +618,10 @@ public final class ImpFormat
 			if (find.length() > 0)
 				find.append(" OR ");
 			find.append(where2);
+		}
+		if (where1 == null && where2 == null && where3 != null)
+		{
+			find.append(where3);
 		}
 		if (whereParentChild != null && whereParentChild.indexOf(" AND ") != -1)	//	need to have both criteria
 		{
@@ -629,7 +651,7 @@ public final class ImpFormat
 			catch (SQLException e)
 			{
 				log.log(Level.SEVERE, sql.toString(), e);
-				return false;
+				return e.getLocalizedMessage() != null ? e.getLocalizedMessage() : e.toString();
 			}
 			finally
 			{
@@ -640,6 +662,13 @@ public final class ImpFormat
 		}
 
 		//	Insert Basic Record -----------------------------------------------
+		if (count > 1)
+		{
+			String msg = "Not Inserted, Multiple matches (" + count + ") " + find;
+			if (log.isLoggable(Level.WARNING))
+				log.warning(msg);
+			return msg;
+		}
 		if (ID == 0)
 		{
 			String uuidColumnName = PO.getUUIDColumnName(m_tableName);
@@ -662,18 +691,21 @@ public final class ImpFormat
 
 			sql.append(")");
 			//
+			CLogger.retrieveError();
 			int no = DB.executeUpdate(sql.toString(), trxName);
 			if (no != 1)
 			{
+				String error = CLogger.retrieveErrorString(null);
 				log.log(Level.SEVERE, "Insert records=" + no + "; SQL=" + sql.toString());
-				return false;
+				return error != null ? "Insert failed: " + error : "Insert failed.";
 			}
 			if (log.isLoggable(Level.FINER)) log.finer("New ID=" + ID + " " + find);
 		}
 		else {
+			String msg = "Not Inserted, Old ID=" + ID + " " + find;
 			if (log.isLoggable(Level.WARNING))
-				log.warning("Not Inserted, Old ID=" + ID + " " + find);
-			return false;
+				log.warning(msg);
+			return msg;
 		}
 
 		//	Update Info -------------------------------------------------------
@@ -684,13 +716,15 @@ public final class ImpFormat
 		sql.append("IsActive='Y',Processed='N',I_IsImported='N',Updated=getDate(),UpdatedBy=").append(UpdatedBy);
 		sql.append(" WHERE ").append(m_tablePK).append("=").append(ID);
 		//  Update Cmd
+		CLogger.retrieveError();
 		int no = DB.executeUpdate(sql.toString(), trxName);
 		if (no != 1)
 		{
+			String error = CLogger.retrieveErrorString(null);
 			log.log(Level.SEVERE, m_tablePK + "=" + ID + " - rows updated=" + no);
-			return false;
+			return error != null ? "Update failed: " + error : "Update failed.";
 		}
-		return true;
-	}	//	updateDB
+		return null;
+	}	//	updateDBWithError
 
 }	//	ImpFormat

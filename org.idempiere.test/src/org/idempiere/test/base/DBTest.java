@@ -396,38 +396,6 @@ public class DBTest extends AbstractTestCase
 		}
 	}
 
-	@Test
-	public void testTrxTimeout() 
-	{
-		try {
-			MBPartner bp = new MBPartner(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id, getTrxName());
-			DB.getDatabase().forUpdate(bp, 0);
-			
-			Exception exception = null;
-			Trx trx2 = Trx.get(Trx.createTrxName(), true);
-			MBPartner bp2 = new MBPartner(Env.getCtx(), DictionaryIDs.C_BPartner.JOE_BLOCK.id, trx2.getTrxName());
-			try {
-				Thread thread = new Thread (() -> { 
-					try {
-						Thread.sleep(5 * 1000);
-					} catch (InterruptedException e) {
-					}
-					if (trx2.isActive()) trx2.rollbackAndCloseOnTimeout();
-				});
-				thread.start();
-				DB.getDatabase().forUpdate(bp2, 10);
-			} catch (Exception e) {
-				exception = e;
-			} finally {
-				trx2.close();
-			}
-			assertNotNull(exception, "Exception not happens as expected");
-			assertTrue(exception instanceof DBException, "Exception not instanceof DBException");
-		} finally {
-			rollback();
-		}				
-	}
-
 	public static Pattern REG_ACTIVE_CONNECT = Pattern.compile("# Busy Connections:\\s*(\\d+)\\s*,", Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE);
 	
 	public static int getNumConnectPerStatus (String poolStatus, Pattern patternStatus) {

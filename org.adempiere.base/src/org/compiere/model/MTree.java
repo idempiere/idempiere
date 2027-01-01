@@ -486,8 +486,8 @@ public class MTree extends MTree_Base
 					+ "m.AD_Window_ID, m.AD_Process_ID, m.AD_Form_ID, m.AD_Workflow_ID, m.AD_Task_ID, m.AD_InfoWindow_ID "
 					+ "FROM AD_Menu m, AD_Menu_Trl t");
 			if (!base)
-				sqlNode.append(" WHERE m.AD_Menu_ID=t.AD_Menu_ID AND t.AD_Language='")
-					.append(Env.getAD_Language(p_ctx)).append("'");
+				sqlNode.append(" WHERE m.AD_Menu_ID=t.AD_Menu_ID AND t.AD_Language=")
+					.append(DB.TO_STRING(Env.getAD_Language(p_ctx)));
 			if (!m_editable)
 			{
 				boolean hasWhere = sqlNode.indexOf(" WHERE ") != -1;
@@ -560,6 +560,11 @@ public class MTree extends MTree_Base
 		if (!m_editable)	//	editable = menu/etc. window
 			sql = MRole.getDefault(getCtx(), false).addAccessSQL(sql, 
 				sourceTable, MRole.SQL_FULLYQUALIFIED, m_editable);
+		else	//	no access filter, read only the nodes of this tree
+			//	columnNameX is also the table name of the AD_Table_ID branch: getSourceTableName(true) falls back to it
+			sql += (sql.indexOf(" WHERE ") != -1 ? " AND " : " WHERE ")
+				+ sourceTable + "." + columnNameX + "_ID IN (SELECT Node_ID FROM " + getNodeTableName()
+				+ " WHERE AD_Tree_ID=" + getAD_Tree_ID() + ")";
 		log.fine(sql);
 		m_nodeRowSet = DB.getRowSet (sql, get_TrxName());
 		m_nodeIdMap = new HashMap<Integer, ArrayList<Integer>>(50);

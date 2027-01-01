@@ -28,6 +28,8 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.text.ParseException;
+import java.util.ArrayList;
+import java.util.Locale;
 
 import javax.servlet.http.HttpServletRequest;
 import javax.servlet.http.HttpServletResponse;
@@ -113,7 +115,29 @@ public class OIDCPrincipalService implements ISSOPrincipalService {
 
 	@Override
 	public Language getLanguage(Object principalObject) throws ParseException {
-		return Language.getBaseLanguage();
+		if (principalObject instanceof UserInfo userInfo) {
+			String localeClaim = userInfo.getLocale();
+			if (!Util.isEmpty(localeClaim, true)) {
+				Locale locale = Locale.forLanguageTag(localeClaim.trim().replace('_', '-'));
+				if (!Util.isEmpty(locale.getLanguage(), true)) {
+					ArrayList<String> loginLanguages = Env.getLoginLanguages();
+					StringBuilder languageCode = new StringBuilder(locale.getLanguage());
+					if (!Util.isEmpty(locale.getCountry(), true))
+						languageCode.append('_').append(locale.getCountry());
+
+					Language language = Language.getLanguage(languageCode.toString());
+					if (loginLanguages.contains(language.getAD_Language()))
+						return language;
+
+					// Fall back from a regional locale (for example de_DE) to an
+					// active login language with the same ISO language (for example de).
+					language = Language.getLanguage(locale.getLanguage());
+					if (loginLanguages.contains(language.getAD_Language()))
+						return language;
+				}
+			}
+		}
+		return null;
 	}
 
 	@Override
@@ -268,12 +292,14 @@ public class OIDCPrincipalService implements ISSOPrincipalService {
 	 * @param userInfo
 	 */
 	private void setAuthenticationResult(HttpSession session, UserInfo userInfo) {
-		session.setAttribute(ISSOPrincipalService.SSO_PRINCIPAL_SESSION_TOKEN, userInfo);
+		String configUU = principalConfig != null ? principalConfig.getSSO_PrincipalConfig_UU() : null;
+		SSOUtils.setSSOSessionToken(session, userInfo, configUU);
 	}
 
 	@Override
 	public boolean isAuthenticated(HttpServletRequest request, HttpServletResponse response) {
-		return request.getSession().getAttribute(ISSOPrincipalService.SSO_PRINCIPAL_SESSION_TOKEN) != null;
+		String configUU = principalConfig != null ? principalConfig.getSSO_PrincipalConfig_UU() : null;
+		return SSOUtils.isTokenValidForProvider(request.getSession(false), configUU);
 	}
 
 	@Override
@@ -307,9 +333,12 @@ public class OIDCPrincipalService implements ISSOPrincipalService {
 
 	@Override
 	public void removePrincipalFromSession(HttpServletRequest httpRequest) {
-		httpRequest.getSession().removeAttribute(ISSOPrincipalService.SSO_SELECTED_PROVIDER);
-		httpRequest.getSession().removeAttribute(ISSOPrincipalService.SSO_PRINCIPAL_SESSION_TOKEN);
-		httpRequest.getSession().removeAttribute(OIDC_STATE);
+		HttpSession session = httpRequest.getSession(false);
+		if (session != null) {
+			session.removeAttribute(ISSOPrincipalService.SSO_SELECTED_PROVIDER);
+			SSOUtils.clearSSOSessionToken(session);
+			session.removeAttribute(OIDC_STATE);
+		}
 	}
 		
 	@Override

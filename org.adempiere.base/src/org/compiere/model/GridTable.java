@@ -100,7 +100,7 @@ public class GridTable extends AbstractTableModel
 	/**
 	 * 
 	 */
-	private static final long serialVersionUID = 1852095729689900949L;
+	private static final long serialVersionUID = -3948172650412983741L;
 
 	protected static final String SORTED_DSE_EVENT = "Sorted";
 	
@@ -731,6 +731,30 @@ public class GridTable extends AbstractTableModel
 			return true;
 		return false;
 	}   //  isLoading
+
+	/**
+	 * Check whether the row data is currently loaded in memory without blocking
+	 * on background loading or triggering a virtual buffer database fetch.
+	 * @param row row index
+	 * @return true if the row is in memory and can be read without blocking or querying the database
+	 */
+	public boolean isRowLoaded(int row)
+	{
+		if (!m_open || row < 0 || row >= m_rowCount)
+			return false;
+		ArrayList<MSort> sortList = m_sort;
+		if (sortList == null || row >= sortList.size())
+			return false;
+		MSort sort = sortList.get(row);
+		if (sort == null)
+			return false;
+		if (m_virtual)
+		{
+			Map<Integer, Object[]> vbuf = m_virtualBuffer;
+			return vbuf != null && vbuf.containsKey(sort.index);
+		}
+		return m_buffer != null && sort.index >= 0 && sort.index < m_buffer.size();
+	}   //  isRowLoaded
 
 	/**
 	 * wait for the loading of data
@@ -2109,6 +2133,7 @@ public class GridTable extends AbstractTableModel
 				else if (   field.isKey()		//	KeyColumn
 						  || (column != null && column.isUUIDColumn()) // IDEMPIERE-67
 						  || (column != null && column.isStandardColumn() && !column.getColumnName().equals("AD_Org_ID")) // AD_Org_ID can be copied
+						  || (column != null && column.isForbidCopyColumn())
 						  // Bug [ 1807947 ]
 						  || (hasDocTypeTargetField && field.getColumnName().equals("C_DocType_ID"))
 						  || ! field.isAllowCopy())

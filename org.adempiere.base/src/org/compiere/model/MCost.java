@@ -60,7 +60,7 @@ public class MCost extends X_M_Cost implements ICostInfo
 	/**
 	 * generated serial id
 	 */
-	private static final long serialVersionUID = 7669971447038015333L;
+	private static final long serialVersionUID = -1554882384162646674L;
 
 	/**
 	 * @param product
@@ -123,15 +123,9 @@ public class MCost extends X_M_Cost implements ICostInfo
 			String trxName)
 	{
 		String CostingLevel = product.getCostingLevel(as);
-		if (MAcctSchema.COSTINGLEVEL_Client.equals(CostingLevel))
-		{
-			AD_Org_ID = 0;
-			M_AttributeSetInstance_ID = 0;
-		}
-		else if (MAcctSchema.COSTINGLEVEL_Organization.equals(CostingLevel))
-			M_AttributeSetInstance_ID = 0;
-		else if (MAcctSchema.COSTINGLEVEL_BatchLot.equals(CostingLevel))
-			AD_Org_ID = 0;
+		MCost.CostingKey costKey = MCost.CostingKey.resolve(AD_Org_ID, M_AttributeSetInstance_ID, CostingLevel);
+		AD_Org_ID = costKey.AD_Org_ID();
+		M_AttributeSetInstance_ID = costKey.M_AttributeSetInstance_ID();
 		//	Costing Method
 		if (costingMethod == null)
 		{
@@ -224,7 +218,7 @@ public class MCost extends X_M_Cost implements ICostInfo
 			+ " AND c.M_Product_ID=?"							//	#3
 			+ " AND (c.M_AttributeSetInstance_ID=? OR c.M_AttributeSetInstance_ID=0)"	//	#4
 			+ " AND c.M_CostType_ID=? AND c.C_AcctSchema_ID=?"	//	#5/6
-			+ " AND (ce.CostingMethod IS NULL OR ce.CostingMethod=?) "	//	#7
+			+ " AND ((ce.CostingMethod IS NULL AND ce.C_Charge_ID IS NULL) OR ce.CostingMethod=?) "	//	#7
 			+ "GROUP BY ce.CostElementType, ce.CostingMethod, c.Percent, c.M_CostElement_ID";
 		PreparedStatement pstmt = null;
 		ResultSet rs = null;
@@ -334,6 +328,103 @@ public class MCost extends X_M_Cost implements ICostInfo
 		if (s_log.isLoggable(Level.FINER)) s_log.finer("Sum Costs = " + costs + " (Add=" + percentCost + ")");
 		return costs;
 	}	//	getCurrentCost
+
+	/**
+	 * Get Manual (non-material, charge-mapped) Costs
+	 * @param product product
+	 * @param M_AttributeSetInstance_ID asi for batchlot costing level
+	 * @param as accounting schema
+	 * @param AD_Org_ID org for organization costing level
+	 * @param currentMaterialCost total material cost (material cost * qty)
+	 * @param qty quantity
+	 * @param trxName trx
+	 * @return ManualCost[]
+	 */
+	public static ManualCost[] getManualCosts(MProduct product, int M_AttributeSetInstance_ID,
+			MAcctSchema as, int AD_Org_ID, BigDecimal currentMaterialCost, BigDecimal qty, String trxName)
+	{
+		if (product == null || qty == null || qty.signum() == 0)
+			return new ManualCost[0];
+
+		String CostingLevel = product.getCostingLevel(as);
+		MCost.CostingKey costKey = MCost.CostingKey.resolve(AD_Org_ID, M_AttributeSetInstance_ID, CostingLevel);
+		AD_Org_ID = costKey.AD_Org_ID();
+		M_AttributeSetInstance_ID = costKey.M_AttributeSetInstance_ID();
+
+		String costingMethod = product.getCostingMethod(as);
+		if (MCostElement.COSTINGMETHOD_StandardCosting.equals(costingMethod))
+			return new ManualCost[0];
+
+		if (currentMaterialCost == null)
+			currentMaterialCost = BigDecimal.ZERO;
+
+		int precision = as.getCostingPrecision();
+		List<ManualCost> manualCosts = new ArrayList<>();
+		String sql = "SELECT"
+				+ " COALESCE(SUM(c.CurrentCostPrice),0),"		// 1
+				+ " COALESCE(SUM(c.Percent),0), c.M_CostElement_ID"	// 2/3
+				+ " FROM M_Cost c"
+				+ " JOIN M_CostElement ce ON (c.M_CostElement_ID=ce.M_CostElement_ID)"
+				+ " WHERE c.AD_Client_ID=? AND c.AD_Org_ID=?"		// #1/2
+				+ " AND c.M_Product_ID=?"							// #3
+				+ " AND (c.M_AttributeSetInstance_ID=? OR c.M_AttributeSetInstance_ID=0)"	// #4
+				+ " AND c.M_CostType_ID=? AND c.C_AcctSchema_ID=?"	// #5/6
+				+ " AND c.IsActive='Y' AND ce.IsActive='Y'"
+				+ " AND ce.CostingMethod IS NULL AND ce.CostElementType != 'M' AND ce.C_Charge_ID > 0"
+				+ " GROUP BY c.M_CostElement_ID"
+				+ " ORDER BY c.M_CostElement_ID";
+		PreparedStatement pstmt = null;
+		ResultSet rs = null;
+		try
+		{
+			pstmt = DB.prepareStatement(sql, trxName);
+			pstmt.setInt(1, product.getAD_Client_ID());
+			pstmt.setInt(2, AD_Org_ID);
+			pstmt.setInt(3, product.getM_Product_ID());
+			pstmt.setInt(4, M_AttributeSetInstance_ID);
+			pstmt.setInt(5, as.getM_CostType_ID());
+			pstmt.setInt(6, as.getC_AcctSchema_ID());
+			rs = pstmt.executeQuery();
+			while (rs.next())
+			{
+				BigDecimal manual = BigDecimal.ZERO;
+				BigDecimal costPrice = rs.getBigDecimal(1);
+				BigDecimal percent = rs.getBigDecimal(2);
+				int M_CostElement_ID = rs.getInt(3);
+				if (s_log.isLoggable(Level.FINEST)) s_log.finest("CurrentCostPrice=" + costPrice
+					+ ", M_CostElement_ID=" + M_CostElement_ID
+					+ ", Percent=" + percent);
+				//
+				if (costPrice != null && costPrice.signum() != 0)
+				{
+					manual = manual.add(costPrice.multiply(qty));
+				}
+				if (percent != null && percent.signum() != 0)
+				{
+					BigDecimal percentCost = currentMaterialCost.multiply(percent);
+					percentCost = percentCost.divide(Env.ONEHUNDRED, precision, RoundingMode.HALF_UP);
+					manual = manual.add(percentCost);
+				}
+				if (manual.scale() > precision)
+					manual = manual.setScale(precision, RoundingMode.HALF_UP);
+				MCostElement ce = Util.isEmpty(trxName) ? MCostElement.get(Env.getCtx(), M_CostElement_ID)
+						: new MCostElement(Env.getCtx(), M_CostElement_ID, trxName);
+				ManualCost manualCost = new ManualCost(ce, manual);
+				manualCosts.add(manualCost);
+			}
+		}
+		catch (SQLException e)
+		{
+			throw new DBException(e, sql);
+		}
+		finally
+		{
+			DB.close(rs, pstmt);
+			rs = null; pstmt = null;
+		}
+
+		return manualCosts.toArray(new ManualCost[0]);
+	}	//	getManualCosts
 
 	/**
 	 * 	Get Seed Costs
@@ -1671,7 +1762,7 @@ public class MCost extends X_M_Cost implements ICostInfo
 	public void add (BigDecimal amt, BigDecimal qty)
 	{
 		if (!isSkipAverageCostingQtyCheck) {
-			MCostElement costElement = new MCostElement(getCtx(), getM_CostElement_ID(), get_TrxName());
+			MCostElement costElement = MCostElement.getInTrx(getCtx(), getM_CostElement_ID(), get_TrxName());
 			if (costElement.isAveragePO() || costElement.isAverageInvoice()) 
 			{
 				if (getCurrentQty().add(qty).signum() < 0)
@@ -1837,8 +1928,8 @@ public class MCost extends X_M_Cost implements ICostInfo
 	@Override
 	protected boolean beforeSave (boolean newRecord)
 	{
-		//The method getCostElement() not should be cached because is a transaction
-		MCostElement ce = new MCostElement(getCtx(), getM_CostElement_ID(), get_TrxName());
+		// from the cache, unless this transaction changed cost elements and is not committed yet
+		MCostElement ce = MCostElement.getInTrx(getCtx(), getM_CostElement_ID(), get_TrxName());
 		//	Check if data entry makes sense
 		if (m_manual)
 		{
@@ -1919,7 +2010,7 @@ public class MCost extends X_M_Cost implements ICostInfo
 	@Override
 	public void setCurrentQty(BigDecimal CurrentQty) {
 		if (!isSkipAverageCostingQtyCheck) {
-			MCostElement ce = new MCostElement(getCtx(), getM_CostElement_ID(), get_TrxName());
+			MCostElement ce = MCostElement.getInTrx(getCtx(), getM_CostElement_ID(), get_TrxName());
 			if (ce.isAveragePO() || ce.isAverageInvoice()) 
 			{
 				if (CurrentQty.signum() < 0)
@@ -1943,4 +2034,96 @@ public class MCost extends X_M_Cost implements ICostInfo
 		this.isSkipAverageCostingQtyCheck = isSkipAverageCostingQtyCheck;
 	}
 	
+	/**
+	 * Represents a resolved (AD_Org_ID, M_AttributeSetInstance_ID) key pair, derived by applying
+	 * costing-level normalization rules, used to look up or create {@code MCost}/{@code MCostHistory}
+	 * records. Depending on the product's costing level ({@link MAcctSchema#COSTINGLEVEL_Client},
+	 * {@link MAcctSchema#COSTINGLEVEL_Organization}, or {@link MAcctSchema#COSTINGLEVEL_BatchLot}),
+	 * one or both of the raw org/ASI values supplied by the caller are zeroed out to match the
+	 * granularity at which cost is tracked.
+	 * <p>
+	 * Callers should always obtain instances via {@link #resolve(int, int, String)} rather
+	 * than constructing this record directly, to ensure the normalization rules are applied
+	 * consistently.
+	 *
+	 * @param AD_Org_ID                 the resolved org ID (zeroed for Client and BatchLot costing levels)
+	 * @param M_AttributeSetInstance_ID the resolved ASI ID (zeroed for Client and Organization costing levels)
+	 */
+	public record CostingKey(int AD_Org_ID, int M_AttributeSetInstance_ID)
+	{
+		/**
+		 * Resolves the org/ASI key pair for the given costing level, zeroing out
+		 * whichever fields are not significant at that costing granularity:
+		 * <ul>
+		 *   <li>{@code Client} - both AD_Org_ID and M_AttributeSetInstance_ID are zeroed</li>
+		 *   <li>{@code Organization} - only M_AttributeSetInstance_ID is zeroed</li>
+		 *   <li>{@code BatchLot} - only AD_Org_ID is zeroed; ASI is preserved since cost
+		 *       is tracked per lot</li>
+		 * </ul>
+		 * Any other costing level is passed through unchanged.
+		 *
+		 * @param AD_Org_ID                 the raw org ID before normalization
+		 * @param M_AttributeSetInstance_ID the raw ASI ID before normalization
+		 * @param costingLevel              one of the {@code MAcctSchema.COSTINGLEVEL_*} constants
+		 * @return a new {@code CostingKey} with fields normalized per the costing level
+		 */
+		public static CostingKey resolve(int AD_Org_ID, int M_AttributeSetInstance_ID, String costingLevel)
+		{
+			if (MAcctSchema.COSTINGLEVEL_Client.equals(costingLevel))
+			{
+				AD_Org_ID = 0;
+				M_AttributeSetInstance_ID = 0;
+			}
+			else if (MAcctSchema.COSTINGLEVEL_Organization.equals(costingLevel))
+				M_AttributeSetInstance_ID = 0;
+			else if (MAcctSchema.COSTINGLEVEL_BatchLot.equals(costingLevel))
+				AD_Org_ID = 0;
+
+			return new CostingKey(AD_Org_ID, M_AttributeSetInstance_ID);
+		}
+
+		/**
+		 * Indicates whether cost lookup/processing should be skipped entirely for this key,
+		 * because BatchLot-level costing requires a specific attribute set instance (lot) to
+		 * associate cost with, and none could be resolved (M_AttributeSetInstance_ID is 0).
+		 * <p>
+		 * When this returns {@code true}, callers should abort the current cost lookup or
+		 * costing-record retrieval and return {@code null} (or otherwise skip processing),
+		 * rather than falling back to a client- or organization-level cost record — no
+		 * BatchLot-level cost record can exist without a lot to key it against.
+		 * <p>
+		 * Used by {@link MProduct#getCostInfo(MAcctSchema, int, int, String, Timestamp)} and
+		 * {@link MProduct#getCostingRecord(MAcctSchema, int, int, String)} as an early-exit
+		 * guard before resolving cost elements or cost records.
+		 *
+		 * @param costingLevel one of the {@code MAcctSchema.COSTINGLEVEL_*} constants
+		 * @return {@code true} if costingLevel is BatchLot and no ASI (lot) could be resolved,
+		 *         meaning the caller should skip cost processing and return {@code null}
+		 */
+		public boolean isSkipCostingProcessing(String costingLevel)
+		{
+			return MAcctSchema.COSTINGLEVEL_BatchLot.equals(costingLevel) && M_AttributeSetInstance_ID == 0;
+		}
+	}
+
+	/**
+	 * Manual (non-material, charge-mapped) cost element amount
+	 */
+	public static class ManualCost {
+		private MCostElement costElement;
+		private BigDecimal amount;
+
+		public ManualCost(MCostElement ce, BigDecimal amt) {
+			costElement = ce;
+			amount = amt;
+		}
+
+		public MCostElement getCostElement() {
+			return costElement;
+		}
+
+		public BigDecimal getAmount() {
+			return amount;
+		}
+	}
 }	//	MCost
