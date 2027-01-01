@@ -966,8 +966,7 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 		if (success)
 		{
 			resetCache();
-			if (newRecord)
-				CacheMgt.scheduleCacheReset(Table_Name, -1, false, get_TrxName());
+			CacheMgt.scheduleCacheReset(Table_Name, -1, false, get_TrxName());
 		}
 		return success;
 	} // afterSave
@@ -978,14 +977,22 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 		if (success)
 		{
 			resetCache();
+			CacheMgt.scheduleCacheReset(Table_Name, -1, false, get_TrxName());
 		}
 		return success;
 	} // afterDelete
 
 	public void resetCache()
 	{
-		String keyPrefix = getM_Product_ID() > 0
-				? Env.getAD_Client_ID(getCtx()) + "_" + getM_Product_ID() + "_"
+		int productId = getM_Product_ID();
+		int oldProductId = get_ValueOldAsInt(COLUMNNAME_M_Product_ID);
+		if (productId > 0)
+			s_conversionProduct.remove(productId);
+		if (oldProductId > 0 && oldProductId != productId)
+			s_conversionProduct.remove(oldProductId);
+
+		String keyPrefix = productId > 0
+				? Env.getAD_Client_ID(getCtx()) + "_" + productId + "_"
 				: Env.getAD_Client_ID(getCtx()) + "_";
 
 		s_prodUOMConversionCache.keySet().stream()
@@ -1113,7 +1120,14 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 				{
 					BigDecimal multiplyRate = conversion.getMultiplyRate();
 					if (multiplyRate != null && multiplyRate.signum() != 0)
+					{
+						if (multiplyRate.compareTo(Env.ONE) >= 0)
+							return multiplyRate;
+						BigDecimal divideRate = conversion.getDivideRate();
+						if (divideRate != null && divideRate.signum() != 0)
+							return getOppositeRate(divideRate, 50);
 						return multiplyRate;
+					}
 					continue;
 				}
 
@@ -1127,7 +1141,14 @@ public class MUOMConversion extends X_C_UOM_Conversion implements ImmutablePOSup
 				{
 					BigDecimal divideRate = conversion.getDivideRate();
 					if (divideRate != null && divideRate.signum() != 0)
+					{
+						if (divideRate.compareTo(Env.ONE) >= 0)
+							return divideRate;
+						BigDecimal multiplyRate = conversion.getMultiplyRate();
+						if (multiplyRate != null && multiplyRate.signum() != 0)
+							return getOppositeRate(multiplyRate, 50);
 						return divideRate;
+					}
 					continue;
 				}
 
